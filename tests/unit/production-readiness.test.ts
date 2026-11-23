@@ -1,8 +1,23 @@
 import { describe, expect, it } from "vitest";
+import { postgresSsl } from "../../src/lib/db/connection";
+import { SUPABASE_ROOT_CA } from "../../src/lib/db/supabase-root-ca";
 import { assertProductionEnvironment } from "../../src/lib/env/production";
 import { migrationDecision } from "../../scripts/migrate-mysql-to-postgres";
 
 const secret = "production-secret-with-32-characters";
+
+describe("postgres TLS", () => {
+  it("verifies a Supabase pooler with the published root and certificate checks on", () => {
+    const previous = process.env.DATABASE_SSL_CA;
+    delete process.env.DATABASE_SSL_CA;
+    const ssl = postgresSsl(
+      "postgresql://octis_app.example:hidden@aws-0-ap-south-1.pooler.supabase.com:5432/postgres"
+    );
+    if (previous === undefined) delete process.env.DATABASE_SSL_CA;
+    else process.env.DATABASE_SSL_CA = previous;
+    expect(ssl).toEqual({ rejectUnauthorized: true, ca: SUPABASE_ROOT_CA });
+  });
+});
 
 describe("production environment guard", () => {
   it("allows a local process that is not a Vercel deployment", () => {
