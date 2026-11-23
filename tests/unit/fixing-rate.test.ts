@@ -67,7 +67,17 @@ describe("Bullion — Fixed vs Unfixed Rate Engine (P1)", () => {
   });
 
   afterAll(async () => {
-    await StockMovement.destroy({ where: { createdById: testUser.id } });
+    if (!supplier?.id || !customer?.id) return;
+    const purchases = await Purchase.findAll({ where: { counterpartyId: supplier.id }, attributes: ["id"] });
+    const sales = await Sale.findAll({ where: { counterpartyId: customer.id }, attributes: ["id"] });
+    const purchaseIds = purchases.map((row) => row.id);
+    const saleIds = sales.map((row) => row.id);
+    if (purchaseIds.length > 0) {
+      await StockMovement.destroy({ where: { purchaseId: purchaseIds } });
+    }
+    if (saleIds.length > 0) {
+      await StockMovement.destroy({ where: { saleId: saleIds } });
+    }
     await Purchase.destroy({ where: { counterpartyId: supplier.id } });
     await Sale.destroy({ where: { counterpartyId: customer.id } });
     await Counterparty.destroy({ where: { id: [supplier.id, customer.id] } });

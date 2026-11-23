@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useTransition } from "react";
+import Decimal from "decimal.js";
 import {
   Package,
   Plus,
@@ -32,6 +33,8 @@ interface StockPositionRow {
   soldWeightGrams: string;
   adjustmentIncreaseGrams: string;
   adjustmentDecreaseGrams: string;
+  exchangeReceiptGrams: string;
+  exchangeIssueGrams: string;
   currentWeightGrams: string;
   averagePurchaseRate: string;
   totalPurchaseValue: string;
@@ -49,12 +52,14 @@ interface StockClientProps {
     purities: Array<{ id: string; label: string; fineness: string; isActive: boolean }>;
   }>;
   userRole: "ADMIN" | "STAFF";
+  variant?: "master" | "inventory";
 }
 
 export function StockClient({
   initialPositions,
   metals,
   userRole,
+  variant = "master",
 }: StockClientProps) {
   const [metalFilter, setMetalFilter] = useState<string>("ALL");
   const [search, setSearch] = useState("");
@@ -90,16 +95,16 @@ export function StockClient({
   });
 
   // KPI Calculations
-  let totalGoldGrams = 0;
-  let totalSilverGrams = 0;
-  let totalInventoryValue = 0;
+  let totalGoldGrams = new Decimal(0);
+  let totalSilverGrams = new Decimal(0);
+  let totalInventoryValue = new Decimal(0);
 
   for (const pos of initialPositions) {
-    const current = parseFloat(pos.currentWeightGrams) || 0;
-    const avgRate = parseFloat(pos.averagePurchaseRate) || 0;
-    if (pos.metalCode === "GOLD") totalGoldGrams += current;
-    if (pos.metalCode === "SILVER") totalSilverGrams += current;
-    totalInventoryValue += current * avgRate;
+    const current = new Decimal(pos.currentWeightGrams || 0);
+    const avgRate = new Decimal(pos.averagePurchaseRate || 0);
+    if (pos.metalCode === "GOLD") totalGoldGrams = totalGoldGrams.plus(current);
+    if (pos.metalCode === "SILVER") totalSilverGrams = totalSilverGrams.plus(current);
+    totalInventoryValue = totalInventoryValue.plus(current.times(avgRate));
   }
 
   const handleOpenDrilldown = async (pos: StockPositionRow) => {
@@ -140,7 +145,7 @@ export function StockClient({
             </div>
           </div>
           <div className="text-xl font-bold font-mono text-[var(--text-primary)]">
-            {formatGrams(totalGoldGrams)}
+            {formatGrams(totalGoldGrams.toFixed(4))}
           </div>
           <span className="text-[11px] text-[var(--text-muted)]">Across all gold purities</span>
         </div>
@@ -155,7 +160,7 @@ export function StockClient({
             </div>
           </div>
           <div className="text-xl font-bold font-mono text-[var(--text-primary)]">
-            {formatGrams(totalSilverGrams)}
+            {formatGrams(totalSilverGrams.toFixed(4))}
           </div>
           <span className="text-[11px] text-[var(--text-muted)]">Across all silver purities</span>
         </div>
@@ -170,7 +175,7 @@ export function StockClient({
             </div>
           </div>
           <div className="text-xl font-bold font-mono text-[#C59A58]">
-            {formatCurrency(totalInventoryValue)}
+            {formatCurrency(totalInventoryValue.toFixed(2))}
           </div>
           <span className="text-[11px] text-[var(--text-muted)]">Weight × Avg Purchase Rate</span>
         </div>
@@ -219,7 +224,7 @@ export function StockClient({
           </select>
         </div>
 
-        {isAdmin && (
+        {isAdmin && variant === "master" && (
           <button
             onClick={() => {
               setPreselectedBucket(null);
@@ -233,6 +238,13 @@ export function StockClient({
         )}
       </div>
 
+      <p className="text-[11px] text-[var(--text-muted)]">
+        Available = Opening + Purchased − Sold + Exchange in − Exchange out + Adjustment in − Adjustment out.
+        {variant === "inventory"
+          ? " These figures are the same movement totals as Stock Master. Opening stock is set there and is not edited here."
+          : " Opening stock can be set once for a bucket. Later corrections use Adjustments."}
+      </p>
+
       {/* Comprehensive Stock Inventory Table */}
       <div className="glass-card overflow-hidden border border-[var(--border-primary)] rounded-2xl shadow-sm">
         <div className="overflow-x-auto">
@@ -244,6 +256,8 @@ export function StockClient({
                 <th className="py-3 px-3 text-right">Opening</th>
                 <th className="py-3 px-3 text-right">Purchased</th>
                 <th className="py-3 px-3 text-right">Sold</th>
+                <th className="py-3 px-3 text-right">Exchange In</th>
+                <th className="py-3 px-3 text-right">Exchange Out</th>
                 <th className="py-3 px-3 text-right">Adj In</th>
                 <th className="py-3 px-3 text-right">Adj Out</th>
                 <th className="py-3 px-4 text-right bg-[#C59A58]/10 text-[#966727] dark:text-[#E4BE85] font-bold">
@@ -259,7 +273,7 @@ export function StockClient({
             <tbody className="divide-y divide-[var(--border-primary)]">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={13} className="py-12 text-center text-[var(--text-muted)]">
+                  <td colSpan={15} className="py-12 text-center text-[var(--text-muted)]">
                     No stock buckets found
                   </td>
                 </tr>
@@ -288,6 +302,12 @@ export function StockClient({
                       </td>
                       <td className="py-3 px-3 text-right font-mono text-amber-600 dark:text-amber-400 font-semibold">
                         -{formatGrams(pos.soldWeightGrams)}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono text-[var(--text-secondary)]">
+                        +{formatGrams(pos.exchangeReceiptGrams)}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono text-[var(--text-secondary)]">
+                        -{formatGrams(pos.exchangeIssueGrams)}
                       </td>
                       <td className="py-3 px-3 text-right font-mono text-[var(--text-secondary)]">
                         +{formatGrams(pos.adjustmentIncreaseGrams)}
@@ -323,7 +343,7 @@ export function StockClient({
                           >
                             <History className="w-3.5 h-3.5" />
                           </button>
-                          {!pos.hasOpeningStock && isAdmin && (
+                          {!pos.hasOpeningStock && isAdmin && variant === "master" && (
                             <button
                               onClick={() => {
                                 setPreselectedBucket({

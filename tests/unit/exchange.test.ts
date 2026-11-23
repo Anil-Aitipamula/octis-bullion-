@@ -1,0 +1,177 @@
+import "dotenv/config";
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import Decimal from "decimal.js";
+import { sequelize, Counterparty, StockMovement, User, Metal, Purity, ExchangeEntry, ExchangeItem } from "../../src/lib/db";
+import { saveExchange, postExchange, cancelExchange } from "../../src/lib/services/exchange-service";
+
+describe("exchange vouchers", () => {
+  let testUser: User;
+  let party: Counterparty;
+  let gold: Metal;
+  let silver: Metal;
+  let goldPurity: Purity;
+  let silverPurity: Purity;
+  const ids: string[] = [];
+
+  beforeAll(async () => {
+    await sequelize.authenticate();
+    testUser = (await User.findOne({ where: { role: "ADMIN" } }))!;
+    gold = (await Metal.findOne({ where: { code: "GOLD" } }))!;
+    silver = (await Metal.findOne({ where: { code: "SILVER" } }))!;
+    goldPurity = (await Purity.findOne({ where: { metalId: gold.id, label: "24K" } }))!;
+    silverPurity = (await Purity.findOne({ where: { metalId: silver.id } }))!;
+    party = await Counterparty.create({
+      name: `Exchange Party ${Date.now()}`,
+      type: "BOTH",
+      phone: "9000000000",
+      isActive: true,
+    });
+  });
+
+  afterAll(async () => {
+    for (const id of ids) {
+      const row = await ExchangeEntry.findByPk(id);
+      if (row?.status === "POSTED") {
+        await cancelExchange(testUser.id, "ADMIN", id, "Exchange test reversal");
+      }
+    }
+    if (ids.length > 0) {
+      await StockMovement.destroy({ where: { exchangeId: ids } });
+      await ExchangeItem.destroy({ where: { exchangeId: ids } });
+      await ExchangeEntry.destroy({ where: { id: ids } });
+    }
+    await Counterparty.destroy({ where: { id: party.id } });
+  });
+
+  function lines() {
+    return [
+      {
+        itemCode: "G1",
+        itemName: "Old gold",
+        grossWeight: "10.0000",
+        touch: "91.6000",
+        point: "0.5000",
+        actualTouch: "80.0000",
+        fineWeight: "1.5000",
+      },
+      {
+        itemCode: "G2",
+        itemName: "Second piece",
+        grossWeight: "2.5000",
+        touch: "99.9000",
+        point: "0",
+        actualTouch: "99.9000",
+        fineWeight: "0.2500",
+      },
+    ];
+  }
+
+  it("stores entered touch values and does not derive fine weight", async () => {
+    const saved = await saveExchange(testUser.id, "ADMIN", {
+      voucherNumber: `EX-D-${Date.now()}`,
+      date: new Date(),
+      metalId: gold.id,
+      counterpartyId: party.id,
+      partyName: party.name,
+      contactNumber: "9000000000",
+      mode: "EXCHANGE",
+      makingType: "Per gram",
+      makingAmount: "25",
+      items: lines(),
+    });
+    ids.push(saved.id);
+    expect(new Decimal(saved.grossWeight).toFixed(4)).toBe("12.5000");
+    expect(new Decimal(saved.fineWeight || 0).toFixed(4)).toBe("1.7500");
+    expect(new Decimal(saved.items?.[0].actualTouch || 0).toFixed(4)).toBe("80.0000");
+    expect(new Decimal(saved.items?.[0].fineWeight || 0).toFixed(4)).toBe("1.5000");
+    expect(new Decimal(saved.items![0].fineWeight!.toString()).equals(
+      new Decimal(saved.items![0].grossWeight.toString()).times(saved.items![0].touch!.toString()).div(100)
+    )).toBe(false);
+    const movements = await StockMovement.count({ where: { exchangeId: saved.id } });
+    expect(movements).toBe(0);
+
+    const posted = await postExchange(testUser.id, "ADMIN", saved.id);
+    expect(posted.status).toBe("POSTED");
+    expect(await StockMovement.count({ where: { exchangeId: saved.id } })).toBe(0);
+    await expect(postExchange(testUser.id, "ADMIN", saved.id)).rejects.toThrow(/cannot be posted/);
+  });
+
+  it("posts and reverses one gross movement per item for purchase and sell", async () => {
+    const purchase = await saveExchange(testUser.id, "ADMIN", {
+      voucherNumber: `EX-P-${Date.now()}`,
+      date: new Date(),
+      metalId: gold.id,
+      purityId: goldPurity.id,
+      counterpartyId: party.id,
+      partyName: party.name,
+      mode: "PURCHASE",
+      purchaseRate: "7000",
+      purchaseDiscount: "10",
+      purchaseReceipt: "100",
+      items: lines(),
+    });
+    ids.push(purchase.id);
+    expect(await StockMovement.count({ where: { exchangeId: purchase.id } })).toBe(0);
+    await postExchange(testUser.id, "ADMIN", purchase.id);
+    const receipts = await StockMovement.findAll({ where: { exchangeId: purchase.id, movementType: "EXCHANGE_RECEIPT" } });
+    expect(receipts.map((row) => new Decimal(row.weightGrams).toFixed(4)).sort()).toEqual(["10.0000", "2.5000"]);
+    await expect(postExchange(testUser.id, "ADMIN", purchase.id)).rejects.toThrow(/cannot be posted/);
+
+    const sale = await saveExchange(testUser.id, "ADMIN", {
+      voucherNumber: `EX-S-${Date.now()}`,
+      date: new Date(),
+      metalId: gold.id,
+      purityId: goldPurity.id,
+      counterpartyId: party.id,
+      partyName: party.name,
+      mode: "SELL",
+      sellRate: "7100",
+      sellDiscount: "5",
+      sellCharges: "15",
+      sellReceipt: "50",
+      items: [{ itemCode: "OUT", itemName: "Issue", grossWeight: "1.0000", fineWeight: "0.9000" }],
+    });
+    ids.push(sale.id);
+    await postExchange(testUser.id, "ADMIN", sale.id);
+    const issue = await StockMovement.findOne({ where: { exchangeId: sale.id, movementType: "EXCHANGE_ISSUE" } });
+    expect(new Decimal(issue?.weightGrams || 0).toFixed(4)).toBe("-1.0000");
+
+    const silverEntry = await saveExchange(testUser.id, "ADMIN", {
+      voucherNumber: `EX-AG-${Date.now()}`,
+      date: new Date(),
+      metalId: silver.id,
+      purityId: silverPurity.id,
+      partyName: party.name,
+      mode: "PURCHASE",
+      items: [{ itemCode: "AG", itemName: "Silver", grossWeight: "3.0000", fineWeight: "2.0000" }],
+    });
+    ids.push(silverEntry.id);
+    await postExchange(testUser.id, "ADMIN", silverEntry.id);
+    const silverMove = await StockMovement.findOne({ where: { exchangeId: silverEntry.id } });
+    expect(silverMove?.metalId).toBe(silver.id);
+    expect(silverMove?.metalId).not.toBe(gold.id);
+
+    await cancelExchange(testUser.id, "ADMIN", sale.id, "Exchange test reversal");
+    await cancelExchange(testUser.id, "ADMIN", purchase.id, "Exchange test reversal");
+    await cancelExchange(testUser.id, "ADMIN", silverEntry.id, "Exchange test reversal");
+    const goldNet = await StockMovement.sum("weightGrams", { where: { exchangeId: [purchase.id, sale.id] } });
+    const silverNet = await StockMovement.sum("weightGrams", { where: { exchangeId: silverEntry.id } });
+    expect(new Decimal(goldNet || 0).toFixed(4)).toBe("0.0000");
+    expect(new Decimal(silverNet || 0).toFixed(4)).toBe("0.0000");
+  });
+
+  it("refuses a sell when the purity bucket cannot cover the gross weight", async () => {
+    const saved = await saveExchange(testUser.id, "ADMIN", {
+      voucherNumber: `EX-SHORT-${Date.now()}`,
+      date: new Date(),
+      metalId: gold.id,
+      purityId: goldPurity.id,
+      partyName: party.name,
+      mode: "SELL",
+      items: [{ itemCode: "BIG", itemName: "Too large", grossWeight: "999999", fineWeight: "1" }],
+    });
+    ids.push(saved.id);
+    await expect(postExchange(testUser.id, "ADMIN", saved.id)).rejects.toThrow(/Insufficient/);
+    expect(await StockMovement.count({ where: { exchangeId: saved.id } })).toBe(0);
+  });
+});

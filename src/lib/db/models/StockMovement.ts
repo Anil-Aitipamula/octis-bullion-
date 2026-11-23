@@ -12,11 +12,16 @@ export interface StockMovementAttributes {
     | "SALE"
     | "SALE_CANCEL"
     | "ADJUSTMENT_INCREASE"
-    | "ADJUSTMENT_DECREASE";
+    | "ADJUSTMENT_DECREASE"
+    | "EXCHANGE_RECEIPT"
+    | "EXCHANGE_RECEIPT_CANCEL"
+    | "EXCHANGE_ISSUE"
+    | "EXCHANGE_ISSUE_CANCEL";
   weightGrams: number | string;
   purchaseId?: string | null;
   saleId?: string | null;
   adjustmentId?: string | null;
+  exchangeId?: string | null;
   openingStockId?: string | null;
   createdById: string;
   reference?: string | null;
@@ -37,6 +42,7 @@ export type StockMovementCreationAttributes = Optional<
   | "saleId"
   | "adjustmentId"
   | "openingStockId"
+  | "exchangeId"
   | "reference"
   | "createdAt"
 >;
@@ -52,11 +58,16 @@ export class StockMovement extends Model<StockMovementAttributes, StockMovementC
     | "SALE"
     | "SALE_CANCEL"
     | "ADJUSTMENT_INCREASE"
-    | "ADJUSTMENT_DECREASE";
+    | "ADJUSTMENT_DECREASE"
+    | "EXCHANGE_RECEIPT"
+    | "EXCHANGE_RECEIPT_CANCEL"
+    | "EXCHANGE_ISSUE"
+    | "EXCHANGE_ISSUE_CANCEL";
   declare weightGrams: number | string;
   declare purchaseId: string | null;
   declare saleId: string | null;
   declare adjustmentId: string | null;
+  declare exchangeId: string | null;
   declare openingStockId: string | null;
   declare createdById: string;
   declare reference: string | null;
@@ -86,7 +97,11 @@ StockMovement.init(
         "SALE",
         "SALE_CANCEL",
         "ADJUSTMENT_INCREASE",
-        "ADJUSTMENT_DECREASE"
+        "ADJUSTMENT_DECREASE",
+        "EXCHANGE_RECEIPT",
+        "EXCHANGE_RECEIPT_CANCEL",
+        "EXCHANGE_ISSUE",
+        "EXCHANGE_ISSUE_CANCEL"
       ),
       allowNull: false,
     },
@@ -103,6 +118,10 @@ StockMovement.init(
       allowNull: true,
     },
     adjustmentId: {
+      type: DataTypes.STRING(191),
+      allowNull: true,
+    },
+    exchangeId: {
       type: DataTypes.STRING(191),
       allowNull: true,
     },
@@ -132,6 +151,7 @@ StockMovement.init(
       { fields: ["purchaseId"] },
       { fields: ["saleId"] },
       { fields: ["adjustmentId"] },
+      { fields: ["exchangeId"] },
     ],
   }
 );

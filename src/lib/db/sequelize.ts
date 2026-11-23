@@ -1,22 +1,53 @@
 import { Sequelize, Transaction } from "sequelize";
 import mysql2 from "mysql2";
+import pg from "pg";
+import { databaseNameFromUrl, isPostgresUrl, poolMax, postgresSsl } from "./connection";
 
 const globalForSequelize = globalThis as unknown as {
   sequelize: Sequelize | undefined;
 };
 
+function assertTestDatabaseIsIsolated() {
+  if (!process.env.VITEST) return;
+  const name = databaseNameFromUrl();
+  if (name !== "bullion_test_db") {
+    throw new Error(
+      `Refusing to run Vitest against ${name || "(none)"}. Tests must use bullion_test_db.`
+    );
+  }
+}
+
 function createSequelizeInstance(): Sequelize {
+  assertTestDatabaseIsIsolated();
   const databaseUrl = process.env.DATABASE_URL;
+
+  if (databaseUrl && isPostgresUrl(databaseUrl)) {
+    const ssl = postgresSsl(databaseUrl);
+    return new Sequelize(databaseUrl, {
+      dialect: "postgres",
+      dialectModule: pg,
+      pool: {
+        max: poolMax(),
+        min: 0,
+        acquire: 30000,
+        idle: 10000,
+        evict: 10000,
+      },
+      dialectOptions: ssl ? { ssl } : {},
+      logging: process.env.DEBUG === "true" ? console.log : false,
+    });
+  }
 
   if (databaseUrl && databaseUrl.startsWith("mysql")) {
     return new Sequelize(databaseUrl, {
       dialect: "mysql",
       dialectModule: mysql2,
       pool: {
-        max: Number(process.env.DB_POOL_MAX || 10),
+        max: poolMax(),
         min: 0,
         acquire: 30000,
         idle: 10000,
+        evict: 10000,
       },
       dialectOptions: {
         decimalNumbers: true,
@@ -35,10 +66,11 @@ function createSequelizeInstance(): Sequelize {
       dialect: "mysql",
       dialectModule: mysql2,
       pool: {
-        max: Number(process.env.DB_POOL_MAX || 10),
+        max: poolMax(),
         min: 0,
         acquire: 30000,
         idle: 10000,
+        evict: 10000,
       },
       dialectOptions: {
         decimalNumbers: true,

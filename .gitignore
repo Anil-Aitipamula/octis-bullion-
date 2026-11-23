@@ -11,10 +11,18 @@ dist/
 
 # Environment variables - NEVER COMMIT SECRETS
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+**/secrets/
+
+# Database dumps and customer data. Schema migrations stay tracked.
+*.sql
+!supabase/migrations/*.sql
+*.dump
+backups/
 
 # Debug
 npm-debug.log*

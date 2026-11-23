@@ -1,5 +1,7 @@
 import { betterAuth } from "better-auth";
 import mysql from "mysql2/promise";
+import pg from "pg";
+import { isPostgresUrl, poolMax, postgresSsl } from "@/lib/db/connection";
 
 const appUrl =
   process.env.NEXT_PUBLIC_APP_URL ||
@@ -10,19 +12,29 @@ const appUrl =
     ? `https://${process.env.VERCEL_URL}`
     : "http://localhost:3000");
 
-const mysqlPool = mysql.createPool({
-  host: process.env.MYSQL_HOST || "127.0.0.1",
-  port: Number(process.env.MYSQL_PORT || 3306),
-  user: process.env.MYSQL_USER || "root",
-  password: process.env.MYSQL_PASSWORD || "",
-  database: process.env.MYSQL_DATABASE || "bullion_db",
-  waitForConnections: true,
-  connectionLimit: Number(process.env.DB_POOL_MAX || 10),
-  queueLimit: 0,
-});
+function createAuthDatabase() {
+  const databaseUrl = process.env.DATABASE_URL || "";
+  if (isPostgresUrl(databaseUrl)) {
+    return new pg.Pool({
+      connectionString: databaseUrl,
+      max: poolMax(),
+      ssl: postgresSsl(databaseUrl),
+    });
+  }
+  return mysql.createPool({
+    host: process.env.MYSQL_HOST || "127.0.0.1",
+    port: Number(process.env.MYSQL_PORT || 3306),
+    user: process.env.MYSQL_USER || "root",
+    password: process.env.MYSQL_PASSWORD || "",
+    database: process.env.MYSQL_DATABASE || "bullion_db",
+    waitForConnections: true,
+    connectionLimit: poolMax(),
+    queueLimit: 0,
+  });
+}
 
 export const auth = betterAuth({
-  database: mysqlPool,
+  database: createAuthDatabase(),
   secret:
     process.env.BETTER_AUTH_SECRET ||
     (process.env.NODE_ENV === "production"

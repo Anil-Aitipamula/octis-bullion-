@@ -4,6 +4,7 @@ import { listSales } from "@/lib/services/sale-service";
 import { getAllMetals } from "@/lib/services/master-service";
 import { listCounterparties } from "@/lib/services/counterparty-service";
 import { requireUser } from "@/lib/auth/session";
+import { RateBlock } from "@/lib/db";
 import { SalesClient } from "./sales-client";
 
 export const metadata = {
@@ -13,10 +14,18 @@ export const metadata = {
 export default async function SalesPage() {
   const user = await requireUser();
 
-  const [sales, metals, counterparties] = await Promise.all([
+  const [sales, metals, counterparties, rateBlocks] = await Promise.all([
     listSales(),
     getAllMetals(true),
     listCounterparties({ isActive: true }),
+    RateBlock.findAll({
+      include: [
+        { association: "metal", attributes: ["name", "code"] },
+        { association: "purity", attributes: ["label"] },
+        { association: "fulfilledSale", attributes: ["weightGrams", "invoiceNumber"] },
+      ],
+      order: [["createdAt", "DESC"]],
+    }),
   ]);
 
   // Buyers are counterparties with type CUSTOMER or BOTH
@@ -26,6 +35,8 @@ export default async function SalesPage() {
       id: c.id,
       name: c.name,
       phone: c.phone,
+      serialNumber: c.serialNumber,
+      alias: c.alias,
     }));
 
   const serializedMetals = metals.map((m) => ({
@@ -53,6 +64,8 @@ export default async function SalesPage() {
     ratePerGram: s.ratePerGram.toString(),
     totalAmount: s.totalAmount.toString(),
     paymentMode: s.paymentMode,
+    pendingInvoice: Boolean(s.pendingInvoice),
+    makingCharge: s.makingCharge != null ? String(s.makingCharge) : null,
     notes: s.notes,
     status: s.status,
     rateType: s.rateType || "FIXED",
@@ -68,6 +81,25 @@ export default async function SalesPage() {
     counterparty: s.counterparty ? { id: s.counterparty.id, name: s.counterparty.name, phone: s.counterparty.phone } : null,
     createdBy: s.createdBy ? { id: s.createdBy.id, name: s.createdBy.name, email: s.createdBy.email } : { id: s.createdById, name: "System", email: "" },
     fixedBy: (s as any).fixedBy ? { id: (s as any).fixedBy.id, name: (s as any).fixedBy.name, email: (s as any).fixedBy.email } : null,
+    items: (s.items || []).map((item) => ({
+      id: item.id,
+      lineNumber: item.lineNumber,
+      itemCode: item.itemCode,
+      itemName: item.itemName,
+      metalId: item.metalId,
+      purityId: item.purityId,
+      weightGrams: String(item.weightGrams),
+      ratePerGram: String(item.ratePerGram),
+      totalAmount: String(item.totalAmount),
+      makingCharge: item.makingCharge != null ? String(item.makingCharge) : null,
+      bookingRatePerGram: item.bookingRatePerGram != null ? String(item.bookingRatePerGram) : null,
+      metal: item.metal
+        ? { id: item.metal.id, name: item.metal.name, code: item.metal.code }
+        : { id: item.metalId, name: "", code: "" },
+      purity: item.purity
+        ? { id: item.purity.id, label: item.purity.label, fineness: String(item.purity.fineness) }
+        : { id: item.purityId, label: "", fineness: "0" },
+    })),
   }));
 
   return (
@@ -81,6 +113,21 @@ export default async function SalesPage() {
           initialSales={serializedSales}
           metals={serializedMetals}
           buyers={buyers}
+          bookings={rateBlocks.map((block) => {
+            const plain = block.get({ plain: true }) as any;
+            return {
+              id: plain.id,
+              blockNumber: plain.blockNumber,
+              counterpartyId: plain.counterpartyId,
+              date: new Date(plain.createdAt).toISOString(),
+              status: plain.status,
+              blockedWeightGrams: String(plain.blockedWeightGrams),
+              blockedRatePerGram: String(plain.blockedRatePerGram),
+              metalName: plain.metal?.name || "",
+              purityLabel: plain.purity?.label || "",
+              deliveryWeight: plain.fulfilledSale?.weightGrams != null ? String(plain.fulfilledSale.weightGrams) : null,
+            };
+          })}
           userRole={user.role}
         />
       </Suspense>

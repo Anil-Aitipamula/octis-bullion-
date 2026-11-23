@@ -20,6 +20,7 @@ import {
   ArrowUpRight,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { formatPartyLabel } from "@/lib/utils/helpers";
 import {
   recordPartySettlementAction,
   cancelPartySettlementAction,
@@ -31,6 +32,8 @@ interface CounterpartyItem {
   name: string;
   type: string;
   phone: string | null;
+  serialNumber?: string | null;
+  alias?: string | null;
 }
 
 interface MetalItem {
@@ -41,7 +44,7 @@ interface MetalItem {
     id: string;
     name: string;
     label: string;
-    purityPercentage: string;
+    fineness: string;
   }[];
 }
 
@@ -66,7 +69,7 @@ interface SettlementItem {
   notes: string | null;
   counterparty?: CounterpartyItem | null;
   metal?: { id: string; name: string; code: string } | null;
-  purity?: { id: string; name: string; label: string } | null;
+  purity?: { id: string; label: string; fineness?: string } | null;
   payment?: { id: string; paymentNumber: string; amount: string; status: string } | null;
   createdBy?: { id: string; name: string; email: string } | null;
 }
@@ -330,7 +333,7 @@ export function SettlementsClient({
             <option value="ALL">All Counterparties</option>
             {counterparties.map((cp) => (
               <option key={cp.id} value={cp.id}>
-                {cp.name} ({cp.type})
+                {formatPartyLabel(cp)} ({cp.type})
               </option>
             ))}
           </select>
@@ -434,7 +437,7 @@ export function SettlementsClient({
                       </span>
                       <span className="text-[10px] text-muted-foreground block">
                         {s.metalDirection === "DELIVER_TO_PARTY" ? "Delivered to party" : "Received from party"}
-                        {s.purity?.name ? ` (${s.purity.name})` : ""}
+                        {s.purity?.label ? ` (${s.purity.label})` : ""}
                       </span>
                     </td>
 
@@ -533,7 +536,7 @@ export function SettlementsClient({
                 >
                   {counterparties.map((cp) => (
                     <option key={cp.id} value={cp.id}>
-                      {cp.name} ({cp.type})
+                      {formatPartyLabel(cp)} ({cp.type})
                     </option>
                   ))}
                 </select>
@@ -598,7 +601,7 @@ export function SettlementsClient({
                     >
                       {formPurities.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.name} ({parseFloat(p.purityPercentage).toFixed(1)}%)
+                          {p.label} ({Number(p.fineness).toFixed(4)})
                         </option>
                       ))}
                     </select>

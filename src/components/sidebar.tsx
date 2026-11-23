@@ -28,6 +28,10 @@ import {
   Coins,
   Lock,
   Scale,
+  ArrowLeftRight,
+  FlaskConical,
+  BookOpen,
+  Layers,
 } from "lucide-react";
 import { authClient } from "@/lib/auth/auth-client";
 import { useTheme } from "@/components/theme-provider";
@@ -71,6 +75,9 @@ function NavContent({
 }: NavContentProps) {
   const isActive = (href: string) => {
     if (href === "/dashboard") return pathname === "/dashboard";
+    if (href === "/reports") {
+      return pathname === "/reports" || (pathname.startsWith("/reports/") && !pathname.startsWith("/reports/debit-credit"));
+    }
     return pathname.startsWith(href);
   };
 
@@ -239,18 +246,23 @@ export function Sidebar({ user }: SidebarProps) {
     { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
     { label: "Purchases", href: "/purchases", icon: ShoppingCart },
     { label: "Sales", href: "/sales", icon: TrendingDown },
+    { label: "Exchange", href: "/exchanges", icon: ArrowLeftRight },
+    { label: "Refine", href: "/refines", icon: FlaskConical },
     { label: "Rates Desk", href: "/rates", icon: TrendingUp },
-    { label: "Rate Booking", href: "/rate-blocks", icon: BookmarkCheck },
+    { label: "Bookings", href: "/rate-blocks", icon: BookmarkCheck },
     { label: "Payments", href: "/payments", icon: Wallet },
+    { label: "Outstanding", href: "/outstanding", icon: BookOpen },
     { label: "Dual Settlement", href: "/settlements", icon: Scale },
     { label: "Drawer Closing", href: "/cash-closing", icon: Lock },
-    { label: "Stock", href: "/stock", icon: Package },
+    { label: "Stock Master", href: "/stock", icon: Package },
+    { label: "Stock Wise Inventory", href: "/stock-inventory", icon: Layers },
     { label: "Coins & Bars", href: "/denominations", icon: Coins },
     { label: "Reports", href: "/reports", icon: BarChart3 },
+    { label: "Debit Credit", href: "/reports/debit-credit", icon: ArrowLeftRight },
     { label: "Adjustments", href: "/adjustments", icon: Sliders },
     { label: "Transactions", href: "/transactions", icon: History },
     { label: "Masters", href: "/masters", icon: ShieldCheck },
-    { label: "Counterparties", href: "/counterparties", icon: UserCog },
+    { label: "Party Master", href: "/counterparties", icon: UserCog },
   ];
 
   const adminItems: NavItem[] = [];

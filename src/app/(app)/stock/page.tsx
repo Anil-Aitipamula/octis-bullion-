@@ -5,7 +5,7 @@ import { requireUser } from "@/lib/auth/session";
 import { StockClient } from "./stock-client";
 
 export const metadata = {
-  title: "Current Stock & Valuation — Bullion",
+  title: "Stock Master — Bullion",
 };
 
 export default async function StockPage() {
@@ -28,6 +28,8 @@ export default async function StockPage() {
     soldWeightGrams: p.soldWeightGrams.toString(),
     adjustmentIncreaseGrams: p.adjustmentIncreaseGrams.toString(),
     adjustmentDecreaseGrams: p.adjustmentDecreaseGrams.toString(),
+    exchangeReceiptGrams: p.exchangeReceiptGrams.toString(),
+    exchangeIssueGrams: p.exchangeIssueGrams.toString(),
     currentWeightGrams: p.currentWeightGrams.toString(),
     averagePurchaseRate: p.averagePurchaseRate.toString(),
     totalPurchaseValue: p.totalPurchaseValue.toString(),
@@ -51,13 +53,14 @@ export default async function StockPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Physical Stock & Valuation"
-        subtitle="Authoritative inventory balances derived strictly from the append-only stock movement ledger"
+        title="Stock Master"
+        subtitle="Metal and purity buckets. Available weight is the signed total of the stock movements."
       />
       <StockClient
         initialPositions={serializedPositions}
         metals={serializedMetals}
         userRole={user.role}
+        variant="master"
       />
     </div>
   );

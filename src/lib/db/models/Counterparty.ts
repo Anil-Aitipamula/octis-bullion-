@@ -1,6 +1,8 @@
 import { DataTypes, Model, Optional } from "sequelize";
 import { sequelize } from "../sequelize";
 
+export type PartyKind = "INDIVIDUAL" | "ORGANISATION";
+
 export interface CounterpartyAttributes {
   id: string;
   name: string;
@@ -10,13 +12,88 @@ export interface CounterpartyAttributes {
   type: "SUPPLIER" | "CUSTOMER" | "BOTH";
   isActive: boolean;
   notes?: string | null;
+  partyKind: PartyKind;
+  firstName?: string | null;
+  middleName?: string | null;
+  lastName?: string | null;
+  fullName?: string | null;
+  alias?: string | null;
+  serialNumber?: string | null;
+  contact2?: string | null;
+  reference?: string | null;
+  state?: string | null;
+  district?: string | null;
+  taluka?: string | null;
+  village?: string | null;
+  pinCode?: string | null;
+  pan?: string | null;
+  aadhaar?: string | null;
+  gstin?: string | null;
+  occupation?: string | null;
+  dateOfBirth?: string | null;
+  anniversaryDate?: string | null;
+  referenceBy?: string | null;
+  communication?: string | null;
+  creditLimit?: string | null;
+  openingBalanceDate?: string | null;
+  openingDebit?: string | null;
+  openingCredit?: string | null;
+  bankName?: string | null;
+  ifsc?: string | null;
+  accountNumber?: string | null;
+  branch?: string | null;
+  isVip: boolean;
+  event?: string | null;
+  udhariType?: string | null;
+  averageRate?: string | null;
   createdAt?: Date;
   updatedAt?: Date;
 }
 
 export type CounterpartyCreationAttributes = Optional<
   CounterpartyAttributes,
-  "id" | "phone" | "email" | "address" | "isActive" | "notes" | "createdAt" | "updatedAt"
+  | "id"
+  | "phone"
+  | "email"
+  | "address"
+  | "isActive"
+  | "notes"
+  | "partyKind"
+  | "firstName"
+  | "middleName"
+  | "lastName"
+  | "fullName"
+  | "alias"
+  | "serialNumber"
+  | "contact2"
+  | "reference"
+  | "state"
+  | "district"
+  | "taluka"
+  | "village"
+  | "pinCode"
+  | "pan"
+  | "aadhaar"
+  | "gstin"
+  | "occupation"
+  | "dateOfBirth"
+  | "anniversaryDate"
+  | "referenceBy"
+  | "communication"
+  | "creditLimit"
+  | "openingBalanceDate"
+  | "openingDebit"
+  | "openingCredit"
+  | "bankName"
+  | "ifsc"
+  | "accountNumber"
+  | "branch"
+  | "isVip"
+  | "event"
+  | "udhariType"
+  | "averageRate"
+  | "createdAt"
+  | "updatedAt"
 >;
 
 export class Counterparty extends Model<CounterpartyAttributes, CounterpartyCreationAttributes> implements CounterpartyAttributes {
@@ -28,6 +105,40 @@ export class Counterparty extends Model<CounterpartyAttributes, CounterpartyCrea
   declare type: "SUPPLIER" | "CUSTOMER" | "BOTH";
   declare isActive: boolean;
   declare notes: string | null;
+  declare partyKind: PartyKind;
+  declare firstName: string | null;
+  declare middleName: string | null;
+  declare lastName: string | null;
+  declare fullName: string | null;
+  declare alias: string | null;
+  declare serialNumber: string | null;
+  declare contact2: string | null;
+  declare reference: string | null;
+  declare state: string | null;
+  declare district: string | null;
+  declare taluka: string | null;
+  declare village: string | null;
+  declare pinCode: string | null;
+  declare pan: string | null;
+  declare aadhaar: string | null;
+  declare gstin: string | null;
+  declare occupation: string | null;
+  declare dateOfBirth: string | null;
+  declare anniversaryDate: string | null;
+  declare referenceBy: string | null;
+  declare communication: string | null;
+  declare creditLimit: string | null;
+  declare openingBalanceDate: string | null;
+  declare openingDebit: string | null;
+  declare openingCredit: string | null;
+  declare bankName: string | null;
+  declare ifsc: string | null;
+  declare accountNumber: string | null;
+  declare branch: string | null;
+  declare isVip: boolean;
+  declare event: string | null;
+  declare udhariType: string | null;
+  declare averageRate: string | null;
   declare readonly createdAt: Date;
   declare readonly updatedAt: Date;
 }
@@ -67,6 +178,44 @@ Counterparty.init(
       type: DataTypes.TEXT,
       allowNull: true,
     },
+    partyKind: {
+      type: DataTypes.ENUM("INDIVIDUAL", "ORGANISATION"),
+      allowNull: false,
+      defaultValue: "INDIVIDUAL",
+    },
+    firstName: { type: DataTypes.STRING(100), allowNull: true },
+    middleName: { type: DataTypes.STRING(100), allowNull: true },
+    lastName: { type: DataTypes.STRING(100), allowNull: true },
+    fullName: { type: DataTypes.STRING(191), allowNull: true },
+    alias: { type: DataTypes.STRING(191), allowNull: true },
+    serialNumber: { type: DataTypes.STRING(50), allowNull: true, unique: true },
+    contact2: { type: DataTypes.STRING(50), allowNull: true },
+    reference: { type: DataTypes.STRING(191), allowNull: true },
+    state: { type: DataTypes.STRING(100), allowNull: true },
+    district: { type: DataTypes.STRING(100), allowNull: true },
+    taluka: { type: DataTypes.STRING(100), allowNull: true },
+    village: { type: DataTypes.STRING(100), allowNull: true },
+    pinCode: { type: DataTypes.STRING(6), allowNull: true },
+    pan: { type: DataTypes.STRING(10), allowNull: true },
+    aadhaar: { type: DataTypes.STRING(12), allowNull: true },
+    gstin: { type: DataTypes.STRING(15), allowNull: true },
+    occupation: { type: DataTypes.STRING(100), allowNull: true },
+    dateOfBirth: { type: DataTypes.DATEONLY, allowNull: true },
+    anniversaryDate: { type: DataTypes.DATEONLY, allowNull: true },
+    referenceBy: { type: DataTypes.STRING(191), allowNull: true },
+    communication: { type: DataTypes.TEXT, allowNull: true },
+    creditLimit: { type: DataTypes.DECIMAL(16, 2), allowNull: true },
+    openingBalanceDate: { type: DataTypes.DATEONLY, allowNull: true },
+    openingDebit: { type: DataTypes.DECIMAL(16, 2), allowNull: true },
+    openingCredit: { type: DataTypes.DECIMAL(16, 2), allowNull: true },
+    bankName: { type: DataTypes.STRING(191), allowNull: true },
+    ifsc: { type: DataTypes.STRING(11), allowNull: true },
+    accountNumber: { type: DataTypes.STRING(30), allowNull: true },
+    branch: { type: DataTypes.STRING(191), allowNull: true },
+    isVip: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    event: { type: DataTypes.STRING(191), allowNull: true },
+    udhariType: { type: DataTypes.STRING(100), allowNull: true },
+    averageRate: { type: DataTypes.DECIMAL(12, 4), allowNull: true },
   },
   {
     sequelize,
@@ -75,6 +224,8 @@ Counterparty.init(
     indexes: [
       { fields: ["type"] },
       { fields: ["isActive"] },
+      { fields: ["partyKind"] },
+      { fields: ["serialNumber"], unique: true },
     ],
   }
 );

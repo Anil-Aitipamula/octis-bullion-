@@ -13,6 +13,8 @@
     "test": "vitest run",
     "db:sync": "npx tsx scripts/seed-mysql.ts",
     "db:seed": "npx tsx scripts/seed-mysql.ts",
+    "db:schema:postgres": "node scripts/export-postgres-schema.mjs",
+    "db:migrate:dry-run": "tsx scripts/migrate-mysql-to-postgres.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -35,6 +37,8 @@
     "lucide-react": "^1.23.0",
     "mysql2": "^3.24.5",
     "next": "16.2.10",
+    "pg": "^8.23.1",
+    "pg-hstore": "^2.3.4",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "react-redux": "^9.3.0",
@@ -47,6 +51,7 @@
     "@tailwindcss/postcss": "^4",
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^20",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "dotenv": "^17.4.2",

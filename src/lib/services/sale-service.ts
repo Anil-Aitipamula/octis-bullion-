@@ -16,8 +16,10 @@
  */
 
 import Decimal from "decimal.js";
+import { Op } from "sequelize";
 import {
   Sale,
+  SaleItem,
   StockMovement,
   Metal,
   Purity,
@@ -25,6 +27,7 @@ import {
   User,
   runTransaction,
 } from "@/lib/db";
+import { ensureSaleItemSchema } from "@/lib/db/ensure-sale-item";
 import { writeAudit } from "./audit-service";
 import { assertMetalActive, assertPurityActive } from "./master-service";
 import {
@@ -37,23 +40,147 @@ import type { Role, PaymentMode, TransactionStatus } from "@/lib/db/types";
 // Input Types
 // ---------------------------------------------------------------------------
 
+export interface SaleItemInput {
+  itemCode?: string;
+  itemName?: string;
+  metalId: string;
+  purityId: string;
+  weightGrams: string;
+  ratePerGram?: string;
+  makingCharge?: string;
+  bookingRatePerGram?: string;
+}
+
 export interface CreateSaleInput {
   invoiceNumber: string;
   date: Date;
   buyerName: string;
   buyerContact?: string;
   counterpartyId?: string;
-  metalId: string;
-  purityId: string;
+  metalId?: string;
+  purityId?: string;
   /** Passed as string to preserve Decimal precision */
-  weightGrams: string;
+  weightGrams?: string;
   /** Passed as string to preserve Decimal precision */
-  ratePerGram: string;
+  ratePerGram?: string;
   paymentMode: PaymentMode;
+  makingCharge?: string;
   notes?: string;
   rateType?: "FIXED" | "UNFIXED";
   provisionalRate?: string;
+  items?: SaleItemInput[];
 }
+
+export interface SaleMetalLine {
+  metalId: string;
+  purityId: string;
+  weightGrams: number | string;
+  totalAmount: number | string;
+}
+
+interface PreparedLine {
+  itemCode: string | null;
+  itemName: string | null;
+  metalId: string;
+  purityId: string;
+  weight: Decimal;
+  rate: Decimal;
+  total: Decimal;
+  making: Decimal | null;
+  bookingRate: Decimal | null;
+}
+
+export function metalLinesFromSale(sale: {
+  metalId: string;
+  purityId: string;
+  weightGrams: number | string;
+  totalAmount: number | string;
+  items?: Array<{
+    metalId: string;
+    purityId: string;
+    weightGrams: number | string;
+    totalAmount: number | string;
+  }> | null;
+}): SaleMetalLine[] {
+  if (sale.items && sale.items.length > 0) {
+    return sale.items.map((item) => ({
+      metalId: item.metalId,
+      purityId: item.purityId,
+      weightGrams: item.weightGrams,
+      totalAmount: item.totalAmount,
+    }));
+  }
+  return [{
+    metalId: sale.metalId,
+    purityId: sale.purityId,
+    weightGrams: sale.weightGrams,
+    totalAmount: sale.totalAmount,
+  }];
+}
+
+function prepareLines(input: CreateSaleInput, isUnfixed: boolean): PreparedLine[] {
+  const source: SaleItemInput[] = input.items && input.items.length > 0
+    ? input.items
+    : [{
+        metalId: input.metalId || "",
+        purityId: input.purityId || "",
+        weightGrams: input.weightGrams || "",
+        ratePerGram: input.ratePerGram,
+        makingCharge: input.makingCharge,
+      }];
+
+  if (source.length === 0) throw new Error("A sale needs at least one item.");
+  if (isUnfixed && source.length > 1) throw new Error("An unfixed sale can contain one item.");
+
+  return source.map((line, index) => {
+    const weight = new Decimal(line.weightGrams || "0");
+    const rate = line.ratePerGram ? new Decimal(line.ratePerGram) : new Decimal(0);
+    if (weight.lessThanOrEqualTo(0)) throw new Error(`Item ${index + 1} weight must be positive.`);
+    if (!isUnfixed && rate.lessThanOrEqualTo(0)) throw new Error(`Item ${index + 1} rate must be positive.`);
+    if (!line.metalId || !line.purityId) throw new Error(`Item ${index + 1} needs a metal and purity.`);
+    const making = line.makingCharge != null && line.makingCharge.trim() !== ""
+      ? new Decimal(line.makingCharge).toDecimalPlaces(2)
+      : null;
+    if (making && making.lessThan(0)) throw new Error("Making charge cannot be negative.");
+    const booking = line.bookingRatePerGram != null && line.bookingRatePerGram.trim() !== ""
+      ? new Decimal(line.bookingRatePerGram)
+      : null;
+    return {
+      itemCode: line.itemCode?.trim() || null,
+      itemName: line.itemName?.trim() || null,
+      metalId: line.metalId,
+      purityId: line.purityId,
+      weight,
+      rate,
+      total: weight.times(rate).toDecimalPlaces(2),
+      making,
+      bookingRate: booking,
+    };
+  });
+}
+
+function headerFromLines(lines: PreparedLine[]) {
+  const first = lines[0];
+  const weight = lines.reduce((sum, line) => sum.plus(line.weight), new Decimal(0));
+  const total = lines.reduce((sum, line) => sum.plus(line.total), new Decimal(0));
+  const makingLines = lines.filter((line) => line.making != null);
+  const making = makingLines.length > 0
+    ? makingLines.reduce((sum, line) => sum.plus(line.making || 0), new Decimal(0))
+    : null;
+  return {
+    metalId: first.metalId,
+    purityId: first.purityId,
+    weightGrams: weight.toFixed(4),
+    ratePerGram: first.rate.toFixed(4),
+    totalAmount: total.toFixed(2),
+    makingCharge: making ? making.toFixed(2) : null,
+  };
+}
+
+const itemInclude = [
+  { model: Metal, as: "metal" },
+  { model: Purity, as: "purity" },
+];
 
 // ---------------------------------------------------------------------------
 // Create Sale (DRAFT)
@@ -64,18 +191,16 @@ export async function createSale(
   _actorRole: Role,
   input: CreateSaleInput
 ) {
+  await ensureSaleItemSchema();
   const isUnfixed = input.rateType === "UNFIXED";
-  const weight = new Decimal(input.weightGrams);
-  const rate = input.ratePerGram ? new Decimal(input.ratePerGram) : new Decimal(0);
-
-  if (weight.lessThanOrEqualTo(0)) throw new Error("Weight must be positive.");
-  if (!isUnfixed && rate.lessThanOrEqualTo(0)) throw new Error("Rate must be positive.");
-
-  const total = weight.times(rate).toDecimalPlaces(2);
+  const lines = prepareLines(input, isUnfixed);
+  const header = headerFromLines(lines);
 
   return runTransaction(async (t) => {
-    await assertMetalActive(t, input.metalId);
-    await assertPurityActive(t, input.purityId, input.metalId);
+    for (const line of lines) {
+      await assertMetalActive(t, line.metalId);
+      await assertPurityActive(t, line.purityId, line.metalId);
+    }
 
     const sale = await Sale.create(
       {
@@ -84,19 +209,38 @@ export async function createSale(
         buyerName: input.buyerName,
         buyerContact: input.buyerContact || null,
         counterpartyId: input.counterpartyId || null,
-        metalId: input.metalId,
-        purityId: input.purityId,
-        weightGrams: weight.toString(),
-        ratePerGram: rate.toString(),
-        totalAmount: total.toString(),
+        metalId: header.metalId,
+        purityId: header.purityId,
+        weightGrams: header.weightGrams,
+        ratePerGram: header.ratePerGram,
+        totalAmount: header.totalAmount,
         paymentMode: input.paymentMode,
+        pendingInvoice: false,
+        makingCharge: header.makingCharge,
         notes: input.notes || null,
         status: "DRAFT",
         rateType: isUnfixed ? "UNFIXED" : "FIXED",
         rateStatus: isUnfixed ? "UNFIXED" : "FIXED",
-        provisionalRate: isUnfixed && input.ratePerGram ? input.ratePerGram : null,
+        provisionalRate: isUnfixed && lines[0].rate.greaterThan(0) ? lines[0].rate.toString() : null,
         createdById: actorId,
       },
+      { transaction: t }
+    );
+
+    await SaleItem.bulkCreate(
+      lines.map((line, index) => ({
+        saleId: sale.id,
+        lineNumber: index + 1,
+        itemCode: line.itemCode,
+        itemName: line.itemName,
+        metalId: line.metalId,
+        purityId: line.purityId,
+        weightGrams: line.weight.toFixed(4),
+        ratePerGram: line.rate.toFixed(4),
+        totalAmount: line.total.toFixed(2),
+        makingCharge: line.making ? line.making.toFixed(2) : null,
+        bookingRatePerGram: line.bookingRate ? line.bookingRate.toFixed(4) : null,
+      })),
       { transaction: t }
     );
 
@@ -125,6 +269,7 @@ export async function postSale(
   _actorRole: Role,
   saleId: string
 ) {
+  await ensureSaleItemSchema();
   return runTransaction(async (t) => {
     const sale = await Sale.findByPk(saleId, {
       transaction: t,
@@ -141,32 +286,64 @@ export async function postSale(
       );
     }
 
-    // Validate metal/purity still active
-    await assertMetalActive(t, sale.metalId);
-    await assertPurityActive(t, sale.purityId, sale.metalId);
+    const existingMovements = await StockMovement.count({
+      where: { saleId: sale.id, movementType: "SALE" },
+      transaction: t,
+    });
+    if (existingMovements > 0) {
+      throw new Error(`Sale ${sale.invoiceNumber} already has stock movements.`);
+    }
 
-    const saleWeight = new Decimal(sale.weightGrams);
+    const storedItems = (await SaleItem.findAll({
+      where: { saleId: sale.id },
+      transaction: t,
+      order: [["lineNumber", "ASC"]],
+    }));
+    const lines = storedItems.length > 0
+      ? storedItems.map((item) => ({
+          lineNumber: item.lineNumber,
+          metalId: item.metalId,
+          purityId: item.purityId,
+          weight: new Decimal(item.weightGrams),
+        }))
+      : [{
+          lineNumber: 1,
+          metalId: sale.metalId,
+          purityId: sale.purityId,
+          weight: new Decimal(sale.weightGrams),
+        }];
 
-    // CRITICAL: Stock check inside the same transaction
-    await assertSufficientStock(t, sale.metalId, sale.purityId, saleWeight);
+    const buckets = new Map<string, { metalId: string; purityId: string; weight: Decimal }>();
+    for (const line of lines) {
+      await assertMetalActive(t, line.metalId);
+      await assertPurityActive(t, line.purityId, line.metalId);
+      const key = `${line.metalId}|${line.purityId}`;
+      const current = buckets.get(key) || { metalId: line.metalId, purityId: line.purityId, weight: new Decimal(0) };
+      current.weight = current.weight.plus(line.weight);
+      buckets.set(key, current);
+    }
 
-    // 1. Update Sale status
+    for (const bucket of buckets.values()) {
+      await assertSufficientStock(t, bucket.metalId, bucket.purityId, bucket.weight);
+    }
+
     sale.status = "POSTED";
     await sale.save({ transaction: t });
 
-    // 2. Create append-only StockMovement (negative = stock out)
-    await StockMovement.create(
-      {
-        metalId: sale.metalId,
-        purityId: sale.purityId,
-        movementType: "SALE",
-        weightGrams: saleWeight.negated().toString(), // negative
-        saleId: sale.id,
-        createdById: actorId,
-        reference: `Sale ${sale.invoiceNumber}`,
-      },
-      { transaction: t }
-    );
+    for (const line of lines) {
+      await StockMovement.create(
+        {
+          metalId: line.metalId,
+          purityId: line.purityId,
+          movementType: "SALE",
+          weightGrams: line.weight.negated().toFixed(4),
+          saleId: sale.id,
+          createdById: actorId,
+          reference: `Sale ${sale.invoiceNumber} line ${line.lineNumber}`,
+        },
+        { transaction: t }
+      );
+    }
 
     // 3. Audit
     await writeAudit(t, {
@@ -179,13 +356,14 @@ export async function postSale(
       purityId: sale.purityId,
       prevState: { status: "DRAFT" },
       nextState: { status: "POSTED" },
-      description: `Sale posted: ${sale.invoiceNumber} -${saleWeight.toFixed(4)}g`,
+      description: `Sale posted: ${sale.invoiceNumber} -${lines.reduce((sum, line) => sum.plus(line.weight), new Decimal(0)).toFixed(4)}g across ${lines.length} item${lines.length === 1 ? "" : "s"}`,
     });
 
     const reloaded = await Sale.findByPk(saleId, {
       include: [
         { model: Metal, as: "metal" },
         { model: Purity, as: "purity" },
+        { model: SaleItem, as: "items", include: itemInclude },
       ],
       transaction: t,
     });
@@ -208,6 +386,7 @@ export async function cancelSale(
     throw new UnauthorizedError("cancel sale");
   }
   if (!reason?.trim()) throw new Error("Cancellation reason is required.");
+  await ensureSaleItemSchema();
 
   return runTransaction(async (t) => {
     const sale = await Sale.findByPk(saleId, {
@@ -227,23 +406,33 @@ export async function cancelSale(
 
     // 1. Mark CANCELLED
     sale.status = "CANCELLED";
+    sale.pendingInvoice = false;
     sale.cancelReason = reason.trim();
     sale.cancelledAt = new Date();
     await sale.save({ transaction: t });
 
-    // 2. Reversing movement (positive = stock in)
-    await StockMovement.create(
-      {
-        metalId: sale.metalId,
-        purityId: sale.purityId,
-        movementType: "SALE_CANCEL",
-        weightGrams: sale.weightGrams, // positive (returns to stock)
-        saleId: sale.id,
-        createdById: actorId,
-        reference: `Cancel of sale ${sale.invoiceNumber}: ${reason}`,
-      },
-      { transaction: t }
-    );
+    const postedMovements = await StockMovement.findAll({
+      where: { saleId: sale.id, movementType: "SALE" },
+      transaction: t,
+    });
+    if (postedMovements.length === 0) {
+      throw new Error(`Sale ${sale.invoiceNumber} has no stock movement to reverse.`);
+    }
+
+    for (const movement of postedMovements) {
+      await StockMovement.create(
+        {
+          metalId: movement.metalId,
+          purityId: movement.purityId,
+          movementType: "SALE_CANCEL",
+          weightGrams: new Decimal(movement.weightGrams).abs().toFixed(4),
+          saleId: sale.id,
+          createdById: actorId,
+          reference: `Cancel of sale ${sale.invoiceNumber}: ${reason}`,
+        },
+        { transaction: t }
+      );
+    }
 
     // 3. Audit
     await writeAudit(t, {
@@ -268,12 +457,14 @@ export async function cancelSale(
 // ---------------------------------------------------------------------------
 
 export async function getSale(id: string) {
+  await ensureSaleItemSchema();
   const sale = await Sale.findByPk(id, {
     include: [
       { model: Metal, as: "metal" },
       { model: Purity, as: "purity" },
       { model: Counterparty, as: "counterparty" },
       { model: User, as: "createdBy" },
+      { model: SaleItem, as: "items", include: itemInclude },
     ],
   });
   if (!sale) throw new Error(`Sale ${id} not found.`);
@@ -285,9 +476,8 @@ export async function listSales(opts?: {
   purityId?: string;
   status?: TransactionStatus;
 }) {
+  await ensureSaleItemSchema();
   const where: any = {};
-  if (opts?.metalId) where.metalId = opts.metalId;
-  if (opts?.purityId) where.purityId = opts.purityId;
   if (opts?.status) where.status = opts.status;
 
   const sales = await Sale.findAll({
@@ -298,11 +488,20 @@ export async function listSales(opts?: {
       { model: Counterparty, as: "counterparty" },
       { model: User, as: "createdBy", attributes: ["id", "name", "email"] },
       { model: User, as: "fixedBy", attributes: ["id", "name", "email"] },
+      { model: SaleItem, as: "items", include: itemInclude },
     ],
     order: [["date", "DESC"]],
   });
 
-  return sales.map((s) => s.get({ plain: true }));
+  return sales
+    .map((s) => s.get({ plain: true }))
+    .filter((sale) => {
+      if (!opts?.metalId && !opts?.purityId) return true;
+      return metalLinesFromSale(sale).some((line) =>
+        (!opts.metalId || line.metalId === opts.metalId) &&
+        (!opts.purityId || line.purityId === opts.purityId)
+      );
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -318,6 +517,7 @@ export async function fixSaleRate(
 ) {
   const rate = new Decimal(fixedRatePerGram);
   if (rate.lessThanOrEqualTo(0)) throw new Error("Fixed rate must be positive.");
+  await ensureSaleItemSchema();
 
   return runTransaction(async (t) => {
     const sale = await Sale.findByPk(saleId, {
@@ -333,9 +533,24 @@ export async function fixSaleRate(
       throw new Error(`Rate is already fixed for sale ${sale.invoiceNumber}.`);
     }
 
-    const weight = new Decimal(sale.weightGrams);
+    const items = await SaleItem.findAll({
+      where: { saleId: sale.id },
+      transaction: t,
+      order: [["lineNumber", "ASC"]],
+    });
+    if (items.length > 1) {
+      throw new Error("Fix rate applies to a one-item unfixed sale. Each line of a multi-item invoice already stores its rate.");
+    }
+
+    const weight = new Decimal(items[0] ? items[0].weightGrams : sale.weightGrams);
     const newTotal = weight.times(rate).toDecimalPlaces(2);
     const oldRate = sale.ratePerGram;
+
+    if (items[0]) {
+      items[0].ratePerGram = rate.toString();
+      items[0].totalAmount = newTotal.toString();
+      await items[0].save({ transaction: t });
+    }
 
     sale.ratePerGram = rate.toString();
     sale.totalAmount = newTotal.toString();
@@ -360,5 +575,90 @@ export async function fixSaleRate(
 
     return sale.get({ plain: true });
   });
+}
+
+export async function setSalePendingInvoice(
+  actorId: string,
+  _actorRole: Role,
+  saleId: string,
+  pendingInvoice: boolean
+) {
+  return runTransaction(async (t) => {
+    const sale = await Sale.findByPk(saleId, { transaction: t, lock: t.LOCK.UPDATE });
+    if (!sale) throw new Error(`Sale ${saleId} not found.`);
+    if (sale.status === "CANCELLED") {
+      throw new Error("A cancelled sale cannot be marked as a pending invoice.");
+    }
+    if (sale.paymentMode !== "BANK_TRANSFER") {
+      throw new Error("Pending invoice applies to bank sales only.");
+    }
+
+    const previous = sale.pendingInvoice;
+    sale.pendingInvoice = pendingInvoice;
+    await sale.save({ transaction: t });
+
+    await writeAudit(t, {
+      action: "UPDATE",
+      entityType: "Sale",
+      entityId: sale.id,
+      actorId,
+      saleId: sale.id,
+      prevState: { pendingInvoice: previous },
+      nextState: { pendingInvoice },
+      description: pendingInvoice
+        ? `Sale ${sale.invoiceNumber} marked as pending invoice`
+        : `Sale ${sale.invoiceNumber} cleared from pending invoice`,
+    });
+
+    return sale.get({ plain: true });
+  });
+}
+
+export async function listPendingInvoiceSales(filters?: {
+  dateFrom?: string;
+  dateTo?: string;
+  metalId?: string;
+  purityId?: string;
+  search?: string;
+}) {
+  const where: any = {
+    pendingInvoice: true,
+    paymentMode: "BANK_TRANSFER",
+    status: { [Op.ne]: "CANCELLED" },
+  };
+
+  if (filters?.dateFrom || filters?.dateTo) {
+    where.date = {};
+    if (filters.dateFrom) where.date[Op.gte] = new Date(`${filters.dateFrom}T00:00:00`);
+    if (filters.dateTo) where.date[Op.lte] = new Date(`${filters.dateTo}T23:59:59`);
+  }
+  if (filters?.search?.trim()) {
+    const q = `%${filters.search.trim()}%`;
+    where[Op.or] = [
+      { invoiceNumber: { [Op.like]: q } },
+      { buyerName: { [Op.like]: q } },
+    ];
+  }
+
+  await ensureSaleItemSchema();
+  const sales = await Sale.findAll({
+    where,
+    include: [
+      { model: Metal, as: "metal" },
+      { model: Purity, as: "purity" },
+      { model: SaleItem, as: "items" },
+    ],
+    order: [["date", "DESC"]],
+  });
+
+  return sales
+    .map((sale) => sale.get({ plain: true }))
+    .filter((sale) => {
+      if (!filters?.metalId && !filters?.purityId) return true;
+      return metalLinesFromSale(sale).some((line) =>
+        (!filters?.metalId || line.metalId === filters.metalId) &&
+        (!filters?.purityId || line.purityId === filters.purityId)
+      );
+    });
 }
 

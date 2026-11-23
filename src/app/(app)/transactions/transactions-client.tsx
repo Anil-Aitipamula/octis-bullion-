@@ -106,6 +106,30 @@ export function TransactionsClient({
           icon: <ArrowDownRight className="w-3 h-3" />,
           classes: "bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20",
         };
+      case "EXCHANGE_RECEIPT":
+        return {
+          label: "Exchange Receipt",
+          icon: <ArrowDownRight className="w-3 h-3" />,
+          classes: "bg-green-500/10 text-green-600 dark:text-green-400 border-green-500/20",
+        };
+      case "EXCHANGE_RECEIPT_CANCEL":
+        return {
+          label: "Exchange Receipt Cancel",
+          icon: <ArrowUpRight className="w-3 h-3" />,
+          classes: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20",
+        };
+      case "EXCHANGE_ISSUE":
+        return {
+          label: "Exchange Issue",
+          icon: <ArrowUpRight className="w-3 h-3" />,
+          classes: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20",
+        };
+      case "EXCHANGE_ISSUE_CANCEL":
+        return {
+          label: "Exchange Issue Cancel",
+          icon: <ArrowDownRight className="w-3 h-3" />,
+          classes: "bg-green-500/10 text-green-600 dark:text-green-400 border-green-500/20",
+        };
       default:
         return {
           label: type,
@@ -144,6 +168,10 @@ export function TransactionsClient({
             <option value="SALE_CANCEL">Sale Cancel</option>
             <option value="ADJUSTMENT_INCREASE">Adjustment Increase</option>
             <option value="ADJUSTMENT_DECREASE">Adjustment Decrease</option>
+            <option value="EXCHANGE_RECEIPT">Exchange Receipt</option>
+            <option value="EXCHANGE_RECEIPT_CANCEL">Exchange Receipt Cancel</option>
+            <option value="EXCHANGE_ISSUE">Exchange Issue</option>
+            <option value="EXCHANGE_ISSUE_CANCEL">Exchange Issue Cancel</option>
           </select>
 
           <select

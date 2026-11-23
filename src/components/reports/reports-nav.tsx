@@ -12,18 +12,24 @@ import {
   Scale,
   DollarSign,
   History,
+  FileWarning,
+  GitCompare,
+  ArrowLeftRight,
 } from "lucide-react";
 
 const REPORT_TABS = [
   { label: "Overview", href: "/reports", icon: BarChart3 },
   { label: "Purchase Register", href: "/reports/purchases", icon: ShoppingCart },
+  { label: "Pending Invoices", href: "/reports/pending-invoices", icon: FileWarning },
   { label: "Sales Register", href: "/reports/sales", icon: TrendingDown },
+  { label: "Making Changes", href: "/reports/making-changes", icon: GitCompare },
   { label: "Current Stock", href: "/reports/stock", icon: Package },
   { label: "Supplier-wise", href: "/reports/suppliers", icon: Users },
   { label: "Buyer-wise", href: "/reports/buyers", icon: UserCheck },
   { label: "Purchase vs Sales", href: "/reports/purchase-vs-sales", icon: Scale },
   { label: "Bullion Profit", href: "/reports/profit", icon: DollarSign },
   { label: "Transaction History", href: "/reports/transactions", icon: History },
+  { label: "Debit Credit", href: "/reports/debit-credit", icon: ArrowLeftRight },
 ];
 
 export function ReportsNav() {

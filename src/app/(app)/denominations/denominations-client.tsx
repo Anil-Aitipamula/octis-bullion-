@@ -44,8 +44,8 @@ interface DenominationItem {
   } | null;
   purity: {
     id: string;
-    name: string;
-    purityPercentage: string;
+    label: string;
+    fineness: string;
   } | null;
 }
 
@@ -66,8 +66,8 @@ interface MetalItem {
   code: string;
   purities: {
     id: string;
-    name: string;
-    purityPercentage: string;
+    label: string;
+    fineness: string;
   }[];
 }
 
@@ -447,7 +447,7 @@ export function DenominationsClient({
                 >
                   {calcPurities.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.name} ({parseFloat(p.purityPercentage).toFixed(1)}%)
+                      {p.label} ({Number(p.fineness).toFixed(4)})
                     </option>
                   ))}
                 </select>
@@ -719,7 +719,7 @@ export function DenominationsClient({
                 >
                   {rbPurities.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.name} ({parseFloat(p.purityPercentage).toFixed(1)}%)
+                      {p.label} ({Number(p.fineness).toFixed(4)})
                     </option>
                   ))}
                 </select>
@@ -962,7 +962,7 @@ export function DenominationsClient({
                           </span>
                         </td>
                         <td className="py-3 px-4 font-medium">{d.metal?.name}</td>
-                        <td className="py-3 px-4 text-muted-foreground">{d.purity?.name}</td>
+                        <td className="py-3 px-4 text-muted-foreground">{d.purity?.label}</td>
                         <td className="py-3 px-4 text-right font-mono font-medium">
                           {parseFloat(d.weightGrams).toFixed(3)} g
                         </td>
@@ -1043,7 +1043,7 @@ export function DenominationsClient({
                     className="w-full px-3 py-2 rounded-lg border border-input bg-background"
                   >
                     {addPurities.map((p) => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
+                      <option key={p.id} value={p.id}>{p.label}</option>
                     ))}
                   </select>
                 </div>

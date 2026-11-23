@@ -19,14 +19,7 @@ export async function createCounterpartyAction(formData: unknown) {
     const admin = await requireAdmin();
     const parsed = CreateCounterpartySchema.parse(formData);
 
-    const cp = await createCounterparty(admin.id, admin.role, {
-      name: parsed.name,
-      phone: parsed.phone,
-      email: parsed.email,
-      address: parsed.address,
-      type: parsed.type,
-      notes: parsed.notes,
-    });
+    const cp = await createCounterparty(admin.id, admin.role, parsed);
 
     revalidatePath("/counterparties");
     return { success: true, data: serializeForClient(cp) };
@@ -40,14 +33,7 @@ export async function updateCounterpartyAction(id: string, formData: unknown) {
     const admin = await requireAdmin();
     const parsed = UpdateCounterpartySchema.parse(formData);
 
-    const cp = await updateCounterparty(admin.id, admin.role, id, {
-      name: parsed.name,
-      phone: parsed.phone,
-      email: parsed.email,
-      address: parsed.address,
-      type: parsed.type,
-      notes: parsed.notes,
-    });
+    const cp = await updateCounterparty(admin.id, admin.role, id, parsed);
 
     revalidatePath("/counterparties");
     return { success: true, data: serializeForClient(cp) };

@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
+import React, { useEffect, useState, useTransition } from "react";
+import Link from "next/link";
 import {
   ShoppingCart,
   Plus,
@@ -24,8 +25,14 @@ import {
   createAndPostPurchaseAction,
   cancelPurchaseAction,
   fixPurchaseRateAction,
+  setPurchasePendingInvoiceAction,
 } from "@/lib/actions/purchase-actions";
-import { formatCurrency, formatGrams, formatDate } from "@/lib/utils/helpers";
+import { formatCurrency, formatGrams, formatDate, formatPartyLabel } from "@/lib/utils/helpers";
+import {
+  isBankPurchase,
+  paymentOptionLabel,
+  summarizePurchases,
+} from "@/lib/utils/purchase-summary";
 import type { PaymentMode, TransactionStatus } from "@/lib/db/types";
 
 interface PurchaseRow {
@@ -41,6 +48,7 @@ interface PurchaseRow {
   ratePerGram: string;
   totalAmount: string;
   paymentMode: PaymentMode;
+  pendingInvoice?: boolean;
   notes?: string | null;
   status: TransactionStatus;
   rateType?: "FIXED" | "UNFIXED";
@@ -66,7 +74,7 @@ interface PurchasesClientProps {
     code: string;
     purities: Array<{ id: string; label: string; fineness: string; isActive: boolean }>;
   }>;
-  suppliers: Array<{ id: string; name: string; phone?: string | null }>;
+  suppliers: Array<{ id: string; name: string; phone?: string | null; serialNumber?: string | null; alias?: string | null }>;
   userRole: "ADMIN" | "STAFF";
 }
 
@@ -76,6 +84,7 @@ export function PurchasesClient({
   suppliers,
   userRole,
 }: PurchasesClientProps) {
+  const [purchases, setPurchases] = useState(initialPurchases);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [metalFilter, setMetalFilter] = useState<string>("ALL");
@@ -91,7 +100,11 @@ export function PurchasesClient({
 
   const isAdmin = userRole === "ADMIN";
 
-  const filtered = initialPurchases.filter((p) => {
+  useEffect(() => {
+    setPurchases(initialPurchases);
+  }, [initialPurchases]);
+
+  const filtered = purchases.filter((p) => {
     const matchesSearch =
       p.invoiceNumber.toLowerCase().includes(search.toLowerCase()) ||
       p.supplierName.toLowerCase().includes(search.toLowerCase());
@@ -101,6 +114,25 @@ export function PurchasesClient({
 
     return matchesSearch && matchesStatus && matchesMetal;
   });
+
+  const summary = summarizePurchases(filtered);
+
+  const togglePending = (purchase: PurchaseRow) => {
+    startTransition(async () => {
+      const next = !purchase.pendingInvoice;
+      const res = await setPurchasePendingInvoiceAction(purchase.id, next);
+      if (!res.success) {
+        setErrorMsg(res.error || "Could not update the pending invoice flag");
+        return;
+      }
+      setPurchases((current) =>
+        current.map((row) => (row.id === purchase.id ? { ...row, pendingInvoice: next } : row))
+      );
+      setSelectedPurchase((current) =>
+        current && current.id === purchase.id ? { ...current, pendingInvoice: next } : current
+      );
+    });
+  };
 
   return (
     <div className="space-y-6">
@@ -164,6 +196,36 @@ export function PurchasesClient({
         </button>
       </div>
 
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+        <div className="rounded-2xl border border-[var(--border-primary)] bg-[var(--bg-card)] p-4">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">Purchase total</p>
+          <p className="mt-1 font-mono text-xl font-bold text-[var(--text-primary)]">{formatCurrency(summary.purchaseTotal)}</p>
+          <p className="mt-1 text-[11px] text-[var(--text-secondary)]">{summary.activeCount} active in this list. Cancelled rows are excluded.</p>
+        </div>
+        <div className="rounded-2xl border border-[var(--border-primary)] bg-[var(--bg-card)] p-4">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">Average rate</p>
+          <p className="mt-1 font-mono text-xl font-bold text-[#C59A58]">{formatCurrency(summary.averageRate)}/g</p>
+          <p className="mt-1 text-[11px] text-[var(--text-secondary)]">Purchase total divided by total weight.</p>
+        </div>
+        <div className="rounded-2xl border border-[var(--border-primary)] bg-[var(--bg-card)] p-4">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">Cash</p>
+          <p className="mt-1 font-mono text-xl font-bold text-[var(--text-primary)]">{formatCurrency(summary.cashTotal)}</p>
+          <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+            {summary.cashCount === 1 ? "1 cash purchase." : `${summary.cashCount} cash purchases.`}
+          </p>
+        </div>
+        <div className="rounded-2xl border border-[var(--border-primary)] bg-[var(--bg-card)] p-4">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">Bank</p>
+          <p className="mt-1 font-mono text-xl font-bold text-[var(--text-primary)]">{formatCurrency(summary.bankTotal)}</p>
+          <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+            {summary.bankCount === 1 ? "1 bank purchase. " : `${summary.bankCount} bank purchases. `}
+            <Link href="/reports/pending-invoices" className="font-semibold text-[#C59A58] hover:underline">
+              Pending invoices
+            </Link>
+          </p>
+        </div>
+      </div>
+
       {/* Purchases Register Table */}
       <div className="glass-card overflow-hidden border border-[var(--border-primary)] rounded-2xl">
         <div className="overflow-x-auto">
@@ -178,6 +240,7 @@ export function PurchasesClient({
                 <th className="py-3 px-4 text-right">Rate/g</th>
                 <th className="py-3 px-4 text-right">Total Amount</th>
                 <th className="py-3 px-4">Payment</th>
+                <th className="py-3 px-4">Invoice</th>
                 <th className="py-3 px-4">Status</th>
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
@@ -185,7 +248,7 @@ export function PurchasesClient({
             <tbody className="divide-y divide-[var(--border-primary)]">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-12 text-center text-[var(--text-muted)]">
+                  <td colSpan={11} className="py-12 text-center text-[var(--text-muted)]">
                     No purchase transactions found
                   </td>
                 </tr>
@@ -237,9 +300,29 @@ export function PurchasesClient({
                       )}
                     </td>
                     <td className="py-3 px-4">
-                      <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-black/5 dark:bg-white/5 text-[var(--text-secondary)]">
-                        {p.paymentMode}
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${
+                          isBankPurchase(p.paymentMode)
+                            ? "bg-[#4D2D20]/10 text-[#7A5035] dark:text-[#E4BE85]"
+                            : p.paymentMode === "CASH"
+                            ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                            : "bg-black/5 dark:bg-white/5 text-[var(--text-secondary)]"
+                        }`}
+                        title={p.paymentMode}
+                      >
+                        {paymentOptionLabel(p.paymentMode)}
                       </span>
+                    </td>
+                    <td className="py-3 px-4">
+                      {p.pendingInvoice && p.status !== "CANCELLED" ? (
+                        <span className="inline-flex items-center rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-400">
+                          Pending invoice
+                        </span>
+                      ) : isBankPurchase(p.paymentMode) && p.status !== "CANCELLED" ? (
+                        <span className="text-[10px] text-[var(--text-muted)]">Not pending</span>
+                      ) : (
+                        <span className="text-[10px] text-[var(--text-muted)]">—</span>
+                      )}
                     </td>
                     <td className="py-3 px-4">
                       <span
@@ -270,6 +353,16 @@ export function PurchasesClient({
                         >
                           <Eye className="w-3.5 h-3.5" />
                         </button>
+                        {isBankPurchase(p.paymentMode) && p.status !== "CANCELLED" && (
+                          <button
+                            type="button"
+                            disabled={isPending}
+                            onClick={() => togglePending(p)}
+                            className="px-2 py-1 rounded-lg text-[10px] font-bold border border-amber-500/30 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10 disabled:opacity-40"
+                          >
+                            {p.pendingInvoice ? "Clear pending" : "Mark pending"}
+                          </button>
+                        )}
                         {p.rateStatus === "UNFIXED" && p.status !== "CANCELLED" && (
                           <button
                             onClick={() => setFixingPurchase(p)}
@@ -581,7 +674,7 @@ function NewPurchaseModal({
                   <option value="">Select Existing Supplier...</option>
                   {suppliers.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.name}
+                      {formatPartyLabel(s)}
                     </option>
                   ))}
                 </select>
@@ -861,7 +954,12 @@ function PurchaseDetailModal({
           </div>
           <div>
             <span className="text-[var(--text-muted)] block">Payment Mode:</span>
-            <span className="font-semibold text-[var(--text-primary)]">{purchase.paymentMode}</span>
+            <span className="font-semibold text-[var(--text-primary)]">{paymentOptionLabel(purchase.paymentMode)}</span>
+            {purchase.pendingInvoice && purchase.status !== "CANCELLED" ? (
+              <span className="mt-1 inline-flex rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-400">
+                Pending invoice
+              </span>
+            ) : null}
           </div>
         </div>
 

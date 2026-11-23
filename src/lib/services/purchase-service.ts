@@ -13,6 +13,7 @@
  */
 
 import Decimal from "decimal.js";
+import { Op } from "sequelize";
 import {
   Purchase,
   StockMovement,
@@ -86,6 +87,7 @@ export async function createPurchase(
         ratePerGram: rate.toString(),
         totalAmount: total.toString(),
         paymentMode: input.paymentMode,
+        pendingInvoice: false,
         notes: input.notes || null,
         status: "DRAFT",
         rateType: isUnfixed ? "UNFIXED" : "FIXED",
@@ -222,6 +224,7 @@ export async function cancelPurchase(
     purchase.status = "CANCELLED";
     purchase.cancelReason = reason.trim();
     purchase.cancelledAt = new Date();
+    purchase.pendingInvoice = false;
     await purchase.save({ transaction: t });
 
     // 2. Reversing movement (negative = stock out)
@@ -250,6 +253,51 @@ export async function cancelPurchase(
       prevState: { status: "POSTED" },
       nextState: { status: "CANCELLED", cancelReason: reason },
       description: `Purchase cancelled: ${purchase.invoiceNumber}. Reason: ${reason}`,
+    });
+
+    return purchase.get({ plain: true });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Pending invoice (bank purchases only)
+// ---------------------------------------------------------------------------
+
+export async function setPurchasePendingInvoice(
+  actorId: string,
+  _actorRole: Role,
+  purchaseId: string,
+  pendingInvoice: boolean
+) {
+  return runTransaction(async (t) => {
+    const purchase = await Purchase.findByPk(purchaseId, {
+      transaction: t,
+      lock: t.LOCK.UPDATE,
+    });
+
+    if (!purchase) throw new Error(`Purchase ${purchaseId} not found.`);
+    if (purchase.status === "CANCELLED") {
+      throw new Error("A cancelled purchase cannot be marked as a pending invoice.");
+    }
+    if (purchase.paymentMode !== "BANK_TRANSFER") {
+      throw new Error("Pending invoice applies to bank purchases only.");
+    }
+
+    const previous = purchase.pendingInvoice;
+    purchase.pendingInvoice = pendingInvoice;
+    await purchase.save({ transaction: t });
+
+    await writeAudit(t, {
+      action: "UPDATE",
+      entityType: "Purchase",
+      entityId: purchase.id,
+      actorId,
+      purchaseId: purchase.id,
+      prevState: { pendingInvoice: previous },
+      nextState: { pendingInvoice },
+      description: pendingInvoice
+        ? `Purchase ${purchase.invoiceNumber} marked as pending invoice`
+        : `Purchase ${purchase.invoiceNumber} cleared from pending invoice`,
     });
 
     return purchase.get({ plain: true });
@@ -291,6 +339,47 @@ export async function listPurchases(opts?: {
       { model: Counterparty, as: "counterparty" },
       { model: User, as: "createdBy", attributes: ["id", "name", "email"] },
       { model: User, as: "fixedBy", attributes: ["id", "name", "email"] },
+    ],
+    order: [["date", "DESC"]],
+  });
+
+  return purchases.map((p) => p.get({ plain: true }));
+}
+
+export async function listPendingInvoicePurchases(filters?: {
+  dateFrom?: string;
+  dateTo?: string;
+  metalId?: string;
+  purityId?: string;
+  search?: string;
+}) {
+  const where: any = {
+    pendingInvoice: true,
+    paymentMode: "BANK_TRANSFER",
+    status: { [Op.ne]: "CANCELLED" },
+  };
+
+  if (filters?.dateFrom || filters?.dateTo) {
+    where.date = {};
+    if (filters.dateFrom) where.date[Op.gte] = new Date(`${filters.dateFrom}T00:00:00`);
+    if (filters.dateTo) where.date[Op.lte] = new Date(`${filters.dateTo}T23:59:59`);
+  }
+  if (filters?.metalId) where.metalId = filters.metalId;
+  if (filters?.purityId) where.purityId = filters.purityId;
+  if (filters?.search?.trim()) {
+    const q = `%${filters.search.trim()}%`;
+    where[Op.or] = [
+      { invoiceNumber: { [Op.like]: q } },
+      { supplierName: { [Op.like]: q } },
+    ];
+  }
+
+  const purchases = await Purchase.findAll({
+    where,
+    include: [
+      { model: Metal, as: "metal" },
+      { model: Purity, as: "purity" },
+      { model: Counterparty, as: "counterparty" },
     ],
     order: [["date", "DESC"]],
   });

@@ -6,7 +6,7 @@ import { CounterpartiesClient } from "./counterparties-client";
 import { serializeForClient } from "@/lib/utils/serialize";
 
 export const metadata = {
-  title: "Counterparty Master — Bullion",
+  title: "Party Master — Bullion",
 };
 
 export default async function CounterpartiesPage() {
@@ -16,8 +16,8 @@ export default async function CounterpartiesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Counterparties Master"
-        subtitle="Manage suppliers, buyers, and refiners with operational transaction histories"
+        title="Party Master"
+        subtitle="Register parties and keep their contact, address, and banking details"
       />
       <CounterpartiesClient
         initialCounterparties={serializeForClient(counterparties)}

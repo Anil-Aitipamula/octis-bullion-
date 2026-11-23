@@ -1,0 +1,39 @@
+import mysql from "mysql2/promise";
+
+const TEST_DATABASE = "bullion_test_db";
+process.env.DATABASE_URL =
+  "mysql://root:password@127.0.0.1:3306/bullion_test_db";
+process.env.MYSQL_DATABASE = TEST_DATABASE;
+
+function databaseName(url: string | undefined): string {
+  if (!url) return "";
+  const parsed = new URL(url);
+  return parsed.pathname.replace(/^\//, "").split("?")[0];
+}
+
+export async function setup() {
+  const url = process.env.DATABASE_URL;
+  const name = databaseName(url);
+  if (name !== TEST_DATABASE) {
+    throw new Error(
+      `Vitest must use ${TEST_DATABASE}. Refusing database "${name || "(none)"}".`
+    );
+  }
+
+  const connection = await mysql.createConnection(url!);
+  try {
+    const [rows] = await connection.query("SELECT DATABASE() AS db");
+    const current = (rows as Array<{ db: string }>)[0]?.db;
+    if (current !== TEST_DATABASE) {
+      throw new Error(`Connected to ${current}, not ${TEST_DATABASE}.`);
+    }
+    const [tables] = await connection.query("SHOW TABLES LIKE 'metal'");
+    if ((tables as unknown[]).length === 0) {
+      throw new Error(
+        `${TEST_DATABASE} has no metal table. Create it from the shop schema without copying shop transactions.`
+      );
+    }
+  } finally {
+    await connection.end();
+  }
+}

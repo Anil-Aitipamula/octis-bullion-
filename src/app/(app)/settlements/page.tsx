@@ -16,7 +16,7 @@ export default async function SettlementsPage() {
     Counterparty.findAll({
       where: { isActive: true },
       order: [["name", "ASC"]],
-      attributes: ["id", "name", "type", "phone"],
+      attributes: ["id", "name", "type", "phone", "serialNumber", "alias"],
     }),
     Metal.findAll({
       where: { isActive: true },
@@ -25,7 +25,7 @@ export default async function SettlementsPage() {
           model: Purity,
           as: "purities",
           where: { isActive: true },
-          attributes: ["id", "name", "label", "purityPercentage"],
+          attributes: ["id", "label", "fineness"],
           required: false,
         },
       ],

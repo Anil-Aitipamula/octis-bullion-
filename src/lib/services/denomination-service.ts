@@ -103,7 +103,7 @@ export async function listDenominations(filters?: {
       {
         model: Purity,
         as: "purity",
-        attributes: ["id", "name", "purityPercentage"],
+        attributes: ["id", "label", "fineness"],
       },
     ],
   });
@@ -361,7 +361,7 @@ export async function seedStandardDenominations(actorId: string): Promise<number
 
   if (gold) {
     const goldPurities = (gold as any).purities as any[] | undefined;
-    const p24 = goldPurities?.find((p: any) => p.name?.includes("24") || Number(p.purityPercentage) >= 99);
+    const p24 = goldPurities?.find((p: any) => p.label?.includes("24") || Number(p.fineness) >= 0.99);
     if (p24) {
       const goldDenoms = [
         { type: "COIN" as const, name: "1g Gold Coin", weight: "1.0000", premium: "150.00" },
@@ -392,7 +392,7 @@ export async function seedStandardDenominations(actorId: string): Promise<number
 
   if (silver) {
     const silverPurities = (silver as any).purities as any[] | undefined;
-    const p999 = silverPurities?.find((p: any) => p.name?.includes("999") || Number(p.purityPercentage) >= 99);
+    const p999 = silverPurities?.find((p: any) => p.label?.includes("999") || Number(p.fineness) >= 0.99);
     if (p999) {
       const silverDenoms = [
         { type: "COIN" as const, name: "10g Silver Coin", weight: "10.0000", premium: "40.00" },

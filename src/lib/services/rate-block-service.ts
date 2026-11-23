@@ -168,7 +168,7 @@ export async function getRateBlocks(filters?: {
       {
         model: Purity,
         as: "purity",
-        attributes: ["id", "name", "purityPercentage"],
+        attributes: ["id", "label", "fineness"],
       },
       {
         model: Sale,

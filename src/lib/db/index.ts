@@ -11,6 +11,7 @@ import { OpeningStock } from "./models/OpeningStock";
 import { StockMovement } from "./models/StockMovement";
 import { Purchase } from "./models/Purchase";
 import { Sale } from "./models/Sale";
+import { SaleItem } from "./models/SaleItem";
 import { StockAdjustment } from "./models/StockAdjustment";
 import { AuditLog } from "./models/AuditLog";
 import { AppSetting } from "./models/AppSetting";
@@ -20,6 +21,9 @@ import { RateBlock } from "./models/RateBlock";
 import { MetalDenomination } from "./models/MetalDenomination";
 import { CashClosing } from "./models/CashClosing";
 import { PartySettlement } from "./models/PartySettlement";
+import { ExchangeEntry } from "./models/ExchangeEntry";
+import { ExchangeItem } from "./models/ExchangeItem";
+import { RefineEntry } from "./models/RefineEntry";
 
 export * from "./types";
 
@@ -62,6 +66,13 @@ export function initAssociations() {
 
   Metal.hasMany(Sale, { foreignKey: "metalId", as: "sales" });
   Sale.belongsTo(Metal, { foreignKey: "metalId", as: "metal" });
+
+  Sale.hasMany(SaleItem, { foreignKey: "saleId", as: "items", onDelete: "CASCADE" });
+  SaleItem.belongsTo(Sale, { foreignKey: "saleId", as: "sale" });
+  Metal.hasMany(SaleItem, { foreignKey: "metalId", as: "saleItems" });
+  SaleItem.belongsTo(Metal, { foreignKey: "metalId", as: "metal" });
+  Purity.hasMany(SaleItem, { foreignKey: "purityId", as: "saleItems" });
+  SaleItem.belongsTo(Purity, { foreignKey: "purityId", as: "purity" });
 
   Metal.hasMany(StockAdjustment, { foreignKey: "metalId", as: "adjustments" });
   StockAdjustment.belongsTo(Metal, { foreignKey: "metalId", as: "metal" });
@@ -123,6 +134,26 @@ export function initAssociations() {
 
   Purchase.belongsTo(User, { foreignKey: "fixedById", as: "fixedBy" });
   Sale.belongsTo(User, { foreignKey: "fixedById", as: "fixedBy" });
+
+  User.hasMany(ExchangeEntry, { foreignKey: "createdById", as: "exchanges" });
+  ExchangeEntry.belongsTo(User, { foreignKey: "createdById", as: "createdBy" });
+  Metal.hasMany(ExchangeEntry, { foreignKey: "metalId", as: "exchanges" });
+  ExchangeEntry.belongsTo(Metal, { foreignKey: "metalId", as: "metal" });
+  Purity.hasMany(ExchangeEntry, { foreignKey: "purityId", as: "exchanges" });
+  ExchangeEntry.belongsTo(Purity, { foreignKey: "purityId", as: "purity" });
+  Counterparty.hasMany(ExchangeEntry, { foreignKey: "counterpartyId", as: "exchanges" });
+  ExchangeEntry.belongsTo(Counterparty, { foreignKey: "counterpartyId", as: "counterparty" });
+  ExchangeEntry.hasMany(ExchangeItem, { foreignKey: "exchangeId", as: "items", onDelete: "CASCADE" });
+  ExchangeItem.belongsTo(ExchangeEntry, { foreignKey: "exchangeId", as: "exchange" });
+  ExchangeEntry.hasMany(StockMovement, { foreignKey: "exchangeId", as: "stockMovements" });
+  StockMovement.belongsTo(ExchangeEntry, { foreignKey: "exchangeId", as: "exchange" });
+
+  User.hasMany(RefineEntry, { foreignKey: "createdById", as: "refines" });
+  RefineEntry.belongsTo(User, { foreignKey: "createdById", as: "createdBy" });
+  Metal.hasMany(RefineEntry, { foreignKey: "metalId", as: "refines" });
+  RefineEntry.belongsTo(Metal, { foreignKey: "metalId", as: "metal" });
+  Counterparty.hasMany(RefineEntry, { foreignKey: "counterpartyId", as: "refines" });
+  RefineEntry.belongsTo(Counterparty, { foreignKey: "counterpartyId", as: "counterparty" });
 
   // MetalRate relations
   Metal.hasMany(MetalRate, { foreignKey: "metalId", as: "rates" });
@@ -191,6 +222,7 @@ export {
   StockMovement,
   Purchase,
   Sale,
+  SaleItem,
   StockAdjustment,
   AuditLog,
   AppSetting,
@@ -200,6 +232,9 @@ export {
   MetalDenomination,
   CashClosing,
   PartySettlement,
+  ExchangeEntry,
+  ExchangeItem,
+  RefineEntry,
 };
 
 export default sequelize;

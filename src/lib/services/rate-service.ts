@@ -8,73 +8,10 @@ import {
 } from "@/lib/db";
 import { writeAudit } from "./audit-service";
 import type { Role } from "@/lib/db/types";
+import { calculateLandedCost } from "@/lib/landed-cost";
 
-export interface LandedCostInput {
-  usdOuncePrice: string | number;
-  usdInrRate: string | number;
-  customsDutyPct?: string | number; // default 15.00
-  gstPct?: string | number;          // default 3.00
-  marginPerGram?: string | number;   // default 50.00
-}
-
-export interface LandedCostResult {
-  baseInrPerOz: string;
-  dutyAmountPerOz: string;
-  gstAmountPerOz: string;
-  totalLandedPerOz: string;
-  landedCostPerGram: string;
-  recommendedSellRate: string;
-  recommendedBuyRate: string;
-}
-
-/**
- * Pure domain calculation for Bullion Landed Per-Gram Cost:
- * Base INR = USD/oz * USD/INR
- * Duty = Base INR * 15% (default)
- * GST = (Base INR + Duty) * 3% (default)
- * Total Landed = Base + Duty + GST
- * Landed / Gram = Total Landed / 31.1000g (Troy Ounce)
- */
-export function calculateLandedCost(input: LandedCostInput): LandedCostResult {
-  const ozPrice = new Decimal(input.usdOuncePrice || 0);
-  const usdInr = new Decimal(input.usdInrRate || 0);
-  const dutyPct = new Decimal(input.customsDutyPct ?? 15).dividedBy(100);
-  const gstPct = new Decimal(input.gstPct ?? 3).dividedBy(100);
-  const margin = new Decimal(input.marginPerGram ?? 50);
-
-  if (ozPrice.lessThanOrEqualTo(0) || usdInr.lessThanOrEqualTo(0)) {
-    return {
-      baseInrPerOz: "0.00",
-      dutyAmountPerOz: "0.00",
-      gstAmountPerOz: "0.00",
-      totalLandedPerOz: "0.00",
-      landedCostPerGram: "0.00",
-      recommendedSellRate: "0.00",
-      recommendedBuyRate: "0.00",
-    };
-  }
-
-  const baseInrPerOz = ozPrice.times(usdInr);
-  const dutyAmountPerOz = baseInrPerOz.times(dutyPct);
-  const landedWithDuty = baseInrPerOz.plus(dutyAmountPerOz);
-  const gstAmountPerOz = landedWithDuty.times(gstPct);
-  const totalLandedPerOz = landedWithDuty.plus(gstAmountPerOz);
-
-  // 1 Troy Ounce = 31.1034768 grams, standard Indian bullion convention uses 31.1000g
-  const landedCostPerGram = totalLandedPerOz.dividedBy(31.1).toDecimalPlaces(2);
-  const recommendedSellRate = landedCostPerGram.plus(margin).toDecimalPlaces(2);
-  const recommendedBuyRate = landedCostPerGram.minus(margin).toDecimalPlaces(2);
-
-  return {
-    baseInrPerOz: baseInrPerOz.toFixed(2),
-    dutyAmountPerOz: dutyAmountPerOz.toFixed(2),
-    gstAmountPerOz: gstAmountPerOz.toFixed(2),
-    totalLandedPerOz: totalLandedPerOz.toFixed(2),
-    landedCostPerGram: landedCostPerGram.toFixed(2),
-    recommendedSellRate: recommendedSellRate.toFixed(2),
-    recommendedBuyRate: recommendedBuyRate.toFixed(2),
-  };
-}
+export { calculateLandedCost };
+export type { LandedCostInput, LandedCostResult } from "@/lib/landed-cost";
 
 export interface SetRateInput {
   metalId: string;

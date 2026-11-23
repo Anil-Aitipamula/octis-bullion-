@@ -285,6 +285,27 @@ describe("B2 — Counterparty Master", () => {
     });
     expect(res.success).toBe(false);
   });
+
+  it("accepts party registration fields and rejects a malformed PAN", () => {
+    const valid = CreateCounterpartySchema.safeParse({
+      name: "Ramesh Shah",
+      type: "CUSTOMER",
+      partyKind: "INDIVIDUAL",
+      phone: "9876543210",
+      pan: "ABCDE1234F",
+      pinCode: "390001",
+      ifsc: "HDFC0001234",
+      isVip: true,
+    });
+    expect(valid.success).toBe(true);
+
+    const invalid = CreateCounterpartySchema.safeParse({
+      name: "Ramesh Shah",
+      type: "CUSTOMER",
+      pan: "BADPAN",
+    });
+    expect(invalid.success).toBe(false);
+  });
 });
 
 describe("B2 — Purchase Flow & Server Derivation", () => {

@@ -37,8 +37,8 @@ export default async function DenominationsPage() {
     purity: d.purity
       ? {
           id: d.purity.id,
-          name: d.purity.name,
-          purityPercentage: d.purity.purityPercentage.toString(),
+          label: d.purity.label,
+          fineness: d.purity.fineness.toString(),
         }
       : null,
   }));
@@ -49,8 +49,8 @@ export default async function DenominationsPage() {
     code: m.code,
     purities: m.purities.map((p: any) => ({
       id: p.id,
-      name: p.name,
-      purityPercentage: p.purityPercentage.toString(),
+      label: p.label,
+      fineness: p.fineness.toString(),
     })),
   }));
 

@@ -99,14 +99,18 @@ export async function getBucketMovementsAction(metalId: string, purityId: string
   try {
     const { getBucketMovements } = await import("@/lib/services/stock-service");
     const movements = await getBucketMovements(metalId, purityId);
-    const serialized = movements.map((m) => ({
-      id: m.id,
-      movementType: m.movementType,
-      weightGrams: m.weightGrams.toString(),
-      reference: m.reference,
-      createdAt: m.createdAt ? new Date(m.createdAt).toISOString() : new Date().toISOString(),
-      createdByName: m.createdBy?.name || "System",
-    }));
+    const serialized = movements.map((m) => {
+      const notes = (m as { openingStock?: { notes?: string | null } | null }).openingStock?.notes;
+      const reference = notes ? [m.reference, notes].filter(Boolean).join(" — ") : m.reference;
+      return {
+        id: m.id,
+        movementType: m.movementType,
+        weightGrams: m.weightGrams.toString(),
+        reference,
+        createdAt: m.createdAt ? new Date(m.createdAt).toISOString() : new Date().toISOString(),
+        createdByName: m.createdBy?.name || "System",
+      };
+    });
     return { success: true, movements: serialized };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Failed to fetch movements";

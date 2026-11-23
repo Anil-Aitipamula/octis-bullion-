@@ -20,7 +20,7 @@ import {
   calculateLandedCostAction,
 } from "@/lib/actions/rate-actions";
 import { formatCurrency, formatDate } from "@/lib/utils/helpers";
-import { calculateLandedCost } from "@/lib/services/rate-service";
+import { calculateLandedCost } from "@/lib/landed-cost";
 import { any } from "zod";
 
 interface RateRow {

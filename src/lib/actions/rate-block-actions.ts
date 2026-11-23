@@ -32,6 +32,7 @@ export async function createRateBlockAction(formData: unknown) {
     });
 
     revalidatePath("/rate-blocks");
+    revalidatePath("/sales");
     revalidatePath("/dashboard");
     return { success: true, data: serializeForClient(block) };
   } catch (err: unknown) {

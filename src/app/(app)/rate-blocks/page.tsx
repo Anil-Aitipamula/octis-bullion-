@@ -6,7 +6,7 @@ import { requireUser } from "@/lib/auth/session";
 import { RateBlocksClient } from "./rate-blocks-client";
 
 export const metadata = {
-  title: "Rate Booking & Price Reservations — Bullion",
+  title: "Bookings — Bullion",
 };
 
 export default async function RateBlocksPage() {
@@ -51,8 +51,8 @@ export default async function RateBlocksPage() {
     purity: b.purity
       ? {
           id: b.purity.id,
-          name: b.purity.name,
-          purityPercentage: b.purity.purityPercentage.toString(),
+          label: b.purity.label,
+          fineness: b.purity.fineness != null ? String(b.purity.fineness) : "0",
         }
       : null,
     fulfilledSale: b.fulfilledSale
@@ -76,24 +76,26 @@ export default async function RateBlocksPage() {
     name: c.name,
     phone: c.phone,
     type: c.type,
+    serialNumber: c.serialNumber,
+    alias: c.alias,
   }));
 
   const serializedMetals = metals.map((m: any) => ({
     id: m.id,
     name: m.name,
     code: m.code,
-    purities: m.purities.map((p: any) => ({
+    purities: (m.purities || []).map((p: any) => ({
       id: p.id,
-      name: p.name,
-      purityPercentage: p.purityPercentage.toString(),
+      label: p.label,
+      fineness: p.fineness != null ? String(p.fineness) : "0",
     })),
   }));
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Rate Booking & Reservations"
-        subtitle="Lock in metal rates with advance deposits, timer expirations, and one-click fulfillment into sales invoices."
+        title="Bookings"
+        subtitle="Record a party, metal, purity, weight, and rate. An advance amount is stored on the booking. It does not post a payment or move stock."
       />
       <RateBlocksClient
         initialBlocks={serializedBlocks}

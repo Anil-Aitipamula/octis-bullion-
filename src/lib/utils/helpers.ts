@@ -23,6 +23,18 @@ export function formatGrams(weight: number | string | null | undefined): string 
   return `${n.toFixed(4)} g`;
 }
 
+/** Label used in party selectors: serial, name, and alias when present. */
+export function formatPartyLabel(party: {
+  name: string;
+  serialNumber?: string | null;
+  alias?: string | null;
+}): string {
+  const alias = party.alias?.trim();
+  const serial = party.serialNumber?.trim();
+  const name = alias ? `${party.name} (${alias})` : party.name;
+  return serial ? `${serial} · ${name}` : name;
+}
+
 /** Format a date to DD/MM/YYYY */
 export function formatDate(date: Date | string | null | undefined): string {
   if (!date) return "-";

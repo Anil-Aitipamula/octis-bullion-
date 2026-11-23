@@ -14,6 +14,7 @@ export interface PurchaseAttributes {
   ratePerGram: number | string;
   totalAmount: number | string;
   paymentMode: "CASH" | "UPI" | "BANK_TRANSFER" | "CARD" | "CHEQUE" | "OTHER";
+  pendingInvoice: boolean;
   notes?: string | null;
   status: "DRAFT" | "POSTED" | "CANCELLED";
   cancelReason?: string | null;
@@ -40,6 +41,7 @@ export type PurchaseCreationAttributes = Optional<
   | "counterpartyId"
   | "supplierContact"
   | "paymentMode"
+  | "pendingInvoice"
   | "notes"
   | "status"
   | "cancelReason"
@@ -67,6 +69,7 @@ export class Purchase extends Model<PurchaseAttributes, PurchaseCreationAttribut
   declare ratePerGram: number | string;
   declare totalAmount: number | string;
   declare paymentMode: "CASH" | "UPI" | "BANK_TRANSFER" | "CARD" | "CHEQUE" | "OTHER";
+  declare pendingInvoice: boolean;
   declare notes: string | null;
   declare status: "DRAFT" | "POSTED" | "CANCELLED";
   declare cancelReason: string | null;
@@ -134,6 +137,11 @@ Purchase.init(
       type: DataTypes.ENUM("CASH", "UPI", "BANK_TRANSFER", "CARD", "CHEQUE", "OTHER"),
       defaultValue: "CASH",
     },
+    pendingInvoice: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+    },
     notes: {
       type: DataTypes.TEXT,
       allowNull: true,
@@ -187,6 +195,7 @@ Purchase.init(
       { fields: ["date"] },
       { fields: ["metalId", "purityId"] },
       { fields: ["status"] },
+      { fields: ["pendingInvoice"] },
       { fields: ["rateStatus"] },
       { fields: ["counterpartyId"] },
     ],

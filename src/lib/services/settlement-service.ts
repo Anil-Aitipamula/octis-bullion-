@@ -12,9 +12,12 @@ import {
   AuditLog,
   User,
   Sale,
+  SaleItem,
   Purchase,
 } from "../db";
 import { getPartyOutstanding } from "./payment-service";
+import { ensureSaleItemSchema } from "@/lib/db/ensure-sale-item";
+import { metalLinesFromSale } from "./sale-service";
 import { assertMetalActive, assertPurityActive } from "./master-service";
 import { assertSufficientStock, UnauthorizedError } from "./stock-service";
 import type { Role } from "../db/types";
@@ -88,6 +91,7 @@ async function generateSettlementNumber(): Promise<string> {
 export async function getPartyDualBalance(counterpartyId: string): Promise<PartyDualBalanceResult> {
   const party = await Counterparty.findByPk(counterpartyId);
   if (!party) throw new Error("Counterparty not found");
+  await ensureSaleItemSchema();
 
   // 1. Fetch cash balances via payment service
   const cashSummary = await getPartyOutstanding(counterpartyId);
@@ -101,7 +105,8 @@ export async function getPartyDualBalance(counterpartyId: string): Promise<Party
   const [sales, purchases, settlements] = await Promise.all([
     Sale.findAll({
       where: { counterpartyId, status: "POSTED" },
-      attributes: ["metalId", "purityId", "weightGrams"],
+      attributes: ["metalId", "purityId", "weightGrams", "totalAmount"],
+      include: [{ model: SaleItem, as: "items", attributes: ["metalId", "purityId", "weightGrams", "totalAmount"] }],
     }),
     Purchase.findAll({
       where: { counterpartyId, status: "POSTED" },
@@ -123,11 +128,13 @@ export async function getPartyDualBalance(counterpartyId: string): Promise<Party
       let netMetal = new Decimal(0);
 
       // Add metal from sales (customer commitment/delivery)
-      sales
-        .filter((s) => s.metalId === m.id && s.purityId === p.id)
-        .forEach((s) => {
-          netMetal = netMetal.plus(new Decimal(s.weightGrams.toString()));
+      sales.forEach((s) => {
+        metalLinesFromSale(s).forEach((line) => {
+          if (line.metalId === m.id && line.purityId === p.id) {
+            netMetal = netMetal.plus(new Decimal(line.weightGrams.toString()));
+          }
         });
+      });
 
       // Subtract metal from purchases (supplier supply)
       purchases
@@ -483,7 +490,7 @@ export async function listPartySettlements(filters?: {
     include: [
       { model: Counterparty, as: "counterparty", attributes: ["id", "name", "phone", "type"] },
       { model: Metal, as: "metal", attributes: ["id", "name", "code"] },
-      { model: Purity, as: "purity", attributes: ["id", "name", "label", "purityPercentage"] },
+      { model: Purity, as: "purity", attributes: ["id", "label", "fineness"] },
       { model: Payment, as: "payment", attributes: ["id", "paymentNumber", "amount", "status"] },
       { model: User, as: "createdBy", attributes: ["id", "name", "email"] },
     ],

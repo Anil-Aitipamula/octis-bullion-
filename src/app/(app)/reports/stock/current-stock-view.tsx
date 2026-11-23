@@ -23,6 +23,8 @@ export function CurrentStockView({ report }: CurrentStockViewProps) {
       { header: "Opening (g)", accessor: (r) => r.openingWeightGrams.toString() },
       { header: "Purchased (g)", accessor: (r) => r.purchasedWeightGrams.toString() },
       { header: "Sold (g)", accessor: (r) => r.soldWeightGrams.toString() },
+      { header: "Exchange In (g)", accessor: (r) => r.exchangeReceiptGrams.toString() },
+      { header: "Exchange Out (g)", accessor: (r) => r.exchangeIssueGrams.toString() },
       { header: "Adj In (g)", accessor: (r) => r.adjustmentIncreaseGrams.toString() },
       { header: "Adj Out (g)", accessor: (r) => r.adjustmentDecreaseGrams.toString() },
       { header: "Available (g)", accessor: (r) => r.availableWeightGrams.toString() },
@@ -76,7 +78,7 @@ export function CurrentStockView({ report }: CurrentStockViewProps) {
       {/* Invariant Banner */}
       <div className="p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-primary)] text-xs text-[var(--text-secondary)] flex items-center justify-between">
         <span className="font-mono text-[11px]">
-          <strong>Core Invariant:</strong> Available = Opening + Purchases - Sales + Adjustment In - Adjustment Out
+          <strong>Core Invariant:</strong> Available = Opening + Purchases − Sales + Exchange in − Exchange out + Adjustment in − Adjustment out
         </span>
         <span className="text-[10px] text-emerald-400 font-bold px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20">
           Reconciled with StockMovement
@@ -106,6 +108,8 @@ export function CurrentStockView({ report }: CurrentStockViewProps) {
                 <th className="py-3 px-3 text-right">Opening</th>
                 <th className="py-3 px-3 text-right">Purchases</th>
                 <th className="py-3 px-3 text-right">Sales</th>
+                <th className="py-3 px-3 text-right">Exchange In</th>
+                <th className="py-3 px-3 text-right">Exchange Out</th>
                 <th className="py-3 px-3 text-right">Adj In</th>
                 <th className="py-3 px-3 text-right">Adj Out</th>
                 <th className="py-3 px-4 text-right">Available Weight</th>
@@ -116,7 +120,7 @@ export function CurrentStockView({ report }: CurrentStockViewProps) {
             <tbody className="divide-y divide-[var(--border-primary)]/40 text-[var(--text-primary)]">
               {rows.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-8 text-center text-xs text-[var(--text-muted)]">
+                  <td colSpan={12} className="py-8 text-center text-xs text-[var(--text-muted)]">
                     No active stock positions match the criteria.
                   </td>
                 </tr>
@@ -142,6 +146,12 @@ export function CurrentStockView({ report }: CurrentStockViewProps) {
                     </td>
                     <td className="py-3 px-3 text-right font-mono text-[#F59E0B]">
                       -{formatGrams(row.soldWeightGrams.toString())}
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono">
+                      +{formatGrams(row.exchangeReceiptGrams.toString())}
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono">
+                      -{formatGrams(row.exchangeIssueGrams.toString())}
                     </td>
                     <td className="py-3 px-3 text-right font-mono text-blue-400">
                       +{formatGrams(row.adjustmentIncreaseGrams.toString())}
@@ -169,7 +179,7 @@ export function CurrentStockView({ report }: CurrentStockViewProps) {
             {rows.length > 0 && (
               <tfoot className="bg-[var(--bg-card-hover)] font-bold text-xs border-t-2 border-[var(--border-primary)]">
                 <tr>
-                  <td colSpan={7} className="py-3 px-4 uppercase text-[var(--text-muted)]">
+                  <td colSpan={9} className="py-3 px-4 uppercase text-[var(--text-muted)]">
                     Total Physical Stock Available:
                   </td>
                   <td className="py-3 px-4 text-right font-mono font-extrabold text-[#C59A58] text-sm">

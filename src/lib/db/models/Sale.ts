@@ -14,6 +14,8 @@ export interface SaleAttributes {
   ratePerGram: number | string;
   totalAmount: number | string;
   paymentMode: "CASH" | "UPI" | "BANK_TRANSFER" | "CARD" | "CHEQUE" | "OTHER";
+  pendingInvoice: boolean;
+  makingCharge?: number | string | null;
   notes?: string | null;
   status: "DRAFT" | "POSTED" | "CANCELLED";
   cancelReason?: string | null;
@@ -32,6 +34,7 @@ export interface SaleAttributes {
   counterparty?: import("./Counterparty").CounterpartyAttributes | null;
   createdBy?: import("./User").UserAttributes;
   fixedBy?: import("./User").UserAttributes | null;
+  items?: import("./SaleItem").SaleItemAttributes[];
 }
 
 export type SaleCreationAttributes = Optional<
@@ -40,6 +43,8 @@ export type SaleCreationAttributes = Optional<
   | "counterpartyId"
   | "buyerContact"
   | "paymentMode"
+  | "pendingInvoice"
+  | "makingCharge"
   | "notes"
   | "status"
   | "cancelReason"
@@ -67,6 +72,8 @@ export class Sale extends Model<SaleAttributes, SaleCreationAttributes> implemen
   declare ratePerGram: number | string;
   declare totalAmount: number | string;
   declare paymentMode: "CASH" | "UPI" | "BANK_TRANSFER" | "CARD" | "CHEQUE" | "OTHER";
+  declare pendingInvoice: boolean;
+  declare makingCharge: number | string | null;
   declare notes: string | null;
   declare status: "DRAFT" | "POSTED" | "CANCELLED";
   declare cancelReason: string | null;
@@ -134,6 +141,15 @@ Sale.init(
       type: DataTypes.ENUM("CASH", "UPI", "BANK_TRANSFER", "CARD", "CHEQUE", "OTHER"),
       defaultValue: "CASH",
     },
+    pendingInvoice: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+    },
+    makingCharge: {
+      type: DataTypes.DECIMAL(16, 2),
+      allowNull: true,
+    },
     notes: {
       type: DataTypes.TEXT,
       allowNull: true,
@@ -187,6 +203,7 @@ Sale.init(
       { fields: ["date"] },
       { fields: ["metalId", "purityId"] },
       { fields: ["status"] },
+      { fields: ["pendingInvoice"] },
       { fields: ["rateStatus"] },
       { fields: ["counterpartyId"] },
     ],

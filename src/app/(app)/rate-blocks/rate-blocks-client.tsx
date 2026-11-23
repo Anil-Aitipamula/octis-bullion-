@@ -17,6 +17,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { formatPartyLabel } from "@/lib/utils/helpers";
 import {
   createRateBlockAction,
   cancelRateBlockAction,
@@ -50,8 +51,8 @@ interface SerializedBlock {
   } | null;
   purity: {
     id: string;
-    name: string;
-    purityPercentage: string;
+    label: string;
+    fineness: string;
   } | null;
   fulfilledSale: {
     id: string;
@@ -70,6 +71,8 @@ interface CounterpartyItem {
   name: string;
   phone?: string | null;
   type: string;
+  serialNumber?: string | null;
+  alias?: string | null;
 }
 
 interface MetalItem {
@@ -78,8 +81,8 @@ interface MetalItem {
   code: string;
   purities: {
     id: string;
-    name: string;
-    purityPercentage: string;
+    label: string;
+    fineness: string;
   }[];
 }
 
@@ -98,6 +101,10 @@ export function RateBlocksClient({
 }: Props) {
   const router = useRouter();
   const [blocks, setBlocks] = useState<SerializedBlock[]>(initialBlocks);
+
+  useEffect(() => {
+    setBlocks(initialBlocks);
+  }, [initialBlocks]);
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [search, setSearch] = useState("");
   const [isBookModalOpen, setIsBookModalOpen] = useState(false);
@@ -164,7 +171,8 @@ export function RateBlocksClient({
       if (search) {
         const q = search.toLowerCase();
         const matchesNumber = b.blockNumber.toLowerCase().includes(q);
-        const matchesParty = b.counterparty?.name.toLowerCase().includes(q);
+        const matchesParty = b.counterparty?.name.toLowerCase().includes(q)
+          || (b.counterparty?.phone || "").toLowerCase().includes(q);
         const matchesNotes = b.notes?.toLowerCase().includes(q);
         if (!matchesNumber && !matchesParty && !matchesNotes) return false;
       }
@@ -263,7 +271,7 @@ export function RateBlocksClient({
           <div className="text-2xl font-bold mt-2 tracking-tight">
             {metrics.totalGrams.toLocaleString("en-IN", { minimumFractionDigits: 3, maximumFractionDigits: 3 })} g
           </div>
-          <p className="text-xs text-muted-foreground mt-1">Locked gold/silver inventory</p>
+          <p className="text-xs text-muted-foreground mt-1">Recorded on bookings. Stock is not reserved.</p>
         </div>
 
         <div className="p-4 rounded-xl border bg-card text-card-foreground shadow-sm">
@@ -285,7 +293,7 @@ export function RateBlocksClient({
           <div className="text-2xl font-bold mt-2 tracking-tight text-emerald-500">
             ₹{metrics.totalAdvance.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </div>
-          <p className="text-xs text-muted-foreground mt-1">Cash/bank security margin</p>
+          <p className="text-xs text-muted-foreground mt-1">Stored on the booking. No payment is posted.</p>
         </div>
       </div>
 
@@ -378,7 +386,7 @@ export function RateBlocksClient({
                       </td>
                       <td className="py-3 px-4">
                         <span className="font-medium">{block.metal?.name}</span>{" "}
-                        <span className="text-muted-foreground">({block.purity?.name})</span>
+                        <span className="text-muted-foreground">({block.purity?.label || "—"})</span>
                       </td>
                       <td className="py-3 px-4 text-right font-mono font-medium">
                         {parseFloat(block.blockedWeightGrams).toFixed(3)}
@@ -485,7 +493,7 @@ export function RateBlocksClient({
                   Book Metal Rate (Price Reservation)
                 </h3>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Fix a price for a customer with advance deposit and timer expiry
+                  Save the party, weight, rate, and validity. The advance figure stays on this booking.
                 </p>
               </div>
               <button
@@ -517,7 +525,7 @@ export function RateBlocksClient({
                   <option value="">Select Customer / Party...</option>
                   {counterparties.map((cp) => (
                     <option key={cp.id} value={cp.id}>
-                      {cp.name} {cp.phone ? `(${cp.phone})` : ""} [{cp.type}]
+                      {formatPartyLabel(cp)} {cp.phone ? `(${cp.phone})` : ""} [{cp.type}]
                     </option>
                   ))}
                 </select>
@@ -548,7 +556,7 @@ export function RateBlocksClient({
                   >
                     {availablePurities.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name} ({parseFloat(p.purityPercentage).toFixed(1)}%)
+                        {p.label} ({Number(p.fineness).toFixed(4)})
                       </option>
                     ))}
                   </select>
@@ -689,7 +697,7 @@ export function RateBlocksClient({
               Are you sure you want to cancel the price lock for {selectedBlock.counterparty?.name}?
               {parseFloat(selectedBlock.advanceAmount) > 0 && (
                 <span className="block mt-1 text-amber-500 font-medium">
-                  Note: An advance of ₹{parseFloat(selectedBlock.advanceAmount).toFixed(2)} was recorded.
+                  An advance of ₹{parseFloat(selectedBlock.advanceAmount).toFixed(2)} is stored on this booking. Cancelling it does not post or reverse a payment.
                 </span>
               )}
             </p>

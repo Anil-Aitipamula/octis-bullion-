@@ -6,6 +6,7 @@ import {
   createSale,
   postSale,
   cancelSale,
+  setSalePendingInvoice,
 } from "@/lib/services/sale-service";
 import {
   CreateSaleSchema,
@@ -30,11 +31,15 @@ export async function createSaleDraftAction(formData: unknown) {
       weightGrams: parsed.weightGrams,
       ratePerGram: parsed.ratePerGram || "0",
       paymentMode: parsed.paymentMode,
+      makingCharge: parsed.makingCharge,
       notes: parsed.notes,
       rateType: parsed.rateType,
+      items: parsed.items,
     });
 
     revalidatePath("/sales");
+    revalidatePath("/reports/pending-invoices");
+    revalidatePath("/reports/making-changes");
     revalidatePath("/stock");
     revalidatePath("/dashboard");
     revalidatePath("/payments");
@@ -77,8 +82,10 @@ export async function createAndPostSaleAction(formData: unknown) {
       weightGrams: parsed.weightGrams,
       ratePerGram: parsed.ratePerGram || "0",
       paymentMode: parsed.paymentMode,
+      makingCharge: parsed.makingCharge,
       notes: parsed.notes,
       rateType: parsed.rateType,
+      items: parsed.items,
     });
 
     // 2. Post immediately (atomic stock check and movement inside tx)
@@ -92,6 +99,18 @@ export async function createAndPostSaleAction(formData: unknown) {
     return { success: true, data: serializeForClient(posted) };
   } catch (err: unknown) {
     return { success: false, error: sanitizeErrorMessage(err, "Failed to record sale") };
+  }
+}
+
+export async function setSalePendingInvoiceAction(saleId: string, pendingInvoice: boolean) {
+  try {
+    const user = await requireUser();
+    const sale = await setSalePendingInvoice(user.id, user.role, saleId, pendingInvoice);
+    revalidatePath("/sales");
+    revalidatePath("/reports/pending-invoices");
+    return { success: true, data: serializeForClient(sale) };
+  } catch (err: unknown) {
+    return { success: false, error: sanitizeErrorMessage(err, "Failed to update pending invoice") };
   }
 }
 

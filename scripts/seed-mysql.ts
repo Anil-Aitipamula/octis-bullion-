@@ -125,6 +125,17 @@ async function main() {
   }
 
   console.log("🌱 Seeding Counterparties...");
+
+  async function nextPartySerial(): Promise<string> {
+    const rows = await Counterparty.findAll({ attributes: ["serialNumber"] });
+    let max = 0;
+    for (const row of rows) {
+      const match = String(row.serialNumber ?? "").match(/^P-(\d+)$/);
+      if (match) max = Math.max(max, Number(match[1]));
+    }
+    return `P-${String(max + 1).padStart(5, "0")}`;
+  }
+
   const counterparties = [
     {
       name: "Apex Bullion Refiners",
@@ -158,7 +169,10 @@ async function main() {
   for (const c of counterparties) {
     const existing = await Counterparty.findOne({ where: { name: c.name } });
     if (!existing) {
-      await Counterparty.create(c);
+      await Counterparty.create({ ...c, serialNumber: await nextPartySerial() });
+    } else if (!existing.serialNumber) {
+      existing.serialNumber = await nextPartySerial();
+      await existing.save();
     }
   }
 

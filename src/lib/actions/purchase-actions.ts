@@ -6,6 +6,7 @@ import {
   createPurchase,
   postPurchase,
   cancelPurchase,
+  setPurchasePendingInvoice,
 } from "@/lib/services/purchase-service";
 import {
   CreatePurchaseSchema,
@@ -118,6 +119,19 @@ export async function fixPurchaseRateAction(formData: unknown) {
     return { success: true, data: serializeForClient(fixed) };
   } catch (err: unknown) {
     return { success: false, error: sanitizeErrorMessage(err, "Failed to fix purchase rate") };
+  }
+}
+
+export async function setPurchasePendingInvoiceAction(purchaseId: string, pendingInvoice: boolean) {
+  try {
+    const user = await requireUser();
+    const purchase = await setPurchasePendingInvoice(user.id, user.role, purchaseId, pendingInvoice);
+
+    revalidatePath("/purchases");
+    revalidatePath("/reports/pending-invoices");
+    return { success: true, data: serializeForClient(purchase) };
+  } catch (err: unknown) {
+    return { success: false, error: sanitizeErrorMessage(err, "Failed to update pending invoice") };
   }
 }
 

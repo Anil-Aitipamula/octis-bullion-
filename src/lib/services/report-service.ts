@@ -26,6 +26,7 @@ import { Op } from "sequelize";
 import {
   Purchase,
   Sale,
+  SaleItem,
   StockMovement,
   Metal,
   Purity,
@@ -35,6 +36,9 @@ import {
 } from "@/lib/db";
 import type { MovementType } from "@/lib/db/types";
 import { getAllStockPositions, getDetailedStockPositions } from "./stock-service";
+import { ensureSaleItemSchema } from "@/lib/db/ensure-sale-item";
+import { ensureExchangeSchema } from "@/lib/db/ensure-exchange";
+import { metalLinesFromSale } from "./sale-service";
 
 // ---------------------------------------------------------------------------
 // Types & Interfaces
@@ -398,6 +402,8 @@ export interface CurrentStockReportRow {
   soldWeightGrams: Decimal;
   adjustmentIncreaseGrams: Decimal;
   adjustmentDecreaseGrams: Decimal;
+  exchangeReceiptGrams: Decimal;
+  exchangeIssueGrams: Decimal;
   availableWeightGrams: Decimal;
   averagePurchaseRate: Decimal;
   totalPurchaseValue: Decimal;
@@ -469,6 +475,8 @@ export async function getCurrentStockReport(
       soldWeightGrams: pos.soldWeightGrams,
       adjustmentIncreaseGrams: pos.adjustmentIncreaseGrams,
       adjustmentDecreaseGrams: pos.adjustmentDecreaseGrams,
+      exchangeReceiptGrams: pos.exchangeReceiptGrams,
+      exchangeIssueGrams: pos.exchangeIssueGrams,
       availableWeightGrams: available,
       averagePurchaseRate: pos.averagePurchaseRate,
       totalPurchaseValue: pos.totalPurchaseValue,
@@ -835,15 +843,10 @@ export async function getPurchaseVsSalesReport(
     }
   }
 
-  if (filters.metalId) {
-    purchaseWhere.metalId = filters.metalId;
-    saleWhere.metalId = filters.metalId;
-  }
-  if (filters.purityId) {
-    purchaseWhere.purityId = filters.purityId;
-    saleWhere.purityId = filters.purityId;
-  }
+  if (filters.metalId) purchaseWhere.metalId = filters.metalId;
+  if (filters.purityId) purchaseWhere.purityId = filters.purityId;
 
+  await ensureSaleItemSchema();
   const [purchases, sales, metals, purities] = await Promise.all([
     Purchase.findAll({
       where: purchaseWhere,
@@ -851,7 +854,8 @@ export async function getPurchaseVsSalesReport(
     }),
     Sale.findAll({
       where: saleWhere,
-      attributes: ["metalId", "purityId", "weightGrams", "totalAmount"],
+      attributes: ["id", "metalId", "purityId", "weightGrams", "totalAmount"],
+      include: [{ model: SaleItem, as: "items", attributes: ["metalId", "purityId", "weightGrams", "totalAmount"] }],
     }),
     Metal.findAll({ where: { isActive: true } }),
     Purity.findAll({ where: { isActive: true } }),
@@ -915,26 +919,30 @@ export async function getPurchaseVsSalesReport(
   }
 
   for (const s of sales) {
-    const w = new Decimal(s.weightGrams.toString());
-    const a = new Decimal(s.totalAmount.toString());
-    totalSalesWeight = totalSalesWeight.plus(w);
-    totalSalesAmount = totalSalesAmount.plus(a);
+    for (const line of metalLinesFromSale(s)) {
+      if (filters.metalId && line.metalId !== filters.metalId) continue;
+      if (filters.purityId && line.purityId !== filters.purityId) continue;
+      const w = new Decimal(line.weightGrams.toString());
+      const a = new Decimal(line.totalAmount.toString());
+      totalSalesWeight = totalSalesWeight.plus(w);
+      totalSalesAmount = totalSalesAmount.plus(a);
 
-    const key = `${s.metalId}_${s.purityId}`;
-    let bucket = bucketMap.get(key);
-    if (!bucket) {
-      bucket = {
-        metalId: s.metalId,
-        purityId: s.purityId,
-        purchaseWeight: new Decimal(0),
-        purchaseAmount: new Decimal(0),
-        salesWeight: new Decimal(0),
-        salesAmount: new Decimal(0),
-      };
-      bucketMap.set(key, bucket);
+      const key = `${line.metalId}_${line.purityId}`;
+      let bucket = bucketMap.get(key);
+      if (!bucket) {
+        bucket = {
+          metalId: line.metalId,
+          purityId: line.purityId,
+          purchaseWeight: new Decimal(0),
+          purchaseAmount: new Decimal(0),
+          salesWeight: new Decimal(0),
+          salesAmount: new Decimal(0),
+        };
+        bucketMap.set(key, bucket);
+      }
+      bucket.salesWeight = bucket.salesWeight.plus(w);
+      bucket.salesAmount = bucket.salesAmount.plus(a);
     }
-    bucket.salesWeight = bucket.salesWeight.plus(w);
-    bucket.salesAmount = bucket.salesAmount.plus(a);
   }
 
   const metalLookup = new Map(metals.map((m) => [m.id, m]));
@@ -1050,9 +1058,7 @@ export async function getBullionProfitReport(
     if (dateRange.gte) saleWhere.date[Op.gte] = dateRange.gte;
     if (dateRange.lte) saleWhere.date[Op.lte] = dateRange.lte;
   }
-  if (filters.metalId) saleWhere.metalId = filters.metalId;
-  if (filters.purityId) saleWhere.purityId = filters.purityId;
-
+  await ensureSaleItemSchema();
   const [allPurchases, periodSales, metals, purities] = await Promise.all([
     Purchase.findAll({
       where: purchaseWhere,
@@ -1060,7 +1066,8 @@ export async function getBullionProfitReport(
     }),
     Sale.findAll({
       where: saleWhere,
-      attributes: ["metalId", "purityId", "weightGrams", "totalAmount"],
+      attributes: ["id", "metalId", "purityId", "weightGrams", "totalAmount"],
+      include: [{ model: SaleItem, as: "items", attributes: ["metalId", "purityId", "weightGrams", "totalAmount"] }],
     }),
     Metal.findAll({ where: { isActive: true } }),
     Purity.findAll({ where: { isActive: true } }),
@@ -1088,16 +1095,20 @@ export async function getBullionProfitReport(
   >();
 
   for (const s of periodSales) {
-    const key = `${s.metalId}_${s.purityId}`;
-    const existing = bucketSalesMap.get(key) ?? {
-      metalId: s.metalId,
-      purityId: s.purityId,
-      soldWeight: new Decimal(0),
-      salesAmount: new Decimal(0),
-    };
-    existing.soldWeight = existing.soldWeight.plus(new Decimal(s.weightGrams.toString()));
-    existing.salesAmount = existing.salesAmount.plus(new Decimal(s.totalAmount.toString()));
-    bucketSalesMap.set(key, existing);
+    for (const line of metalLinesFromSale(s)) {
+      if (filters.metalId && line.metalId !== filters.metalId) continue;
+      if (filters.purityId && line.purityId !== filters.purityId) continue;
+      const key = `${line.metalId}_${line.purityId}`;
+      const existing = bucketSalesMap.get(key) ?? {
+        metalId: line.metalId,
+        purityId: line.purityId,
+        soldWeight: new Decimal(0),
+        salesAmount: new Decimal(0),
+      };
+      existing.soldWeight = existing.soldWeight.plus(new Decimal(line.weightGrams.toString()));
+      existing.salesAmount = existing.salesAmount.plus(new Decimal(line.totalAmount.toString()));
+      bucketSalesMap.set(key, existing);
+    }
   }
 
   const metalLookup = new Map(metals.map((m) => [m.id, m]));
@@ -1212,6 +1223,7 @@ export async function getTransactionHistoryReport(
     skip?: number;
   } = {}
 ): Promise<TransactionHistoryResult> {
+  await ensureExchangeSchema();
   const dateRange = parseDateRange(filters.dateFrom, filters.dateTo);
 
   const where: any = {};

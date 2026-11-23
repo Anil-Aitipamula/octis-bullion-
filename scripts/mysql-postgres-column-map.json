@@ -1,0 +1,3027 @@
+{
+  "source": "bullion_db",
+  "tables": 24,
+  "columns": [
+    {
+      "table": "account",
+      "column": "id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "account",
+      "column": "accountId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "account",
+      "column": "providerId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "account",
+      "column": "userId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "account",
+      "column": "accessToken",
+      "mysql": "text",
+      "postgres": "text",
+      "nullable": true
+    },
+    {
+      "table": "account",
+      "column": "refreshToken",
+      "mysql": "text",
+      "postgres": "text",
+      "nullable": true
+    },
+    {
+      "table": "account",
+      "column": "idToken",
+      "mysql": "text",
+      "postgres": "text",
+      "nullable": true
+    },
+    {
+      "table": "account",
+      "column": "accessTokenExpiresAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": true
+    },
+    {
+      "table": "account",
+      "column": "refreshTokenExpiresAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": true
+    },
+    {
+      "table": "account",
+      "column": "scope",
+      "mysql": "varchar(255)",
+      "postgres": "varchar(255)",
+      "nullable": true
+    },
+    {
+      "table": "account",
+      "column": "password",
+      "mysql": "varchar(255)",
+      "postgres": "varchar(255)",
+      "nullable": true
+    },
+    {
+      "table": "account",
+      "column": "createdAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "account",
+      "column": "updatedAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "app_setting",
+      "column": "key",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "app_setting",
+      "column": "value",
+      "mysql": "text",
+      "postgres": "text",
+      "nullable": false
+    },
+    {
+      "table": "audit_log",
+      "column": "id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "audit_log",
+      "column": "action",
+      "mysql": "enum('CREATE','UPDATE','CANCEL','ACTIVATE','DEACTIVATE','POST')",
+      "postgres": "enum enum_audit_log_action",
+      "nullable": false
+    },
+    {
+      "table": "audit_log",
+      "column": "entityType",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": false
+    },
+    {
+      "table": "audit_log",
+      "column": "entityId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "audit_log",
+      "column": "prevState",
+      "mysql": "longtext",
+      "postgres": "text",
+      "nullable": true
+    },
+    {
+      "table": "audit_log",
+      "column": "nextState",
+      "mysql": "longtext",
+      "postgres": "text",
+      "nullable": true
+    },
+    {
+      "table": "audit_log",
+      "column": "description",
+      "mysql": "text",
+      "postgres": "text",
+      "nullable": true
+    },
+    {
+      "table": "audit_log",
+      "column": "actorId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "audit_log",
+      "column": "metalId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "audit_log",
+      "column": "purityId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "audit_log",
+      "column": "purchaseId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "audit_log",
+      "column": "saleId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "audit_log",
+      "column": "adjustmentId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "audit_log",
+      "column": "createdAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "cash_closing",
+      "column": "id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "cash_closing",
+      "column": "closingDate",
+      "mysql": "date",
+      "postgres": "date",
+      "nullable": false
+    },
+    {
+      "table": "cash_closing",
+      "column": "shift",
+      "mysql": "enum('MORNING','EVENING','FULL_DAY')",
+      "postgres": "enum enum_cash_closing_shift",
+      "nullable": true
+    },
+    {
+      "table": "cash_closing",
+      "column": "openingBalance",
+      "mysql": "decimal(16,2)",
+      "postgres": "numeric(16,2)",
+      "nullable": true
+    },
+    {
+      "table": "cash_closing",
+      "column": "totalCashReceived",
+      "mysql": "decimal(16,2)",
+      "postgres": "numeric(16,2)",
+      "nullable": false
+    },
+    {
+      "table": "cash_closing",
+      "column": "totalCashPaid",
+      "mysql": "decimal(16,2)",
+      "postgres": "numeric(16,2)",
+      "nullable": false
+    },
+    {
+      "table": "cash_closing",
+      "column": "expectedBalance",
+      "mysql": "decimal(16,2)",
+      "postgres": "numeric(16,2)",
+      "nullable": false
+    },
+    {
+      "table": "cash_closing",
+      "column": "physicalBalance",
+      "mysql": "decimal(16,2)",
+      "postgres": "numeric(16,2)",
+      "nullable": false
+    },
+    {
+      "table": "cash_closing",
+      "column": "difference",
+      "mysql": "decimal(16,2)",
+      "postgres": "numeric(16,2)",
+      "nullable": true
+    },
+    {
+      "table": "cash_closing",
+      "column": "status",
+      "mysql": "enum('BALANCED','EXCESS','SHORTAGE')",
+      "postgres": "enum enum_cash_closing_status",
+      "nullable": false
+    },
+    {
+      "table": "cash_closing",
+      "column": "denominations",
+      "mysql": "longtext",
+      "postgres": "text",
+      "nullable": false
+    },
+    {
+      "table": "cash_closing",
+      "column": "notes",
+      "mysql": "text",
+      "postgres": "text",
+      "nullable": true
+    },
+    {
+      "table": "cash_closing",
+      "column": "closedById",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "cash_closing",
+      "column": "createdAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "cash_closing",
+      "column": "updatedAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "counterparty",
+      "column": "id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "counterparty",
+      "column": "name",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "counterparty",
+      "column": "phone",
+      "mysql": "varchar(50)",
+      "postgres": "varchar(50)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "email",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "address",
+      "mysql": "text",
+      "postgres": "text",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "type",
+      "mysql": "enum('SUPPLIER','CUSTOMER','BOTH')",
+      "postgres": "enum enum_counterparty_type",
+      "nullable": false
+    },
+    {
+      "table": "counterparty",
+      "column": "isActive",
+      "mysql": "tinyint(1)",
+      "postgres": "boolean",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "notes",
+      "mysql": "text",
+      "postgres": "text",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "createdAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "counterparty",
+      "column": "updatedAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "counterparty",
+      "column": "partyKind",
+      "mysql": "enum('INDIVIDUAL','ORGANISATION')",
+      "postgres": "enum enum_counterparty_partykind",
+      "nullable": false
+    },
+    {
+      "table": "counterparty",
+      "column": "firstName",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "middleName",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "lastName",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "fullName",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "alias",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "serialNumber",
+      "mysql": "varchar(50)",
+      "postgres": "varchar(50)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "contact2",
+      "mysql": "varchar(50)",
+      "postgres": "varchar(50)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "reference",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "state",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "district",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "taluka",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "village",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "pinCode",
+      "mysql": "varchar(6)",
+      "postgres": "varchar(6)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "pan",
+      "mysql": "varchar(10)",
+      "postgres": "varchar(10)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "aadhaar",
+      "mysql": "varchar(12)",
+      "postgres": "varchar(12)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "gstin",
+      "mysql": "varchar(15)",
+      "postgres": "varchar(15)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "occupation",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "dateOfBirth",
+      "mysql": "date",
+      "postgres": "date",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "anniversaryDate",
+      "mysql": "date",
+      "postgres": "date",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "referenceBy",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "communication",
+      "mysql": "text",
+      "postgres": "text",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "creditLimit",
+      "mysql": "decimal(16,2)",
+      "postgres": "numeric(16,2)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "openingBalanceDate",
+      "mysql": "date",
+      "postgres": "date",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "openingDebit",
+      "mysql": "decimal(16,2)",
+      "postgres": "numeric(16,2)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "openingCredit",
+      "mysql": "decimal(16,2)",
+      "postgres": "numeric(16,2)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "bankName",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "ifsc",
+      "mysql": "varchar(11)",
+      "postgres": "varchar(11)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "accountNumber",
+      "mysql": "varchar(30)",
+      "postgres": "varchar(30)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "branch",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "isVip",
+      "mysql": "tinyint(1)",
+      "postgres": "boolean",
+      "nullable": false
+    },
+    {
+      "table": "counterparty",
+      "column": "event",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "udhariType",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": true
+    },
+    {
+      "table": "counterparty",
+      "column": "averageRate",
+      "mysql": "decimal(12,4)",
+      "postgres": "numeric(12,4)",
+      "nullable": true
+    },
+    {
+      "table": "exchange_entry",
+      "column": "id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "exchange_entry",
+      "column": "voucherNumber",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": false
+    },
+    {
+      "table": "exchange_entry",
+      "column": "date",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "exchange_entry",
+      "column": "metalId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "exchange_entry",
+      "column": "purityId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "exchange_entry",
+      "column": "counterpartyId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "exchange_entry",
+      "column": "partyName",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "exchange_entry",
+      "column": "contactNumber",
+      "mysql": "varchar(50)",
+      "postgres": "varchar(50)",
+      "nullable": true
+    },
+    {
+      "table": "exchange_entry",
+      "column": "ledgerAction",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "exchange_entry",
+      "column": "mode",
+      "mysql": "enum('EXCHANGE','PURCHASE','SELL')",
+      "postgres": "enum enum_exchange_entry_mode",
+      "nullable": false
+    },
+    {
+      "table": "exchange_entry",
+      "column": "makingType",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": true
+    },
+    {
+      "table": "exchange_entry",
+      "column": "makingAmount",
+      "mysql": "decimal(16,2)",
+      "postgres": "numeric(16,2)",
+      "nullable": true
+    },
+    {
+      "table": "exchange_entry",
+      "column": "grossWeight",
+      "mysql": "decimal(14,4)",
+      "postgres": "numeric(14,4)",
+      "nullable": false
+    },
+    {
+      "table": "exchange_entry",
+      "column": "fineWeight",
+      "mysql": "decimal(14,4)",
+      "postgres": "numeric(14,4)",
+      "nullable": true
+    },
+    {
+      "table": "exchange_entry",
+      "column": "purchaseRate",
+      "mysql": "decimal(12,4)",
+      "postgres": "numeric(12,4)",
+      "nullable": true
+    },
+    {
+      "table": "exchange_entry",
+      "column": "purchaseDiscount",
+      "mysql": "decimal(16,2)",
+      "postgres": "numeric(16,2)",
+      "nullable": true
+    },
+    {
+      "table": "exchange_entry",
+      "column": "purchaseReceipt",
+      "mysql": "decimal(16,2)",
+      "postgres": "numeric(16,2)",
+      "nullable": true
+    },
+    {
+      "table": "exchange_entry",
+      "column": "sellRate",
+      "mysql": "decimal(12,4)",
+      "postgres": "numeric(12,4)",
+      "nullable": true
+    },
+    {
+      "table": "exchange_entry",
+      "column": "sellDiscount",
+      "mysql": "decimal(16,2)",
+      "postgres": "numeric(16,2)",
+      "nullable": true
+    },
+    {
+      "table": "exchange_entry",
+      "column": "sellCharges",
+      "mysql": "decimal(16,2)",
+      "postgres": "numeric(16,2)",
+      "nullable": true
+    },
+    {
+      "table": "exchange_entry",
+      "column": "sellReceipt",
+      "mysql": "decimal(16,2)",
+      "postgres": "numeric(16,2)",
+      "nullable": true
+    },
+    {
+      "table": "exchange_entry",
+      "column": "status",
+      "mysql": "enum('DRAFT','POSTED','CANCELLED')",
+      "postgres": "enum enum_exchange_entry_status",
+      "nullable": false
+    },
+    {
+      "table": "exchange_entry",
+      "column": "cancelReason",
+      "mysql": "text",
+      "postgres": "text",
+      "nullable": true
+    },
+    {
+      "table": "exchange_entry",
+      "column": "cancelledAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": true
+    },
+    {
+      "table": "exchange_entry",
+      "column": "createdById",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "exchange_entry",
+      "column": "createdAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "exchange_entry",
+      "column": "updatedAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "exchange_item",
+      "column": "id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "exchange_item",
+      "column": "exchangeId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "exchange_item",
+      "column": "lineNumber",
+      "mysql": "int(11)",
+      "postgres": "integer",
+      "nullable": false
+    },
+    {
+      "table": "exchange_item",
+      "column": "itemCode",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": true
+    },
+    {
+      "table": "exchange_item",
+      "column": "itemName",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "exchange_item",
+      "column": "grossWeight",
+      "mysql": "decimal(14,4)",
+      "postgres": "numeric(14,4)",
+      "nullable": false
+    },
+    {
+      "table": "exchange_item",
+      "column": "touch",
+      "mysql": "decimal(12,4)",
+      "postgres": "numeric(12,4)",
+      "nullable": true
+    },
+    {
+      "table": "exchange_item",
+      "column": "point",
+      "mysql": "decimal(12,4)",
+      "postgres": "numeric(12,4)",
+      "nullable": true
+    },
+    {
+      "table": "exchange_item",
+      "column": "actualTouch",
+      "mysql": "decimal(12,4)",
+      "postgres": "numeric(12,4)",
+      "nullable": true
+    },
+    {
+      "table": "exchange_item",
+      "column": "fineWeight",
+      "mysql": "decimal(14,4)",
+      "postgres": "numeric(14,4)",
+      "nullable": true
+    },
+    {
+      "table": "exchange_item",
+      "column": "createdAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "exchange_item",
+      "column": "updatedAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "metal",
+      "column": "id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "metal",
+      "column": "code",
+      "mysql": "varchar(50)",
+      "postgres": "varchar(50)",
+      "nullable": false
+    },
+    {
+      "table": "metal",
+      "column": "name",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": false
+    },
+    {
+      "table": "metal",
+      "column": "type",
+      "mysql": "enum('GOLD','SILVER')",
+      "postgres": "enum enum_metal_type",
+      "nullable": false
+    },
+    {
+      "table": "metal",
+      "column": "isActive",
+      "mysql": "tinyint(1)",
+      "postgres": "boolean",
+      "nullable": true
+    },
+    {
+      "table": "metal",
+      "column": "createdAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "metal",
+      "column": "updatedAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "metal_denomination",
+      "column": "id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "metal_denomination",
+      "column": "metalId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "metal_denomination",
+      "column": "purityId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "metal_denomination",
+      "column": "type",
+      "mysql": "enum('BAR','COIN')",
+      "postgres": "enum enum_metal_denomination_type",
+      "nullable": false
+    },
+    {
+      "table": "metal_denomination",
+      "column": "name",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "metal_denomination",
+      "column": "weightGrams",
+      "mysql": "decimal(14,4)",
+      "postgres": "numeric(14,4)",
+      "nullable": false
+    },
+    {
+      "table": "metal_denomination",
+      "column": "premiumAmount",
+      "mysql": "decimal(10,2)",
+      "postgres": "numeric(10,2)",
+      "nullable": true
+    },
+    {
+      "table": "metal_denomination",
+      "column": "isActive",
+      "mysql": "tinyint(1)",
+      "postgres": "boolean",
+      "nullable": true
+    },
+    {
+      "table": "metal_denomination",
+      "column": "createdAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "metal_denomination",
+      "column": "updatedAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "metal_rate",
+      "column": "id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "metal_rate",
+      "column": "metalId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "metal_rate",
+      "column": "purityId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "metal_rate",
+      "column": "buyRate",
+      "mysql": "decimal(12,4)",
+      "postgres": "numeric(12,4)",
+      "nullable": false
+    },
+    {
+      "table": "metal_rate",
+      "column": "sellRate",
+      "mysql": "decimal(12,4)",
+      "postgres": "numeric(12,4)",
+      "nullable": false
+    },
+    {
+      "table": "metal_rate",
+      "column": "mcxBenchmarkRate",
+      "mysql": "decimal(12,4)",
+      "postgres": "numeric(12,4)",
+      "nullable": true
+    },
+    {
+      "table": "metal_rate",
+      "column": "usdOunceRate",
+      "mysql": "decimal(12,4)",
+      "postgres": "numeric(12,4)",
+      "nullable": true
+    },
+    {
+      "table": "metal_rate",
+      "column": "usdInrRate",
+      "mysql": "decimal(10,4)",
+      "postgres": "numeric(10,4)",
+      "nullable": true
+    },
+    {
+      "table": "metal_rate",
+      "column": "customsDutyPct",
+      "mysql": "decimal(5,2)",
+      "postgres": "numeric(5,2)",
+      "nullable": true
+    },
+    {
+      "table": "metal_rate",
+      "column": "gstPct",
+      "mysql": "decimal(5,2)",
+      "postgres": "numeric(5,2)",
+      "nullable": true
+    },
+    {
+      "table": "metal_rate",
+      "column": "marginPerGram",
+      "mysql": "decimal(10,2)",
+      "postgres": "numeric(10,2)",
+      "nullable": true
+    },
+    {
+      "table": "metal_rate",
+      "column": "landedCostPerGram",
+      "mysql": "decimal(12,4)",
+      "postgres": "numeric(12,4)",
+      "nullable": true
+    },
+    {
+      "table": "metal_rate",
+      "column": "isLive",
+      "mysql": "tinyint(1)",
+      "postgres": "boolean",
+      "nullable": true
+    },
+    {
+      "table": "metal_rate",
+      "column": "updatedById",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "metal_rate",
+      "column": "createdAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "metal_rate",
+      "column": "updatedAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "opening_stock",
+      "column": "id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "opening_stock",
+      "column": "metalId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "opening_stock",
+      "column": "purityId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "opening_stock",
+      "column": "weightGrams",
+      "mysql": "decimal(14,4)",
+      "postgres": "numeric(14,4)",
+      "nullable": false
+    },
+    {
+      "table": "opening_stock",
+      "column": "notes",
+      "mysql": "text",
+      "postgres": "text",
+      "nullable": true
+    },
+    {
+      "table": "opening_stock",
+      "column": "effectiveDate",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "opening_stock",
+      "column": "createdById",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "opening_stock",
+      "column": "createdAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "party_settlements",
+      "column": "id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "party_settlements",
+      "column": "settlementNumber",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": false
+    },
+    {
+      "table": "party_settlements",
+      "column": "counterpartyId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "party_settlements",
+      "column": "date",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "party_settlements",
+      "column": "metalId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "party_settlements",
+      "column": "purityId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "party_settlements",
+      "column": "metalSettledGrams",
+      "mysql": "decimal(12,4)",
+      "postgres": "numeric(12,4)",
+      "nullable": false
+    },
+    {
+      "table": "party_settlements",
+      "column": "metalDirection",
+      "mysql": "enum('DELIVER_TO_PARTY','RECEIVE_FROM_PARTY')",
+      "postgres": "enum enum_party_settlements_metaldirection",
+      "nullable": false
+    },
+    {
+      "table": "party_settlements",
+      "column": "cashSettledAmount",
+      "mysql": "decimal(14,2)",
+      "postgres": "numeric(14,2)",
+      "nullable": false
+    },
+    {
+      "table": "party_settlements",
+      "column": "cashDirection",
+      "mysql": "enum('PAY_TO_PARTY','RECEIVE_FROM_PARTY')",
+      "postgres": "enum enum_party_settlements_cashdirection",
+      "nullable": false
+    },
+    {
+      "table": "party_settlements",
+      "column": "paymentMode",
+      "mysql": "enum('CASH','BANK_TRANSFER','UPI','CHEQUE','RTGS_NEFT','OTHER')",
+      "postgres": "enum enum_party_settlements_paymentmode",
+      "nullable": false
+    },
+    {
+      "table": "party_settlements",
+      "column": "referenceNumber",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": true
+    },
+    {
+      "table": "party_settlements",
+      "column": "preMetalBalanceGrams",
+      "mysql": "decimal(12,4)",
+      "postgres": "numeric(12,4)",
+      "nullable": false
+    },
+    {
+      "table": "party_settlements",
+      "column": "postMetalBalanceGrams",
+      "mysql": "decimal(12,4)",
+      "postgres": "numeric(12,4)",
+      "nullable": false
+    },
+    {
+      "table": "party_settlements",
+      "column": "preCashBalance",
+      "mysql": "decimal(14,2)",
+      "postgres": "numeric(14,2)",
+      "nullable": false
+    },
+    {
+      "table": "party_settlements",
+      "column": "postCashBalance",
+      "mysql": "decimal(14,2)",
+      "postgres": "numeric(14,2)",
+      "nullable": false
+    },
+    {
+      "table": "party_settlements",
+      "column": "linkedPaymentId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "party_settlements",
+      "column": "linkedStockMovementId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "party_settlements",
+      "column": "status",
+      "mysql": "enum('POSTED','CANCELLED')",
+      "postgres": "enum enum_party_settlements_status",
+      "nullable": false
+    },
+    {
+      "table": "party_settlements",
+      "column": "notes",
+      "mysql": "text",
+      "postgres": "text",
+      "nullable": true
+    },
+    {
+      "table": "party_settlements",
+      "column": "createdById",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "party_settlements",
+      "column": "createdAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "party_settlements",
+      "column": "updatedAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "payment",
+      "column": "id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "payment",
+      "column": "payment_number",
+      "mysql": "varchar(32)",
+      "postgres": "varchar(32)",
+      "nullable": false
+    },
+    {
+      "table": "payment",
+      "column": "type",
+      "mysql": "enum('PAYMENT_MADE','PAYMENT_RECEIVED')",
+      "postgres": "enum enum_payment_type",
+      "nullable": false
+    },
+    {
+      "table": "payment",
+      "column": "counterparty_id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "payment",
+      "column": "party_name",
+      "mysql": "varchar(255)",
+      "postgres": "varchar(255)",
+      "nullable": false
+    },
+    {
+      "table": "payment",
+      "column": "date",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "payment",
+      "column": "amount",
+      "mysql": "decimal(14,2)",
+      "postgres": "numeric(14,2)",
+      "nullable": false
+    },
+    {
+      "table": "payment",
+      "column": "payment_mode",
+      "mysql": "enum('CASH','BANK_TRANSFER','UPI','CHEQUE','RTGS_NEFT','OTHER')",
+      "postgres": "enum enum_payment_payment_mode",
+      "nullable": false
+    },
+    {
+      "table": "payment",
+      "column": "reference_number",
+      "mysql": "varchar(128)",
+      "postgres": "varchar(128)",
+      "nullable": true
+    },
+    {
+      "table": "payment",
+      "column": "linked_purchase_id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "payment",
+      "column": "linked_sale_id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "payment",
+      "column": "cash_denominations",
+      "mysql": "longtext",
+      "postgres": "text",
+      "nullable": true
+    },
+    {
+      "table": "payment",
+      "column": "status",
+      "mysql": "enum('POSTED','CANCELLED')",
+      "postgres": "enum enum_payment_status",
+      "nullable": false
+    },
+    {
+      "table": "payment",
+      "column": "cancel_reason",
+      "mysql": "varchar(255)",
+      "postgres": "varchar(255)",
+      "nullable": true
+    },
+    {
+      "table": "payment",
+      "column": "cancelled_at",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": true
+    },
+    {
+      "table": "payment",
+      "column": "cancelled_by_id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "payment",
+      "column": "notes",
+      "mysql": "text",
+      "postgres": "text",
+      "nullable": true
+    },
+    {
+      "table": "payment",
+      "column": "created_by_id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "payment",
+      "column": "created_at",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "payment",
+      "column": "updated_at",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "purchase",
+      "column": "id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "purchase",
+      "column": "invoiceNumber",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": false
+    },
+    {
+      "table": "purchase",
+      "column": "date",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "purchase",
+      "column": "counterpartyId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "purchase",
+      "column": "supplierName",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "purchase",
+      "column": "supplierContact",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": true
+    },
+    {
+      "table": "purchase",
+      "column": "metalId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "purchase",
+      "column": "purityId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "purchase",
+      "column": "weightGrams",
+      "mysql": "decimal(14,4)",
+      "postgres": "numeric(14,4)",
+      "nullable": false
+    },
+    {
+      "table": "purchase",
+      "column": "ratePerGram",
+      "mysql": "decimal(12,4)",
+      "postgres": "numeric(12,4)",
+      "nullable": false
+    },
+    {
+      "table": "purchase",
+      "column": "totalAmount",
+      "mysql": "decimal(16,2)",
+      "postgres": "numeric(16,2)",
+      "nullable": false
+    },
+    {
+      "table": "purchase",
+      "column": "paymentMode",
+      "mysql": "enum('CASH','UPI','BANK_TRANSFER','CARD','CHEQUE','OTHER')",
+      "postgres": "enum enum_purchase_paymentmode",
+      "nullable": true
+    },
+    {
+      "table": "purchase",
+      "column": "notes",
+      "mysql": "text",
+      "postgres": "text",
+      "nullable": true
+    },
+    {
+      "table": "purchase",
+      "column": "status",
+      "mysql": "enum('DRAFT','POSTED','CANCELLED')",
+      "postgres": "enum enum_purchase_status",
+      "nullable": true
+    },
+    {
+      "table": "purchase",
+      "column": "cancelReason",
+      "mysql": "varchar(255)",
+      "postgres": "varchar(255)",
+      "nullable": true
+    },
+    {
+      "table": "purchase",
+      "column": "cancelledAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": true
+    },
+    {
+      "table": "purchase",
+      "column": "rateType",
+      "mysql": "enum('FIXED','UNFIXED')",
+      "postgres": "enum enum_purchase_ratetype",
+      "nullable": true
+    },
+    {
+      "table": "purchase",
+      "column": "rateStatus",
+      "mysql": "enum('FIXED','UNFIXED')",
+      "postgres": "enum enum_purchase_ratestatus",
+      "nullable": true
+    },
+    {
+      "table": "purchase",
+      "column": "fixedAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": true
+    },
+    {
+      "table": "purchase",
+      "column": "fixedById",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "purchase",
+      "column": "provisionalRate",
+      "mysql": "decimal(12,4)",
+      "postgres": "numeric(12,4)",
+      "nullable": true
+    },
+    {
+      "table": "purchase",
+      "column": "fixingNotes",
+      "mysql": "text",
+      "postgres": "text",
+      "nullable": true
+    },
+    {
+      "table": "purchase",
+      "column": "createdById",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "purchase",
+      "column": "createdAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "purchase",
+      "column": "updatedAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "purchase",
+      "column": "pendingInvoice",
+      "mysql": "tinyint(1)",
+      "postgres": "boolean",
+      "nullable": false
+    },
+    {
+      "table": "purity",
+      "column": "id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "purity",
+      "column": "metalId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "purity",
+      "column": "label",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": false
+    },
+    {
+      "table": "purity",
+      "column": "fineness",
+      "mysql": "decimal(6,4)",
+      "postgres": "numeric(6,4)",
+      "nullable": false
+    },
+    {
+      "table": "purity",
+      "column": "displayInfo",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": true
+    },
+    {
+      "table": "purity",
+      "column": "isActive",
+      "mysql": "tinyint(1)",
+      "postgres": "boolean",
+      "nullable": true
+    },
+    {
+      "table": "purity",
+      "column": "sortOrder",
+      "mysql": "int(11)",
+      "postgres": "integer",
+      "nullable": true
+    },
+    {
+      "table": "purity",
+      "column": "createdAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "purity",
+      "column": "updatedAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "rate_block",
+      "column": "id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "rate_block",
+      "column": "blockNumber",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": false
+    },
+    {
+      "table": "rate_block",
+      "column": "counterpartyId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "rate_block",
+      "column": "metalId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "rate_block",
+      "column": "purityId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "rate_block",
+      "column": "blockedWeightGrams",
+      "mysql": "decimal(14,4)",
+      "postgres": "numeric(14,4)",
+      "nullable": false
+    },
+    {
+      "table": "rate_block",
+      "column": "blockedRatePerGram",
+      "mysql": "decimal(12,4)",
+      "postgres": "numeric(12,4)",
+      "nullable": false
+    },
+    {
+      "table": "rate_block",
+      "column": "totalBlockedAmount",
+      "mysql": "decimal(16,2)",
+      "postgres": "numeric(16,2)",
+      "nullable": false
+    },
+    {
+      "table": "rate_block",
+      "column": "advanceAmount",
+      "mysql": "decimal(16,2)",
+      "postgres": "numeric(16,2)",
+      "nullable": true
+    },
+    {
+      "table": "rate_block",
+      "column": "validUntil",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "rate_block",
+      "column": "status",
+      "mysql": "enum('ACTIVE','FULFILLED','EXPIRED','CANCELLED')",
+      "postgres": "enum enum_rate_block_status",
+      "nullable": true
+    },
+    {
+      "table": "rate_block",
+      "column": "fulfilledSaleId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "rate_block",
+      "column": "notes",
+      "mysql": "text",
+      "postgres": "text",
+      "nullable": true
+    },
+    {
+      "table": "rate_block",
+      "column": "createdById",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "rate_block",
+      "column": "createdAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "rate_block",
+      "column": "updatedAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "refine_entry",
+      "column": "id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "refine_entry",
+      "column": "voucherNumber",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": false
+    },
+    {
+      "table": "refine_entry",
+      "column": "date",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "refine_entry",
+      "column": "metalId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "refine_entry",
+      "column": "counterpartyId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "refine_entry",
+      "column": "partyName",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "refine_entry",
+      "column": "contactNumber",
+      "mysql": "varchar(50)",
+      "postgres": "varchar(50)",
+      "nullable": true
+    },
+    {
+      "table": "refine_entry",
+      "column": "itemCode",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": true
+    },
+    {
+      "table": "refine_entry",
+      "column": "itemName",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "refine_entry",
+      "column": "outWeight",
+      "mysql": "decimal(14,4)",
+      "postgres": "numeric(14,4)",
+      "nullable": false
+    },
+    {
+      "table": "refine_entry",
+      "column": "outFine",
+      "mysql": "decimal(14,4)",
+      "postgres": "numeric(14,4)",
+      "nullable": false
+    },
+    {
+      "table": "refine_entry",
+      "column": "touch",
+      "mysql": "decimal(12,4)",
+      "postgres": "numeric(12,4)",
+      "nullable": false
+    },
+    {
+      "table": "refine_entry",
+      "column": "inFine",
+      "mysql": "decimal(14,4)",
+      "postgres": "numeric(14,4)",
+      "nullable": false
+    },
+    {
+      "table": "refine_entry",
+      "column": "actualTouch",
+      "mysql": "decimal(12,4)",
+      "postgres": "numeric(12,4)",
+      "nullable": true
+    },
+    {
+      "table": "refine_entry",
+      "column": "actualFine",
+      "mysql": "decimal(14,4)",
+      "postgres": "numeric(14,4)",
+      "nullable": true
+    },
+    {
+      "table": "refine_entry",
+      "column": "loss",
+      "mysql": "decimal(14,4)",
+      "postgres": "numeric(14,4)",
+      "nullable": true
+    },
+    {
+      "table": "refine_entry",
+      "column": "createdById",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "refine_entry",
+      "column": "createdAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "refine_entry",
+      "column": "updatedAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "sale",
+      "column": "id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "sale",
+      "column": "invoiceNumber",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": false
+    },
+    {
+      "table": "sale",
+      "column": "date",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "sale",
+      "column": "counterpartyId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "sale",
+      "column": "buyerName",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "sale",
+      "column": "buyerContact",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": true
+    },
+    {
+      "table": "sale",
+      "column": "metalId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "sale",
+      "column": "purityId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "sale",
+      "column": "weightGrams",
+      "mysql": "decimal(14,4)",
+      "postgres": "numeric(14,4)",
+      "nullable": false
+    },
+    {
+      "table": "sale",
+      "column": "ratePerGram",
+      "mysql": "decimal(12,4)",
+      "postgres": "numeric(12,4)",
+      "nullable": false
+    },
+    {
+      "table": "sale",
+      "column": "totalAmount",
+      "mysql": "decimal(16,2)",
+      "postgres": "numeric(16,2)",
+      "nullable": false
+    },
+    {
+      "table": "sale",
+      "column": "paymentMode",
+      "mysql": "enum('CASH','UPI','BANK_TRANSFER','CARD','CHEQUE','OTHER')",
+      "postgres": "enum enum_sale_paymentmode",
+      "nullable": true
+    },
+    {
+      "table": "sale",
+      "column": "notes",
+      "mysql": "text",
+      "postgres": "text",
+      "nullable": true
+    },
+    {
+      "table": "sale",
+      "column": "status",
+      "mysql": "enum('DRAFT','POSTED','CANCELLED')",
+      "postgres": "enum enum_sale_status",
+      "nullable": true
+    },
+    {
+      "table": "sale",
+      "column": "cancelReason",
+      "mysql": "varchar(255)",
+      "postgres": "varchar(255)",
+      "nullable": true
+    },
+    {
+      "table": "sale",
+      "column": "cancelledAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": true
+    },
+    {
+      "table": "sale",
+      "column": "rateType",
+      "mysql": "enum('FIXED','UNFIXED')",
+      "postgres": "enum enum_sale_ratetype",
+      "nullable": true
+    },
+    {
+      "table": "sale",
+      "column": "rateStatus",
+      "mysql": "enum('FIXED','UNFIXED')",
+      "postgres": "enum enum_sale_ratestatus",
+      "nullable": true
+    },
+    {
+      "table": "sale",
+      "column": "fixedAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": true
+    },
+    {
+      "table": "sale",
+      "column": "fixedById",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "sale",
+      "column": "provisionalRate",
+      "mysql": "decimal(12,4)",
+      "postgres": "numeric(12,4)",
+      "nullable": true
+    },
+    {
+      "table": "sale",
+      "column": "fixingNotes",
+      "mysql": "text",
+      "postgres": "text",
+      "nullable": true
+    },
+    {
+      "table": "sale",
+      "column": "createdById",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "sale",
+      "column": "createdAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "sale",
+      "column": "updatedAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "sale",
+      "column": "pendingInvoice",
+      "mysql": "tinyint(1)",
+      "postgres": "boolean",
+      "nullable": false
+    },
+    {
+      "table": "sale",
+      "column": "makingCharge",
+      "mysql": "decimal(16,2)",
+      "postgres": "numeric(16,2)",
+      "nullable": true
+    },
+    {
+      "table": "sale_item",
+      "column": "id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "sale_item",
+      "column": "saleId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "sale_item",
+      "column": "lineNumber",
+      "mysql": "int(11)",
+      "postgres": "integer",
+      "nullable": false
+    },
+    {
+      "table": "sale_item",
+      "column": "itemCode",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": true
+    },
+    {
+      "table": "sale_item",
+      "column": "itemName",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "sale_item",
+      "column": "metalId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "sale_item",
+      "column": "purityId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "sale_item",
+      "column": "weightGrams",
+      "mysql": "decimal(14,4)",
+      "postgres": "numeric(14,4)",
+      "nullable": false
+    },
+    {
+      "table": "sale_item",
+      "column": "ratePerGram",
+      "mysql": "decimal(12,4)",
+      "postgres": "numeric(12,4)",
+      "nullable": false
+    },
+    {
+      "table": "sale_item",
+      "column": "totalAmount",
+      "mysql": "decimal(16,2)",
+      "postgres": "numeric(16,2)",
+      "nullable": false
+    },
+    {
+      "table": "sale_item",
+      "column": "makingCharge",
+      "mysql": "decimal(16,2)",
+      "postgres": "numeric(16,2)",
+      "nullable": true
+    },
+    {
+      "table": "sale_item",
+      "column": "bookingRatePerGram",
+      "mysql": "decimal(12,4)",
+      "postgres": "numeric(12,4)",
+      "nullable": true
+    },
+    {
+      "table": "sale_item",
+      "column": "createdAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "sale_item",
+      "column": "updatedAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "session",
+      "column": "id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "session",
+      "column": "expiresAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "session",
+      "column": "token",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "session",
+      "column": "ipAddress",
+      "mysql": "varchar(100)",
+      "postgres": "varchar(100)",
+      "nullable": true
+    },
+    {
+      "table": "session",
+      "column": "userAgent",
+      "mysql": "text",
+      "postgres": "text",
+      "nullable": true
+    },
+    {
+      "table": "session",
+      "column": "userId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "session",
+      "column": "createdAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "session",
+      "column": "updatedAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "stock_adjustment",
+      "column": "id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "stock_adjustment",
+      "column": "date",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "stock_adjustment",
+      "column": "metalId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "stock_adjustment",
+      "column": "purityId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "stock_adjustment",
+      "column": "direction",
+      "mysql": "enum('INCREASE','DECREASE')",
+      "postgres": "enum enum_stock_adjustment_direction",
+      "nullable": false
+    },
+    {
+      "table": "stock_adjustment",
+      "column": "weightGrams",
+      "mysql": "decimal(14,4)",
+      "postgres": "numeric(14,4)",
+      "nullable": false
+    },
+    {
+      "table": "stock_adjustment",
+      "column": "reason",
+      "mysql": "varchar(255)",
+      "postgres": "varchar(255)",
+      "nullable": false
+    },
+    {
+      "table": "stock_adjustment",
+      "column": "notes",
+      "mysql": "text",
+      "postgres": "text",
+      "nullable": true
+    },
+    {
+      "table": "stock_adjustment",
+      "column": "status",
+      "mysql": "enum('DRAFT','POSTED','CANCELLED')",
+      "postgres": "enum enum_stock_adjustment_status",
+      "nullable": true
+    },
+    {
+      "table": "stock_adjustment",
+      "column": "cancelReason",
+      "mysql": "varchar(255)",
+      "postgres": "varchar(255)",
+      "nullable": true
+    },
+    {
+      "table": "stock_adjustment",
+      "column": "cancelledAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": true
+    },
+    {
+      "table": "stock_adjustment",
+      "column": "createdById",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "stock_adjustment",
+      "column": "createdAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "stock_adjustment",
+      "column": "updatedAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "stock_movement",
+      "column": "id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "stock_movement",
+      "column": "metalId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "stock_movement",
+      "column": "purityId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "stock_movement",
+      "column": "movementType",
+      "mysql": "enum('OPENING','PURCHASE','PURCHASE_CANCEL','SALE','SALE_CANCEL','ADJUSTMENT_INCREASE','ADJUSTMENT_DECREASE','EXCHANGE_RECEIPT','EXCHANGE_RECEIPT_CANCEL','EXCHANGE_ISSUE','EXCHANGE_ISSUE_CANCEL')",
+      "postgres": "enum enum_stock_movement_movementtype",
+      "nullable": false
+    },
+    {
+      "table": "stock_movement",
+      "column": "weightGrams",
+      "mysql": "decimal(14,4)",
+      "postgres": "numeric(14,4)",
+      "nullable": false
+    },
+    {
+      "table": "stock_movement",
+      "column": "purchaseId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "stock_movement",
+      "column": "saleId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "stock_movement",
+      "column": "adjustmentId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "stock_movement",
+      "column": "openingStockId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "stock_movement",
+      "column": "createdById",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "stock_movement",
+      "column": "reference",
+      "mysql": "varchar(255)",
+      "postgres": "varchar(255)",
+      "nullable": true
+    },
+    {
+      "table": "stock_movement",
+      "column": "createdAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "stock_movement",
+      "column": "exchangeId",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": true
+    },
+    {
+      "table": "user",
+      "column": "id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "user",
+      "column": "name",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "user",
+      "column": "email",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "user",
+      "column": "emailVerified",
+      "mysql": "tinyint(1)",
+      "postgres": "boolean",
+      "nullable": true
+    },
+    {
+      "table": "user",
+      "column": "image",
+      "mysql": "varchar(500)",
+      "postgres": "varchar(500)",
+      "nullable": true
+    },
+    {
+      "table": "user",
+      "column": "role",
+      "mysql": "enum('ADMIN','STAFF')",
+      "postgres": "enum enum_user_role",
+      "nullable": true
+    },
+    {
+      "table": "user",
+      "column": "phone",
+      "mysql": "varchar(50)",
+      "postgres": "varchar(50)",
+      "nullable": true
+    },
+    {
+      "table": "user",
+      "column": "isActive",
+      "mysql": "tinyint(1)",
+      "postgres": "boolean",
+      "nullable": true
+    },
+    {
+      "table": "user",
+      "column": "createdAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "user",
+      "column": "updatedAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "verification",
+      "column": "id",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "verification",
+      "column": "identifier",
+      "mysql": "varchar(191)",
+      "postgres": "varchar(191)",
+      "nullable": false
+    },
+    {
+      "table": "verification",
+      "column": "value",
+      "mysql": "text",
+      "postgres": "text",
+      "nullable": false
+    },
+    {
+      "table": "verification",
+      "column": "expiresAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "verification",
+      "column": "createdAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    },
+    {
+      "table": "verification",
+      "column": "updatedAt",
+      "mysql": "datetime",
+      "postgres": "timestamp without time zone",
+      "nullable": false
+    }
+  ],
+  "foreignKeys": [
+    {
+      "table": "account",
+      "constraint": "account_ibfk_1",
+      "columns": [
+        "userId"
+      ],
+      "references": "user"
+    },
+    {
+      "table": "audit_log",
+      "constraint": "audit_log_ibfk_1",
+      "columns": [
+        "actorId"
+      ],
+      "references": "user"
+    },
+    {
+      "table": "cash_closing",
+      "constraint": "cash_closing_ibfk_1",
+      "columns": [
+        "closedById"
+      ],
+      "references": "user"
+    },
+    {
+      "table": "exchange_item",
+      "constraint": "exchange_item_entry_fk",
+      "columns": [
+        "exchangeId"
+      ],
+      "references": "exchange_entry"
+    },
+    {
+      "table": "metal_denomination",
+      "constraint": "metal_denomination_ibfk_3",
+      "columns": [
+        "metalId"
+      ],
+      "references": "metal"
+    },
+    {
+      "table": "metal_denomination",
+      "constraint": "metal_denomination_ibfk_4",
+      "columns": [
+        "purityId"
+      ],
+      "references": "purity"
+    },
+    {
+      "table": "metal_rate",
+      "constraint": "metal_rate_ibfk_4",
+      "columns": [
+        "metalId"
+      ],
+      "references": "metal"
+    },
+    {
+      "table": "metal_rate",
+      "constraint": "metal_rate_ibfk_5",
+      "columns": [
+        "purityId"
+      ],
+      "references": "purity"
+    },
+    {
+      "table": "metal_rate",
+      "constraint": "metal_rate_ibfk_6",
+      "columns": [
+        "updatedById"
+      ],
+      "references": "user"
+    },
+    {
+      "table": "opening_stock",
+      "constraint": "opening_stock_ibfk_4",
+      "columns": [
+        "metalId"
+      ],
+      "references": "metal"
+    },
+    {
+      "table": "opening_stock",
+      "constraint": "opening_stock_ibfk_5",
+      "columns": [
+        "purityId"
+      ],
+      "references": "purity"
+    },
+    {
+      "table": "opening_stock",
+      "constraint": "opening_stock_ibfk_6",
+      "columns": [
+        "createdById"
+      ],
+      "references": "user"
+    },
+    {
+      "table": "party_settlements",
+      "constraint": "party_settlements_ibfk_149",
+      "columns": [
+        "counterpartyId"
+      ],
+      "references": "counterparty"
+    },
+    {
+      "table": "party_settlements",
+      "constraint": "party_settlements_ibfk_150",
+      "columns": [
+        "metalId"
+      ],
+      "references": "metal"
+    },
+    {
+      "table": "party_settlements",
+      "constraint": "party_settlements_ibfk_151",
+      "columns": [
+        "purityId"
+      ],
+      "references": "purity"
+    },
+    {
+      "table": "party_settlements",
+      "constraint": "party_settlements_ibfk_152",
+      "columns": [
+        "linkedPaymentId"
+      ],
+      "references": "payment"
+    },
+    {
+      "table": "party_settlements",
+      "constraint": "party_settlements_ibfk_153",
+      "columns": [
+        "linkedStockMovementId"
+      ],
+      "references": "stock_movement"
+    },
+    {
+      "table": "party_settlements",
+      "constraint": "party_settlements_ibfk_154",
+      "columns": [
+        "createdById"
+      ],
+      "references": "user"
+    },
+    {
+      "table": "payment",
+      "constraint": "payment_ibfk_10",
+      "columns": [
+        "created_by_id"
+      ],
+      "references": "user"
+    },
+    {
+      "table": "payment",
+      "constraint": "payment_ibfk_6",
+      "columns": [
+        "counterparty_id"
+      ],
+      "references": "counterparty"
+    },
+    {
+      "table": "payment",
+      "constraint": "payment_ibfk_7",
+      "columns": [
+        "linked_purchase_id"
+      ],
+      "references": "purchase"
+    },
+    {
+      "table": "payment",
+      "constraint": "payment_ibfk_8",
+      "columns": [
+        "linked_sale_id"
+      ],
+      "references": "sale"
+    },
+    {
+      "table": "payment",
+      "constraint": "payment_ibfk_9",
+      "columns": [
+        "cancelled_by_id"
+      ],
+      "references": "user"
+    },
+    {
+      "table": "purchase",
+      "constraint": "purchase_ibfk_10",
+      "columns": [
+        "createdById"
+      ],
+      "references": "user"
+    },
+    {
+      "table": "purchase",
+      "constraint": "purchase_ibfk_6",
+      "columns": [
+        "counterpartyId"
+      ],
+      "references": "counterparty"
+    },
+    {
+      "table": "purchase",
+      "constraint": "purchase_ibfk_7",
+      "columns": [
+        "metalId"
+      ],
+      "references": "metal"
+    },
+    {
+      "table": "purchase",
+      "constraint": "purchase_ibfk_8",
+      "columns": [
+        "purityId"
+      ],
+      "references": "purity"
+    },
+    {
+      "table": "purchase",
+      "constraint": "purchase_ibfk_9",
+      "columns": [
+        "fixedById"
+      ],
+      "references": "user"
+    },
+    {
+      "table": "purity",
+      "constraint": "purity_ibfk_1",
+      "columns": [
+        "metalId"
+      ],
+      "references": "metal"
+    },
+    {
+      "table": "rate_block",
+      "constraint": "rate_block_ibfk_10",
+      "columns": [
+        "createdById"
+      ],
+      "references": "user"
+    },
+    {
+      "table": "rate_block",
+      "constraint": "rate_block_ibfk_6",
+      "columns": [
+        "counterpartyId"
+      ],
+      "references": "counterparty"
+    },
+    {
+      "table": "rate_block",
+      "constraint": "rate_block_ibfk_7",
+      "columns": [
+        "metalId"
+      ],
+      "references": "metal"
+    },
+    {
+      "table": "rate_block",
+      "constraint": "rate_block_ibfk_8",
+      "columns": [
+        "purityId"
+      ],
+      "references": "purity"
+    },
+    {
+      "table": "rate_block",
+      "constraint": "rate_block_ibfk_9",
+      "columns": [
+        "fulfilledSaleId"
+      ],
+      "references": "sale"
+    },
+    {
+      "table": "sale",
+      "constraint": "sale_ibfk_10",
+      "columns": [
+        "createdById"
+      ],
+      "references": "user"
+    },
+    {
+      "table": "sale",
+      "constraint": "sale_ibfk_6",
+      "columns": [
+        "counterpartyId"
+      ],
+      "references": "counterparty"
+    },
+    {
+      "table": "sale",
+      "constraint": "sale_ibfk_7",
+      "columns": [
+        "metalId"
+      ],
+      "references": "metal"
+    },
+    {
+      "table": "sale",
+      "constraint": "sale_ibfk_8",
+      "columns": [
+        "purityId"
+      ],
+      "references": "purity"
+    },
+    {
+      "table": "sale",
+      "constraint": "sale_ibfk_9",
+      "columns": [
+        "fixedById"
+      ],
+      "references": "user"
+    },
+    {
+      "table": "sale_item",
+      "constraint": "sale_item_sale_fk",
+      "columns": [
+        "saleId"
+      ],
+      "references": "sale"
+    },
+    {
+      "table": "session",
+      "constraint": "session_ibfk_1",
+      "columns": [
+        "userId"
+      ],
+      "references": "user"
+    },
+    {
+      "table": "stock_adjustment",
+      "constraint": "stock_adjustment_ibfk_4",
+      "columns": [
+        "metalId"
+      ],
+      "references": "metal"
+    },
+    {
+      "table": "stock_adjustment",
+      "constraint": "stock_adjustment_ibfk_5",
+      "columns": [
+        "purityId"
+      ],
+      "references": "purity"
+    },
+    {
+      "table": "stock_adjustment",
+      "constraint": "stock_adjustment_ibfk_6",
+      "columns": [
+        "createdById"
+      ],
+      "references": "user"
+    },
+    {
+      "table": "stock_movement",
+      "constraint": "stock_movement_ibfk_10",
+      "columns": [
+        "purchaseId"
+      ],
+      "references": "purchase"
+    },
+    {
+      "table": "stock_movement",
+      "constraint": "stock_movement_ibfk_11",
+      "columns": [
+        "saleId"
+      ],
+      "references": "sale"
+    },
+    {
+      "table": "stock_movement",
+      "constraint": "stock_movement_ibfk_12",
+      "columns": [
+        "adjustmentId"
+      ],
+      "references": "stock_adjustment"
+    },
+    {
+      "table": "stock_movement",
+      "constraint": "stock_movement_ibfk_13",
+      "columns": [
+        "openingStockId"
+      ],
+      "references": "opening_stock"
+    },
+    {
+      "table": "stock_movement",
+      "constraint": "stock_movement_ibfk_14",
+      "columns": [
+        "createdById"
+      ],
+      "references": "user"
+    },
+    {
+      "table": "stock_movement",
+      "constraint": "stock_movement_ibfk_8",
+      "columns": [
+        "metalId"
+      ],
+      "references": "metal"
+    },
+    {
+      "table": "stock_movement",
+      "constraint": "stock_movement_ibfk_9",
+      "columns": [
+        "purityId"
+      ],
+      "references": "purity"
+    }
+  ]
+}

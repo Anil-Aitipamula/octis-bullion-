@@ -4,12 +4,10 @@ import type { NextConfig } from "next";
 const emptyModule = path.resolve(__dirname, "src/lib/empty.js");
 
 const nextConfig: NextConfig = {
-  serverExternalPackages: ["sequelize", "mysql2", "bcryptjs"],
+  serverExternalPackages: ["sequelize", "mysql2", "pg", "pg-hstore", "bcryptjs"],
   turbopack: {
     root: path.resolve(__dirname),
     resolveAlias: {
-      "pg-hstore": emptyModule,
-      pg: emptyModule,
       sqlite3: emptyModule,
       tedious: emptyModule,
       oracledb: emptyModule,
@@ -18,8 +16,6 @@ const nextConfig: NextConfig = {
   webpack: (config) => {
     config.resolve.alias = {
       ...config.resolve.alias,
-      "pg-hstore": false,
-      pg: false,
       sqlite3: false,
       tedious: false,
       oracledb: false,

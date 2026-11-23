@@ -25,6 +25,8 @@ export default async function PurchasesPage() {
       id: c.id,
       name: c.name,
       phone: c.phone,
+      serialNumber: c.serialNumber,
+      alias: c.alias,
     }));
 
   const serializedMetals = metals.map((m) => ({
@@ -52,6 +54,7 @@ export default async function PurchasesPage() {
     ratePerGram: p.ratePerGram.toString(),
     totalAmount: p.totalAmount.toString(),
     paymentMode: p.paymentMode,
+    pendingInvoice: Boolean(p.pendingInvoice),
     notes: p.notes,
     status: p.status,
     rateType: p.rateType || "FIXED",

@@ -108,7 +108,6 @@ export async function createPayment(input: CreatePaymentInput): Promise<Payment>
     throw new Error("Payment amount must be greater than zero");
   }
 
-  // Validate cash denomination if physical cash
   if (input.paymentMode === "CASH" && input.cashDenominations) {
     const denomTotal = calculateCashDenominationsTotal(input.cashDenominations);
     if (!denomTotal.equals(amountDec)) {
@@ -118,7 +117,22 @@ export async function createPayment(input: CreatePaymentInput): Promise<Payment>
     }
   }
 
-  return await runTransaction(async (t) => {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await insertPayment(input, amountDec);
+    } catch (error) {
+      lastError = error;
+      const name = error instanceof Error ? error.name : "";
+      if (attempt === 0 && name === "SequelizeUniqueConstraintError") continue;
+      throw error;
+    }
+  }
+  throw lastError;
+}
+
+async function insertPayment(input: CreatePaymentInput, amountDec: Decimal): Promise<Payment> {
+  return runTransaction(async (t) => {
     const counterparty = await Counterparty.findByPk(input.counterpartyId, { transaction: t });
     if (!counterparty) {
       throw new Error("Counterparty not found");
@@ -163,6 +177,7 @@ export async function createPayment(input: CreatePaymentInput): Promise<Payment>
         action: "CREATE",
         actorId: input.createdById,
         nextState: payment.toJSON(),
+        description: `Payment posted: ${payment.paymentNumber}`,
       },
       { transaction: t }
     );
@@ -267,7 +282,7 @@ export async function getPaymentsList(filters: PaymentFilterInput = {}) {
       { model: User, as: "createdBy", attributes: ["id", "name", "email"] },
     ],
     order: [["date", "DESC"], ["createdAt", "DESC"]],
-    limit: filters.limit || 50,
+    ...(filters.limit ? { limit: filters.limit } : {}),
     offset: filters.offset || 0,
   });
 

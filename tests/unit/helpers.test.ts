@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { cn, formatCurrency, formatGrams, formatDate } from "@/lib/utils/helpers";
+import { cn, formatCurrency, formatGrams, formatDate, formatPartyLabel } from "@/lib/utils/helpers";
 
 describe("cn (class merger)", () => {
   it("merges classes correctly", () => {
@@ -9,6 +9,15 @@ describe("cn (class merger)", () => {
   it("resolves Tailwind conflicts", () => {
     const result = cn("px-4", "px-8");
     expect(result).toBe("px-8");
+  });
+});
+
+describe("formatPartyLabel", () => {
+  it("includes serial and alias when they are present", () => {
+    expect(formatPartyLabel({ name: "Ramesh Shah", serialNumber: "P-00001", alias: "Raju" })).toBe(
+      "P-00001 · Ramesh Shah (Raju)"
+    );
+    expect(formatPartyLabel({ name: "Apex Bullion" })).toBe("Apex Bullion");
   });
 });
 

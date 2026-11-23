@@ -14,7 +14,7 @@ export default async function PaymentsPage() {
   const user = await requireUser();
 
   const [{ payments }, counterparties, purchases, sales] = await Promise.all([
-    getPaymentsList({ limit: 100 }),
+    getPaymentsList(),
     listCounterparties({ isActive: true }),
     listPurchases(),
     listSales(),
@@ -69,6 +69,8 @@ export default async function PaymentsPage() {
     name: c.name,
     phone: c.phone || null,
     type: c.type,
+    serialNumber: c.serialNumber || null,
+    alias: c.alias || null,
   }));
 
   const openPurchases = purchases

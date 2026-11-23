@@ -15,11 +15,17 @@ import {
   Purity,
   Purchase,
   Sale,
+  SaleItem,
   StockAdjustment,
   OpeningStock,
   User,
 } from "@/lib/db";
 import type { MovementType } from "@/lib/db/types";
+import { ensureSaleItemSchema } from "@/lib/db/ensure-sale-item";
+import { ensureExchangeSchema } from "@/lib/db/ensure-exchange";
+import { stockCurrentFromBuckets } from "@/lib/stock-balance";
+
+export { stockCurrentFromBuckets };
 
 // ---------------------------------------------------------------------------
 // Types
@@ -37,6 +43,8 @@ export interface StockPosition {
   soldWeightGrams: Decimal;
   adjustmentIncreaseGrams: Decimal;
   adjustmentDecreaseGrams: Decimal;
+  exchangeReceiptGrams: Decimal;
+  exchangeIssueGrams: Decimal;
   currentWeightGrams: Decimal;
 }
 
@@ -67,6 +75,7 @@ export async function getStockPosition(
   metalId: string,
   purityId: string
 ): Promise<StockPosition> {
+  await ensureExchangeSchema();
   const [metalRow, purityRow, movements] = await Promise.all([
     Metal.findByPk(metalId, { raw: true }),
     Purity.findByPk(purityId, { raw: true }),
@@ -84,6 +93,8 @@ export async function getStockPosition(
   let sold = new Decimal(0);
   let adjIncrease = new Decimal(0);
   let adjDecrease = new Decimal(0);
+  let exchangeIn = new Decimal(0);
+  let exchangeOut = new Decimal(0);
 
   for (const m of movements as unknown as { weightGrams: string; movementType: string }[]) {
     const w = new Decimal(m.weightGrams);
@@ -109,15 +120,30 @@ export async function getStockPosition(
       case "ADJUSTMENT_DECREASE":
         adjDecrease = adjDecrease.plus(w.abs()); // w is negative; track absolute
         break;
+      case "EXCHANGE_RECEIPT":
+        exchangeIn = exchangeIn.plus(w);
+        break;
+      case "EXCHANGE_RECEIPT_CANCEL":
+        exchangeIn = exchangeIn.plus(w);
+        break;
+      case "EXCHANGE_ISSUE":
+        exchangeOut = exchangeOut.plus(w.abs());
+        break;
+      case "EXCHANGE_ISSUE_CANCEL":
+        exchangeOut = exchangeOut.minus(w.abs());
+        break;
     }
   }
 
-  // current = opening + purchased - sold + adjIncrease - adjDecrease
-  const current = opening
-    .plus(purchased)
-    .minus(sold)
-    .plus(adjIncrease)
-    .minus(adjDecrease);
+  const current = stockCurrentFromBuckets({
+    opening,
+    purchased,
+    sold,
+    adjustmentIncrease: adjIncrease,
+    adjustmentDecrease: adjDecrease,
+    exchangeReceipt: exchangeIn,
+    exchangeIssue: exchangeOut,
+  });
 
   return {
     metalId,
@@ -131,6 +157,8 @@ export async function getStockPosition(
     soldWeightGrams: sold,
     adjustmentIncreaseGrams: adjIncrease,
     adjustmentDecreaseGrams: adjDecrease,
+    exchangeReceiptGrams: exchangeIn,
+    exchangeIssueGrams: exchangeOut,
     currentWeightGrams: current,
   };
 }
@@ -147,6 +175,7 @@ export interface DetailedStockPosition extends StockPosition {
  * Get all stock positions across all active (Metal × Purity) pairs.
  */
 export async function getAllStockPositions(): Promise<StockPosition[]> {
+  await ensureExchangeSchema();
   const purities = await Purity.findAll({
     where: { isActive: true },
     attributes: ["metalId", "id"],
@@ -173,9 +202,118 @@ export async function getAllStockPositions(): Promise<StockPosition[]> {
 }
 
 /**
+ * Same bucket balance as Stock Master, read in one movement scan.
+ * Used by the dashboard so it does not open one connection per purity.
+ */
+export async function getStockBalancesInOneRead(): Promise<StockPosition[]> {
+  await ensureExchangeSchema();
+  const [movementRows, metalRows, purityRows] = await Promise.all([
+    StockMovement.findAll({
+      attributes: ["metalId", "purityId", "movementType", "weightGrams"],
+      raw: true,
+    }),
+    Metal.findAll({ attributes: ["id", "code", "name"], raw: true }),
+    Purity.findAll({ attributes: ["id", "label", "fineness", "metalId"], raw: true }),
+  ]);
+
+  const metals = new Map((metalRows as unknown as { id: string; code: string; name: string }[]).map((row) => [row.id, row]));
+  const purities = new Map((purityRows as unknown as { id: string; label: string; fineness: string }[]).map((row) => [row.id, row]));
+  const buckets = new Map<string, {
+    metalId: string;
+    purityId: string;
+    opening: Decimal;
+    purchased: Decimal;
+    sold: Decimal;
+    adjustmentIncrease: Decimal;
+    adjustmentDecrease: Decimal;
+    exchangeReceipt: Decimal;
+    exchangeIssue: Decimal;
+  }>();
+
+  for (const movement of movementRows as unknown as { metalId: string; purityId: string; movementType: string; weightGrams: string }[]) {
+    const key = `${movement.metalId}_${movement.purityId}`;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = {
+        metalId: movement.metalId,
+        purityId: movement.purityId,
+        opening: new Decimal(0),
+        purchased: new Decimal(0),
+        sold: new Decimal(0),
+        adjustmentIncrease: new Decimal(0),
+        adjustmentDecrease: new Decimal(0),
+        exchangeReceipt: new Decimal(0),
+        exchangeIssue: new Decimal(0),
+      };
+      buckets.set(key, bucket);
+    }
+    const weight = new Decimal(movement.weightGrams || 0);
+    switch (movement.movementType) {
+      case "OPENING":
+        bucket.opening = bucket.opening.plus(weight);
+        break;
+      case "PURCHASE":
+        bucket.purchased = bucket.purchased.plus(weight);
+        break;
+      case "PURCHASE_CANCEL":
+        bucket.purchased = bucket.purchased.plus(weight);
+        break;
+      case "SALE":
+        bucket.sold = bucket.sold.plus(weight.abs());
+        break;
+      case "SALE_CANCEL":
+        bucket.sold = bucket.sold.minus(weight.abs());
+        break;
+      case "ADJUSTMENT_INCREASE":
+        bucket.adjustmentIncrease = bucket.adjustmentIncrease.plus(weight);
+        break;
+      case "ADJUSTMENT_DECREASE":
+        bucket.adjustmentDecrease = bucket.adjustmentDecrease.plus(weight.abs());
+        break;
+      case "EXCHANGE_RECEIPT":
+        bucket.exchangeReceipt = bucket.exchangeReceipt.plus(weight);
+        break;
+      case "EXCHANGE_RECEIPT_CANCEL":
+        bucket.exchangeReceipt = bucket.exchangeReceipt.plus(weight);
+        break;
+      case "EXCHANGE_ISSUE":
+        bucket.exchangeIssue = bucket.exchangeIssue.plus(weight.abs());
+        break;
+      case "EXCHANGE_ISSUE_CANCEL":
+        bucket.exchangeIssue = bucket.exchangeIssue.minus(weight.abs());
+        break;
+      default:
+        break;
+    }
+  }
+
+  return Array.from(buckets.values()).map((bucket) => {
+    const metal = metals.get(bucket.metalId);
+    const purity = purities.get(bucket.purityId);
+    return {
+      metalId: bucket.metalId,
+      metalCode: metal?.code || "",
+      metalName: metal?.name || "",
+      purityId: bucket.purityId,
+      purityLabel: purity?.label || "",
+      fineness: new Decimal(purity?.fineness || 0),
+      openingWeightGrams: bucket.opening,
+      purchasedWeightGrams: bucket.purchased,
+      soldWeightGrams: bucket.sold,
+      adjustmentIncreaseGrams: bucket.adjustmentIncrease,
+      adjustmentDecreaseGrams: bucket.adjustmentDecrease,
+      exchangeReceiptGrams: bucket.exchangeReceipt,
+      exchangeIssueGrams: bucket.exchangeIssue,
+      currentWeightGrams: stockCurrentFromBuckets(bucket),
+    };
+  });
+}
+
+/**
  * Get detailed stock positions with financial valuation for the /stock page.
  */
 export async function getDetailedStockPositions(): Promise<DetailedStockPosition[]> {
+  await ensureSaleItemSchema();
   const basePositions = await getAllStockPositions();
 
   return Promise.all(
@@ -193,17 +331,24 @@ export async function getDetailedStockPositions(): Promise<DetailedStockPosition
           },
           raw: true,
         }),
-        Sale.findAll({
+        SaleItem.findAll({
           attributes: [
-            [fn("SUM", col("totalAmount")), "totalAmount"],
-            [fn("SUM", col("weightGrams")), "weightGrams"],
+            [fn("SUM", col("SaleItem.totalAmount")), "totalAmount"],
+            [fn("SUM", col("SaleItem.weightGrams")), "weightGrams"],
           ],
           where: {
             metalId: pos.metalId,
             purityId: pos.purityId,
-            status: "POSTED",
           },
+          include: [{
+            model: Sale,
+            as: "sale",
+            attributes: [],
+            where: { status: "POSTED" },
+            required: true,
+          }],
           raw: true,
+          subQuery: false,
         }),
         OpeningStock.findOne({
           where: {
@@ -254,12 +399,14 @@ export async function getDetailedStockPositions(): Promise<DetailedStockPosition
  * Get movement history for a specific bucket.
  */
 export async function getBucketMovements(metalId: string, purityId: string) {
+  await ensureExchangeSchema();
   const movements = await StockMovement.findAll({
     where: { metalId, purityId },
     include: [
       { model: Metal, as: "metal" },
       { model: Purity, as: "purity" },
       { model: User, as: "createdBy", attributes: ["id", "name", "role"] },
+      { model: OpeningStock, as: "openingStock", attributes: ["id", "notes"] },
     ],
     order: [["createdAt", "DESC"]],
   });
@@ -278,6 +425,7 @@ export async function listStockMovements(filters?: {
   limit?: number;
   skip?: number;
 }) {
+  await ensureExchangeSchema();
   const where: any = {};
   if (filters?.metalId) where.metalId = filters.metalId;
   if (filters?.purityId) where.purityId = filters.purityId;

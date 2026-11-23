@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
+import React, { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { formatCurrency, formatDate } from "@/lib/utils/helpers";
+import { formatCurrency, formatDate, formatPartyLabel } from "@/lib/utils/helpers";
 import {
   Wallet,
   ArrowDownLeft,
@@ -33,6 +33,8 @@ interface CounterpartyItem {
   name: string;
   phone: string | null;
   type: "SUPPLIER" | "CUSTOMER" | "BOTH";
+  serialNumber?: string | null;
+  alias?: string | null;
 }
 
 interface PaymentItem {
@@ -82,6 +84,10 @@ export function PaymentsClient({
   const [search, setSearch] = useState("");
   const [typeTab, setTypeTab] = useState<"ALL" | "PAYMENT_RECEIVED" | "PAYMENT_MADE">("ALL");
   const [statusTab, setStatusTab] = useState<"ALL" | "POSTED" | "CANCELLED">("ALL");
+  const [modeFilter, setModeFilter] = useState("ALL");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [partyPosition, setPartyPosition] = useState<{ phone: string | null; net: string; label: string } | null>(null);
 
   // Create Modal State
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -116,6 +122,31 @@ export function PaymentsClient({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
+  useEffect(() => {
+    setPayments(initialPayments);
+  }, [initialPayments]);
+
+  useEffect(() => {
+    if (!counterpartyId) {
+      setPartyPosition(null);
+      return;
+    }
+    const party = counterparties.find((row) => row.id === counterpartyId);
+    let current = true;
+    void getPartyOutstandingAction(counterpartyId).then((res) => {
+      if (!current || !res.success || !res.data) return;
+      const net = Number(res.data.netOutstanding || 0);
+      setPartyPosition({
+        phone: party?.phone || res.data.counterparty?.phone || null,
+        net: String(res.data.netOutstanding),
+        label: net >= 0 ? "Receivable from party" : "Payable to party",
+      });
+    });
+    return () => {
+      current = false;
+    };
+  }, [counterpartyId, counterparties]);
+
   // Calculated physical cash sum
   const calculatedCashTotal =
     (denoms[500] || 0) * 500 +
@@ -133,6 +164,10 @@ export function PaymentsClient({
   const filtered = payments.filter((p) => {
     if (typeTab !== "ALL" && p.type !== typeTab) return false;
     if (statusTab !== "ALL" && p.status !== statusTab) return false;
+    if (modeFilter !== "ALL" && p.paymentMode !== modeFilter) return false;
+    const day = p.date.slice(0, 10);
+    if (dateFrom && day < dateFrom) return false;
+    if (dateTo && day > dateTo) return false;
     if (search.trim()) {
       const q = search.toLowerCase();
       const matchNumber = p.paymentNumber.toLowerCase().includes(q);
@@ -176,6 +211,7 @@ export function PaymentsClient({
       setErrorMsg("Please select a counterparty");
       return;
     }
+    if (isPending) return;
     if (amountNum <= 0) {
       setErrorMsg("Payment amount must be greater than zero");
       return;
@@ -210,6 +246,7 @@ export function PaymentsClient({
         setSuccessMsg(`Payment ${res.data.paymentNumber} posted successfully!`);
         setShowCreateModal(false);
         resetForm();
+        router.refresh();
       } else {
         setErrorMsg(res.error || "Failed to create payment");
       }
@@ -234,6 +271,7 @@ export function PaymentsClient({
         setSuccessMsg(`Payment ${cancelModalItem.paymentNumber} reversed successfully!`);
         setCancelModalItem(null);
         setCancelReason("");
+        router.refresh();
       } else {
         setErrorMsg(res.error || "Failed to reverse payment");
       }
@@ -330,7 +368,7 @@ export function PaymentsClient({
         <div className="p-4 rounded-xl bg-[var(--bg-card)] border border-[var(--border-primary)] flex items-center justify-between">
           <div>
             <div className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider mb-1">
-              Net Cash Movement
+              Receipts minus payments
             </div>
             <div
               className={`text-xl font-bold font-mono ${
@@ -339,7 +377,7 @@ export function PaymentsClient({
             >
               {formatCurrency(netCashFlow)}
             </div>
-            <div className="text-[10px] text-[var(--text-muted)] mt-1">Received − Paid</div>
+            <div className="text-[10px] text-[var(--text-muted)] mt-1">All modes. Not a cash drawer or bank balance.</div>
           </div>
           <div className="w-10 h-10 rounded-lg bg-[#C59A58]/10 text-[#C59A58] border border-[#C59A58]/20 flex items-center justify-center shrink-0">
             <Wallet className="w-5 h-5" />
@@ -421,6 +459,17 @@ export function PaymentsClient({
               </button>
             ))}
           </div>
+          <input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} className="px-2 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-primary)] text-xs" aria-label="Date from" />
+          <input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} className="px-2 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-primary)] text-xs" aria-label="Date to" />
+          <select value={modeFilter} onChange={(event) => setModeFilter(event.target.value)} className="px-2 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-primary)] text-xs" aria-label="Payment mode">
+            <option value="ALL">All modes</option>
+            <option value="CASH">Cash</option>
+            <option value="BANK_TRANSFER">Bank transfer</option>
+            <option value="UPI">UPI</option>
+            <option value="CHEQUE">Cheque</option>
+            <option value="RTGS_NEFT">RTGS / NEFT</option>
+            <option value="OTHER">Other</option>
+          </select>
         </div>
 
         {/* Right: Search & Create Actions */}
@@ -698,10 +747,18 @@ export function PaymentsClient({
                   <option value="">-- Select Counterparty --</option>
                   {availableCounterparties.map((c) => (
                     <option key={c.id} value={c.id}>
-                      {c.name} {c.phone ? `(${c.phone})` : ""} [{c.type}]
+                      {formatPartyLabel(c)} {c.phone ? `(${c.phone})` : ""} [{c.type}]
                     </option>
                   ))}
                 </select>
+                {counterpartyId && (
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    {partyPosition?.phone ? `Contact ${partyPosition.phone}. ` : ""}
+                    {partyPosition
+                      ? `Outstanding ${formatCurrency(partyPosition.net)} (${partyPosition.label}). This is one rupee figure. Cash and bank are not separated.`
+                      : "Loading the existing party outstanding..."}
+                  </p>
+                )}
               </div>
 
               {/* Amount & Date */}
@@ -1121,6 +1178,22 @@ export function PaymentsClient({
                   <span className="text-zinc-500">Ref / UTR:</span>
                   <span className="font-mono text-zinc-900">{selectedSlip.referenceNumber}</span>
                 </div>
+              )}
+              {(selectedSlip.purchase || selectedSlip.sale) && (
+                <div className="flex justify-between">
+                  <span className="text-zinc-500">Linked invoice:</span>
+                  <span className="font-mono text-zinc-900">
+                    {selectedSlip.purchase?.invoiceNumber || selectedSlip.sale?.invoiceNumber}
+                  </span>
+                </div>
+              )}
+              {selectedSlip.cashDenominations && (
+                <div className="text-[11px] text-zinc-600">
+                  Cash count: {Object.entries(selectedSlip.cashDenominations).filter(([, count]) => Number(count) > 0).map(([note, count]) => `${note} × ${count}`).join(", ")}
+                </div>
+              )}
+              {selectedSlip.status === "CANCELLED" && selectedSlip.cancelReason && (
+                <div className="text-[11px] text-red-700">Reason: {selectedSlip.cancelReason}</div>
               )}
             </div>
 

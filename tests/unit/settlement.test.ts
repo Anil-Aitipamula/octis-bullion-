@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import Decimal from "decimal.js";
 import {
   sequelize,
@@ -10,6 +10,7 @@ import {
   StockMovement,
   Payment,
   PartySettlement,
+  Op,
 } from "../../src/lib/db";
 import {
   recordPartySettlement,
@@ -179,5 +180,24 @@ describe("Bullion — Metal + Cash Dual Settlement Module", () => {
     await expect(
       cancelPartySettlement(testUser.id, "ADMIN", settlementToCancel.id, "Duplicate attempt")
     ).rejects.toThrow("Settlement is already cancelled");
+  });
+
+  afterAll(async () => {
+    if (!customer?.id || !testUser?.id) return;
+    const settlements = await PartySettlement.findAll({ where: { counterpartyId: customer.id } });
+    const numbers = settlements.map((row) => row.settlementNumber);
+    await Payment.destroy({ where: { counterpartyId: customer.id } });
+    await PartySettlement.destroy({ where: { counterpartyId: customer.id } });
+    await StockMovement.destroy({ where: { reference: "Settlement test vault seed", createdById: testUser.id } });
+    for (const number of numbers) {
+      await StockMovement.destroy({
+        where: {
+          reference: {
+            [Op.like]: `%${number}%`,
+          },
+        },
+      });
+    }
+    await Counterparty.destroy({ where: { id: customer.id } });
   });
 });

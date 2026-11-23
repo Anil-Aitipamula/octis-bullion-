@@ -17,6 +17,9 @@ import {
   History,
   ArrowRight,
   ShieldAlert,
+  FileWarning,
+  GitCompare,
+  ArrowLeftRight,
 } from "lucide-react";
 
 export const metadata = { title: "Reports — Bullion" };
@@ -89,12 +92,30 @@ export default async function ReportsHubPage() {
       role: "STAFF",
     },
     {
+      title: "Pending Invoices",
+      description:
+        "Bank purchases and sales explicitly marked as pending invoice, shown as Purchase or Sell.",
+      href: "/reports/pending-invoices",
+      icon: FileWarning,
+      accent: "#D97706",
+      role: "STAFF",
+    },
+    {
       title: "Sales Register",
       description:
         "Comprehensive sales invoice journal with buyers, selling rates, and real-time revenue reconciliation.",
       href: "/reports/sales",
       icon: TrendingDown,
       accent: "#F59E0B",
+      role: "STAFF",
+    },
+    {
+      title: "Making Changes",
+      description:
+        "Parties whose stored making charge differs from their previous sale of the same metal and purity.",
+      href: "/reports/making-changes",
+      icon: GitCompare,
+      accent: "#7A5035",
       role: "STAFF",
     },
     {
@@ -141,6 +162,15 @@ export default async function ReportsHubPage() {
       icon: DollarSign,
       accent: "#10B981",
       role: "ADMIN",
+    },
+    {
+      title: "Debit Credit Report",
+      description:
+        "Party cash debit and credit from posted sales, purchases, and payments, with the same balance as Outstanding Master.",
+      href: "/reports/debit-credit",
+      icon: ArrowLeftRight,
+      accent: "#7A5035",
+      role: "STAFF",
     },
     {
       title: "Transaction History",
