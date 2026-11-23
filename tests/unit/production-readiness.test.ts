@@ -9,7 +9,7 @@ const secret = "production-secret-with-32-characters";
 describe("postgres TLS", () => {
   it("verifies a Supabase pooler with the published root and certificate checks on", () => {
     const previous = process.env.DATABASE_SSL_CA;
-    delete process.env.DATABASE_SSL_CA;
+    process.env.DATABASE_SSL_CA = "-----BEGIN CERTIFICATE-----\nnot-the-pooler-ca\n-----END CERTIFICATE-----";
     const ssl = postgresSsl(
       "postgresql://octis_app.example:hidden@aws-0-ap-south-1.pooler.supabase.com:5432/postgres"
     );

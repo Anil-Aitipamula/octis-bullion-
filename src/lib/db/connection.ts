@@ -29,13 +29,8 @@ export function postgresSsl(url = databaseUrl()) {
     url.includes("supabase.co") ||
     url.includes("pooler.supabase.com");
   if (!required) return undefined;
-  const configured = process.env.DATABASE_SSL_CA?.replace(/\\n/g, "\n").trim();
   const supabase = url.includes("supabase.co") || url.includes("pooler.supabase.com");
-  const ca =
-    configured && configured.includes("BEGIN CERTIFICATE")
-      ? configured
-      : supabase
-        ? SUPABASE_ROOT_CA
-        : undefined;
-  return ca ? { rejectUnauthorized: true, ca } : { rejectUnauthorized: true };
+  if (supabase) return { rejectUnauthorized: true, ca: SUPABASE_ROOT_CA };
+  const configured = process.env.DATABASE_SSL_CA?.replace(/\\n/g, "\n").trim();
+  return configured ? { rejectUnauthorized: true, ca: configured } : { rejectUnauthorized: true };
 }
