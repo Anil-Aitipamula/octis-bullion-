@@ -26,5 +26,7 @@ export function postgresSsl(url = databaseUrl()) {
     process.env.DATABASE_SSL === "true" ||
     url.includes("supabase.co") ||
     url.includes("pooler.supabase.com");
-  return required ? { require: true, rejectUnauthorized: false } : undefined;
+  if (!required) return undefined;
+  const ca = process.env.DATABASE_SSL_CA;
+  return ca ? { rejectUnauthorized: true, ca } : { rejectUnauthorized: true };
 }
