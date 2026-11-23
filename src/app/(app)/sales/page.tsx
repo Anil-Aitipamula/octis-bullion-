@@ -4,7 +4,7 @@ import { listSales } from "@/lib/services/sale-service";
 import { getAllMetals } from "@/lib/services/master-service";
 import { listCounterparties } from "@/lib/services/counterparty-service";
 import { requireUser } from "@/lib/auth/session";
-import { RateBlock } from "@/lib/db";
+import { Metal, Purity, RateBlock, Sale } from "@/lib/db";
 import { SalesClient } from "./sales-client";
 
 export const metadata = {
@@ -20,9 +20,9 @@ export default async function SalesPage() {
     listCounterparties({ isActive: true }),
     RateBlock.findAll({
       include: [
-        { association: "metal", attributes: ["name", "code"] },
-        { association: "purity", attributes: ["label"] },
-        { association: "fulfilledSale", attributes: ["weightGrams", "invoiceNumber"] },
+        { model: Metal, as: "metal", attributes: ["name", "code"] },
+        { model: Purity, as: "purity", attributes: ["label"] },
+        { model: Sale, as: "fulfilledSale", attributes: ["weightGrams", "invoiceNumber"] },
       ],
       order: [["createdAt", "DESC"]],
     }),

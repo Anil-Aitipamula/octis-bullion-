@@ -30,8 +30,8 @@ function createSequelizeInstance(): Sequelize {
         max: poolMax(),
         min: 0,
         acquire: 30000,
-        idle: 10000,
-        evict: 10000,
+        idle: process.env.VERCEL ? 60000 : 10000,
+        evict: process.env.VERCEL ? 60000 : 10000,
       },
       dialectOptions: ssl ? { ssl } : {},
       logging: process.env.DEBUG === "true" ? console.log : false,
@@ -83,9 +83,7 @@ function createSequelizeInstance(): Sequelize {
 export const sequelize =
   globalForSequelize.sequelize ?? createSequelizeInstance();
 
-if (process.env.NODE_ENV !== "production") {
-  globalForSequelize.sequelize = sequelize;
-}
+globalForSequelize.sequelize = sequelize;
 
 /**
  * Managed transaction helper with row locking and deadlock retry

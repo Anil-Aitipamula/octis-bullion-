@@ -17,7 +17,7 @@ function createAuthDatabase() {
   if (isPostgresUrl(databaseUrl)) {
     return new pg.Pool({
       connectionString: databaseUrl,
-      max: poolMax(),
+      max: 1,
       ssl: postgresSsl(databaseUrl),
     });
   }
