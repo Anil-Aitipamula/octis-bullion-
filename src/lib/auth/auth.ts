@@ -1,7 +1,7 @@
 import { betterAuth } from "better-auth";
 import mysql from "mysql2/promise";
 import pg from "pg";
-import { isPostgresUrl, poolMax, postgresSsl } from "@/lib/db/connection";
+import { isPostgresUrl, poolMax, postgresSsl, runtimeDatabaseUrl } from "@/lib/db/connection";
 
 const appUrl =
   process.env.NEXT_PUBLIC_APP_URL ||
@@ -13,7 +13,7 @@ const appUrl =
     : "http://localhost:3000");
 
 function createAuthDatabase() {
-  const databaseUrl = process.env.DATABASE_URL || "";
+  const databaseUrl = runtimeDatabaseUrl();
   if (isPostgresUrl(databaseUrl)) {
     return new pg.Pool({
       connectionString: databaseUrl,

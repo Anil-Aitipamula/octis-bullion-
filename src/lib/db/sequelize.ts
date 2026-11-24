@@ -1,7 +1,7 @@
 import { Sequelize, Transaction } from "sequelize";
 import mysql2 from "mysql2";
 import pg from "pg";
-import { databaseNameFromUrl, isPostgresUrl, poolMax, postgresSsl } from "./connection";
+import { databaseNameFromUrl, isPostgresUrl, poolMax, postgresSsl, runtimeDatabaseUrl } from "./connection";
 
 const globalForSequelize = globalThis as unknown as {
   sequelize: Sequelize | undefined;
@@ -19,7 +19,7 @@ function assertTestDatabaseIsIsolated() {
 
 function createSequelizeInstance(): Sequelize {
   assertTestDatabaseIsIsolated();
-  const databaseUrl = process.env.DATABASE_URL;
+  const databaseUrl = runtimeDatabaseUrl();
 
   if (databaseUrl && isPostgresUrl(databaseUrl)) {
     const ssl = postgresSsl(databaseUrl);

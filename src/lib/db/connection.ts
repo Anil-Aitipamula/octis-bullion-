@@ -4,6 +4,22 @@ export function databaseUrl() {
   return process.env.DATABASE_URL || "";
 }
 
+// Vercel creates many short-lived instances. Supabase's session pooler reserves
+// a database connection per instance; transaction mode shares them per query.
+export function runtimeDatabaseUrl(url = databaseUrl()) {
+  if (!process.env.VERCEL || !isPostgresUrl(url)) return url;
+  try {
+    const parsed = new URL(url);
+    if (parsed.hostname.endsWith(".pooler.supabase.com") && parsed.port === "5432") {
+      parsed.port = "6543";
+      return parsed.toString();
+    }
+  } catch {
+    // Let the database driver report an invalid connection string.
+  }
+  return url;
+}
+
 export function databaseNameFromUrl(url = databaseUrl()): string {
   if (!url) return process.env.MYSQL_DATABASE || "bullion_db";
   try {
