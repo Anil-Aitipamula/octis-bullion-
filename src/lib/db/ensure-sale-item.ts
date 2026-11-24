@@ -23,11 +23,17 @@ async function ensureSaleCommercialSchema() {
   ];
   for (const column of columns) {
     if (await columnExists("sale_item", column.name)) continue;
+    // PostgreSQL production schema is owned by the migration role. Application
+    // connections may read and write it, but must never attempt DDL at request
+    // time. The corresponding Supabase migration owns these columns.
+    if (postgres) {
+      throw new Error(
+        `sale_item.${column.name} is missing. Apply the Supabase sale-item commercial migration before using PostgreSQL.`
+      );
+    }
     try {
       await sequelize.query(
-        postgres
-          ? `ALTER TABLE sale_item ADD COLUMN "${column.name}" ${column.postgres}`
-          : `ALTER TABLE sale_item ADD COLUMN ${column.name} ${column.mysql}`
+        `ALTER TABLE sale_item ADD COLUMN ${column.name} ${column.mysql}`
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
@@ -35,21 +41,7 @@ async function ensureSaleCommercialSchema() {
     }
   }
   if (postgres) {
-    await sequelize.query(`
-      CREATE TABLE IF NOT EXISTS sale_rate_history (
-        id varchar(191) PRIMARY KEY,
-        "saleId" varchar(191) NOT NULL,
-        "lineNumber" integer NOT NULL,
-        "previousRatePerGram" decimal(12,4) NOT NULL,
-        "previousTotalAmount" decimal(16,2) NOT NULL,
-        "newRatePerGram" decimal(12,4) NOT NULL,
-        "newTotalAmount" decimal(16,2) NOT NULL,
-        "provisionalRate" decimal(12,4),
-        "fixingNotes" text,
-        "actorId" varchar(191) NOT NULL,
-        "createdAt" timestamp NOT NULL
-      )
-    `);
+    await assertPostgresTables(["sale_rate_history"]);
     return;
   }
   await sequelize.query(`
@@ -77,18 +69,9 @@ export function ensureSaleItemSchema() {
     if (sequelize.getDialect() === "postgres") {
       saleItemSchemaReady = (async () => {
         await assertPostgresTables(["sale_item", "sale"]);
-        await sequelize.query(`
-          INSERT INTO sale_item (
-            id, "saleId", "lineNumber", "metalId", "purityId", "weightGrams", "ratePerGram",
-            "totalAmount", "makingCharge", "createdAt", "updatedAt"
-          )
-          SELECT gen_random_uuid()::text, s.id, 1, s."metalId", s."purityId", s."weightGrams", s."ratePerGram",
-                 s."totalAmount", s."makingCharge", CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
-          FROM sale s
-          LEFT JOIN sale_item si ON si."saleId" = s.id
-          WHERE si.id IS NULL
-        `);
-        await ensureSaleCommercialSchema();
+        // PostgreSQL schema and legacy-line backfills are applied by Supabase
+        // migrations. Request handlers must be DML-only: the session-pooler
+        // application role is deliberately not a schema owner.
       })().catch((error) => {
         saleItemSchemaReady = null;
         throw error;
