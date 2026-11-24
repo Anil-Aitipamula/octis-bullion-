@@ -1,8 +1,10 @@
 import { headers } from "next/headers";
+import { cache } from "react";
+import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth/auth";
 import type { Role } from "@/lib/db/types";
 
-export async function getCurrentUser() {
+export const getCurrentUser = cache(async () => {
   try {
     const session = await auth.api.getSession({ headers: await headers() });
     if (!session) return null;
@@ -21,12 +23,12 @@ export async function getCurrentUser() {
     }
     return null;
   }
-}
+});
 
 export async function requireUser() {
   const user = await getCurrentUser();
   if (!user) {
-    throw new Error("Unauthorized: Please sign in to continue");
+    redirect("/login");
   }
   return user;
 }

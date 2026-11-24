@@ -1,6 +1,5 @@
-import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { auth } from "@/lib/auth/auth";
+import { getCurrentUser } from "@/lib/auth/session";
 import { Sidebar } from "@/components/sidebar";
 
 export default async function AppLayout({
@@ -8,16 +7,16 @@ export default async function AppLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const session = await auth.api.getSession({ headers: await headers() });
+  const session = await getCurrentUser();
 
   if (!session) {
     redirect("/login");
   }
 
   const user = {
-    name: session.user.name ?? "User",
-    email: session.user.email ?? "",
-    role: (session.user as { role?: string }).role ?? "STAFF",
+    name: session.name,
+    email: session.email,
+    role: session.role,
   };
 
   return (
