@@ -701,7 +701,9 @@ export async function listPendingInvoiceSales(filters?: {
     include: [
       { model: Metal, as: "metal" },
       { model: Purity, as: "purity" },
-      { model: SaleItem, as: "items" },
+      // Dashboard and pending-invoice counts only need the metal lines. Keep
+      // this read compatible while the commercial columns are migrated.
+      { model: SaleItem, as: "items", attributes: ["metalId", "purityId", "weightGrams", "totalAmount"] },
     ],
     order: [["date", "DESC"]],
   });

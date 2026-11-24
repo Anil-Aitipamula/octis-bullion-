@@ -18,6 +18,7 @@ export function isPostgresUrl(url = databaseUrl()) {
 }
 
 export function poolMax() {
+  if (process.env.VERCEL && isPostgresUrl()) return 1;
   if (process.env.DB_POOL_MAX) return Number(process.env.DB_POOL_MAX);
   // One connection forces every parallel page query to wait. A small pool
   // still stays well under the Supabase session-pooler limit.

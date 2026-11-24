@@ -18,6 +18,7 @@ function createAuthDatabase() {
     return new pg.Pool({
       connectionString: databaseUrl,
       max: 1,
+      idleTimeoutMillis: process.env.VERCEL ? 1000 : 10000,
       ssl: postgresSsl(databaseUrl),
     });
   }
