@@ -69,6 +69,7 @@ export function ensureSaleItemSchema() {
     if (sequelize.getDialect() === "postgres") {
       saleItemSchemaReady = (async () => {
         await assertPostgresTables(["sale_item", "sale"]);
+        await ensureSaleCommercialSchema();
         // PostgreSQL schema and legacy-line backfills are applied by Supabase
         // migrations. Request handlers must be DML-only: the session-pooler
         // application role is deliberately not a schema owner.
