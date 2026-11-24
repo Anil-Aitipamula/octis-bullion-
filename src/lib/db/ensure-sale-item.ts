@@ -3,6 +3,74 @@ import { assertPostgresTables } from "./postgres-schema";
 
 let saleItemSchemaReady: Promise<void> | null = null;
 
+async function columnExists(table: string, column: string): Promise<boolean> {
+  const postgres = sequelize.getDialect() === "postgres";
+  const [rows] = await sequelize.query(
+    postgres
+      ? `SELECT 1 AS ok FROM information_schema.columns WHERE table_schema = 'public' AND LOWER(table_name) = LOWER(:table) AND LOWER(column_name) = LOWER(:column)`
+      : `SELECT 1 AS ok FROM information_schema.columns WHERE table_schema = DATABASE() AND LOWER(table_name) = LOWER(:table) AND LOWER(column_name) = LOWER(:column)`,
+    { replacements: { table, column } }
+  );
+  return (rows as unknown[]).length > 0;
+}
+
+async function ensureSaleCommercialSchema() {
+  const postgres = sequelize.getDialect() === "postgres";
+  const columns: Array<{ name: string; mysql: string; postgres: string }> = [
+    { name: "origin", mysql: "VARCHAR(191) NULL", postgres: "varchar(191)" },
+    { name: "discountAmount", mysql: "DECIMAL(16,2) NULL", postgres: "decimal(16,2)" },
+    { name: "otherCharges", mysql: "DECIMAL(16,2) NULL", postgres: "decimal(16,2)" },
+  ];
+  for (const column of columns) {
+    if (await columnExists("sale_item", column.name)) continue;
+    try {
+      await sequelize.query(
+        postgres
+          ? `ALTER TABLE sale_item ADD COLUMN "${column.name}" ${column.postgres}`
+          : `ALTER TABLE sale_item ADD COLUMN ${column.name} ${column.mysql}`
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      if (!/duplicate column/i.test(message)) throw error;
+    }
+  }
+  if (postgres) {
+    await sequelize.query(`
+      CREATE TABLE IF NOT EXISTS sale_rate_history (
+        id varchar(191) PRIMARY KEY,
+        "saleId" varchar(191) NOT NULL,
+        "lineNumber" integer NOT NULL,
+        "previousRatePerGram" decimal(12,4) NOT NULL,
+        "previousTotalAmount" decimal(16,2) NOT NULL,
+        "newRatePerGram" decimal(12,4) NOT NULL,
+        "newTotalAmount" decimal(16,2) NOT NULL,
+        "provisionalRate" decimal(12,4),
+        "fixingNotes" text,
+        "actorId" varchar(191) NOT NULL,
+        "createdAt" timestamp NOT NULL
+      )
+    `);
+    return;
+  }
+  await sequelize.query(`
+    CREATE TABLE IF NOT EXISTS sale_rate_history (
+      id VARCHAR(191) NOT NULL,
+      saleId VARCHAR(191) NOT NULL,
+      lineNumber INT NOT NULL,
+      previousRatePerGram DECIMAL(12,4) NOT NULL,
+      previousTotalAmount DECIMAL(16,2) NOT NULL,
+      newRatePerGram DECIMAL(12,4) NOT NULL,
+      newTotalAmount DECIMAL(16,2) NOT NULL,
+      provisionalRate DECIMAL(12,4) NULL,
+      fixingNotes TEXT NULL,
+      actorId VARCHAR(191) NOT NULL,
+      createdAt DATETIME NOT NULL,
+      PRIMARY KEY (id),
+      KEY sale_rate_history_sale (saleId)
+    )
+  `);
+}
+
 /** Creates sale_item and copies each existing sale into one item row. Existing sale rows are left in place. */
 export function ensureSaleItemSchema() {
   if (!saleItemSchemaReady) {
@@ -20,6 +88,7 @@ export function ensureSaleItemSchema() {
           LEFT JOIN sale_item si ON si."saleId" = s.id
           WHERE si.id IS NULL
         `);
+        await ensureSaleCommercialSchema();
       })().catch((error) => {
         saleItemSchemaReady = null;
         throw error;
@@ -60,6 +129,7 @@ export function ensureSaleItemSchema() {
         LEFT JOIN sale_item si ON si.saleId = s.id
         WHERE si.id IS NULL
       `);
+      await ensureSaleCommercialSchema();
     })().catch((error) => {
       saleItemSchemaReady = null;
       throw error;

@@ -6,6 +6,7 @@ import { BookOpen, Loader2, Printer, Search } from "lucide-react";
 import { getOutstandingMasterAction } from "@/lib/actions/outstanding-actions";
 import type { OutstandingBook, OutstandingRow } from "@/lib/services/outstanding-service";
 import { outstandingMeaning, sumOutstanding } from "@/lib/outstanding-sign";
+import type { ShopMoneyBalances } from "@/lib/shop-money";
 import { formatCurrency, formatDate, formatGrams } from "@/lib/utils/helpers";
 
 type LedgerChoice = "ALL" | OutstandingBook;
@@ -25,7 +26,13 @@ function formatBookAmount(book: OutstandingBook, value: string): string {
   return book === "CASH" ? formatCurrency(value) : formatGrams(value);
 }
 
-export function OutstandingClient({ initialRows }: { initialRows: OutstandingRow[] }) {
+export function OutstandingClient({
+  initialRows,
+  shopMoney,
+}: {
+  initialRows: OutstandingRow[];
+  shopMoney: Pick<ShopMoneyBalances, "cash" | "bank" | "totalMoney">;
+}) {
   const [rows, setRows] = useState(initialRows);
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -186,8 +193,8 @@ export function OutstandingClient({ initialRows }: { initialRows: OutstandingRow
           <p className="text-xs">
             {appliedFrom || appliedTo
               ? `Documents dated ${appliedFrom || "beginning"} to ${appliedTo || "latest"}.`
-              : "All posted documents. No separate opening balance is added."}
-            {" "}Minus is a debit (BAKI), receivable by the shop. A positive figure is JAMA, payable to the party.
+              : "All posted documents, including party opening debit and credit."}
+            {" "}A positive party figure is Debit: the party owes the business (BAKI). A negative figure is Credit: the business owes the party (JAMA). Opening balances are included. Shop cash and bank are not.
             {" "}{portrait ? "Portrait." : "Landscape."}
           </p>
         </div>
@@ -195,14 +202,20 @@ export function OutstandingClient({ initialRows }: { initialRows: OutstandingRow
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           {shows(ledger, "GOLD") ? <TotalCard label="Gold total" book="GOLD" value={totals.gold} /> : null}
           {shows(ledger, "SILVER") ? <TotalCard label="Silver total" book="SILVER" value={totals.silver} /> : null}
-          {shows(ledger, "CASH") ? <TotalCard label="Total outstanding" book="CASH" value={totals.cash} /> : null}
+          {shows(ledger, "CASH") ? <TotalCard label="Party outstanding" book="CASH" value={totals.cash} /> : null}
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <TotalCard label="Shop cash" book="CASH" value={shopMoney.cash} meaning="Shop drawer. Not a party balance." />
+          <TotalCard label="Shop bank" book="CASH" value={shopMoney.bank} meaning="Posted non-cash modes together. Not a party balance." />
+          <TotalCard label="Cash and bank" book="CASH" value={shopMoney.totalMoney} meaning="Shop money only." />
         </div>
 
         <p className="text-[11px] text-[var(--text-muted)] print:text-black">
           {visible.length} {visible.length === 1 ? "party" : "parties"}.
-          {" "}Minus is a debit (BAKI), receivable by the shop. A positive figure is JAMA, payable to the party.
-          {" "}Cash is the existing rupee outstanding. Gold and silver sum the existing purity balances.
-          {" "}Bank is not shown. A date range uses the same formulas on documents inside the range and does not add party opening debit or credit.
+          {" "}A positive party figure is Debit: the party owes the business (BAKI). A negative figure is Credit: the business owes the party (JAMA).
+          {" "}Opening debit and opening credit are included. Gold and silver stay in grams. Shop cash and shop bank are not added to a party.
+          {" "}A date range uses the same formulas on documents inside the range, and includes an opening only when its date is inside the range.
         </p>
 
         <div className="overflow-x-auto rounded-2xl border border-[var(--border-primary)]">
@@ -213,7 +226,7 @@ export function OutstandingClient({ initialRows }: { initialRows: OutstandingRow
                 <th className="px-3 py-2">Contact</th>
                 {shows(ledger, "GOLD") ? <th className="px-3 py-2 text-right">Gold JAMA / BAKI</th> : null}
                 {shows(ledger, "SILVER") ? <th className="px-3 py-2 text-right">Silver JAMA / BAKI</th> : null}
-                {shows(ledger, "CASH") ? <th className="px-3 py-2 text-right">Cash JAMA / BAKI</th> : null}
+                {shows(ledger, "CASH") ? <th className="px-3 py-2 text-right">Debit / Credit</th> : null}
               </tr>
             </thead>
             <tbody>
@@ -267,7 +280,7 @@ export function OutstandingClient({ initialRows }: { initialRows: OutstandingRow
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               {shows(ledger, "GOLD") ? <TotalCard label="Gold JAMA / BAKI" book="GOLD" value={selected.gold} /> : null}
               {shows(ledger, "SILVER") ? <TotalCard label="Silver JAMA / BAKI" book="SILVER" value={selected.silver} /> : null}
-              {shows(ledger, "CASH") ? <TotalCard label="Cash JAMA / BAKI" book="CASH" value={selected.cash} /> : null}
+              {shows(ledger, "CASH") ? <TotalCard label="Debit / Credit" book="CASH" value={selected.cash} /> : null}
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
@@ -304,13 +317,24 @@ export function OutstandingClient({ initialRows }: { initialRows: OutstandingRow
   );
 }
 
-function TotalCard({ label, book, value }: { label: string; book: OutstandingBook; value: string }) {
+function TotalCard({
+  label,
+  book,
+  value,
+  meaning,
+}: {
+  label: string;
+  book: OutstandingBook;
+  value: string;
+  meaning?: string;
+}) {
   const negative = new Decimal(value || 0).isNegative();
+  const caption = meaning || (book === "CASH" ? outstandingMeaning(value) : "Party metal. Not rupees.");
   return (
     <div className="rounded-xl border border-[var(--border-primary)] px-3 py-2">
       <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">{label}</div>
       <div className={`mt-1 font-mono text-sm font-bold ${negative ? "text-amber-500" : "text-[var(--text-primary)]"}`}>{formatBookAmount(book, value)}</div>
-      <div className="text-[10px] text-[var(--text-muted)]">{outstandingMeaning(value)}</div>
+      <div className="text-[10px] text-[var(--text-muted)]">{caption}</div>
     </div>
   );
 }
@@ -322,7 +346,7 @@ function AmountCell({ book, value }: { book: OutstandingBook; value: string }) {
       <div className={`font-mono font-semibold ${negative ? "text-amber-500" : "text-[var(--text-primary)]"}`}>
         {formatBookAmount(book, value)}
       </div>
-      <div className="text-[10px] text-[var(--text-muted)]">{outstandingMeaning(value)}</div>
+      <div className="text-[10px] text-[var(--text-muted)]">{book === "CASH" ? outstandingMeaning(value) : "Party metal. Not rupees."}</div>
     </td>
   );
 }

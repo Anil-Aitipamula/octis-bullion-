@@ -5,6 +5,7 @@ export const CreatePaymentSchema = z.object({
   counterpartyId: z.string().min(1, "Counterparty is required"),
   amount: z.coerce.number().positive("Amount must be greater than zero"),
   paymentMode: z.enum(["CASH", "BANK_TRANSFER", "UPI", "CHEQUE", "RTGS_NEFT", "OTHER"]).default("CASH"),
+  bankAccountId: z.string().optional().nullable(),
   date: z.string().or(z.date()).optional(),
   referenceNumber: z.string().max(128).optional().nullable(),
   linkedPurchaseId: z.string().optional().nullable(),

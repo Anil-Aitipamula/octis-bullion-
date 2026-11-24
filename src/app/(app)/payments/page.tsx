@@ -5,19 +5,26 @@ import { listPurchases } from "@/lib/services/purchase-service";
 import { listSales } from "@/lib/services/sale-service";
 import { requireUser } from "@/lib/auth/session";
 import { PaymentsClient } from "./payments-client";
+import { listBankAccounts } from "@/lib/services/bank-account-service";
 
 export const metadata = {
   title: "Payments & Receipts — Bullion",
 };
 
-export default async function PaymentsPage() {
+export default async function PaymentsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ receive?: string; party?: string; sale?: string; amount?: string; mode?: string }>;
+}) {
   const user = await requireUser();
+  const query = await searchParams;
 
-  const [{ payments }, counterparties, purchases, sales] = await Promise.all([
+  const [{ payments }, counterparties, purchases, sales, bankAccounts] = await Promise.all([
     getPaymentsList(),
     listCounterparties({ isActive: true }),
     listPurchases(),
     listSales(),
+    listBankAccounts(false),
   ]);
 
   const serializedPayments = payments.map((p) => {
@@ -31,6 +38,8 @@ export default async function PaymentsPage() {
       date: new Date(raw.date).toISOString(),
       amount: raw.amount.toString(),
       paymentMode: raw.paymentMode,
+      bankAccountId: raw.bankAccountId || null,
+      bankAccount: raw.bankAccount ? { id: raw.bankAccount.id, accountName: raw.bankAccount.accountName, bankName: raw.bankAccount.bankName, accountReference: raw.bankAccount.accountReference } : null,
       referenceNumber: raw.referenceNumber,
       linkedPurchaseId: raw.linkedPurchaseId,
       linkedSaleId: raw.linkedSaleId,
@@ -109,6 +118,13 @@ export default async function PaymentsPage() {
           name: user.name,
           role: user.role,
         }}
+        bankAccounts={bankAccounts.map((account) => ({ id: account.id, accountName: account.accountName, bankName: account.bankName, accountReference: account.accountReference, currentBalance: account.currentBalance }))}
+        prefill={query.receive === "1" ? {
+          partyId: query.party || "",
+          saleId: query.sale || "",
+          amount: query.amount || "",
+          mode: query.mode || "CASH",
+        } : null}
       />
     </div>
   );

@@ -6,6 +6,10 @@ export interface RefineEntryAttributes {
   voucherNumber: string;
   date: Date;
   metalId: string;
+  inputMetalId?: string | null;
+  outputMetalId?: string | null;
+  inputPurityId?: string | null;
+  outputPurityId?: string | null;
   counterpartyId?: string | null;
   partyName: string;
   contactNumber?: string | null;
@@ -18,23 +22,36 @@ export interface RefineEntryAttributes {
   actualTouch?: number | string | null;
   actualFine?: number | string | null;
   loss?: number | string | null;
+  inputWeight?: number | string | null;
+  refiningCharge?: number | string | null;
+  reference?: string | null;
+  notes?: string | null;
   createdById: string;
   createdAt?: Date;
   updatedAt?: Date;
   metal?: import("./Metal").MetalAttributes;
   counterparty?: import("./Counterparty").CounterpartyAttributes | null;
+  plTransfers?: import("./RefinePLTransfer").RefinePLTransferAttributes[];
 }
 
 export type RefineEntryCreationAttributes = Optional<
   RefineEntryAttributes,
   | "id"
   | "counterpartyId"
+  | "inputMetalId"
+  | "outputMetalId"
+  | "inputPurityId"
+  | "outputPurityId"
   | "contactNumber"
   | "itemCode"
   | "itemName"
   | "actualTouch"
   | "actualFine"
   | "loss"
+  | "inputWeight"
+  | "refiningCharge"
+  | "reference"
+  | "notes"
   | "createdAt"
   | "updatedAt"
 >;
@@ -47,6 +64,10 @@ export class RefineEntry
   declare voucherNumber: string;
   declare date: Date;
   declare metalId: string;
+  declare inputMetalId: string | null;
+  declare outputMetalId: string | null;
+  declare inputPurityId: string | null;
+  declare outputPurityId: string | null;
   declare counterpartyId: string | null;
   declare partyName: string;
   declare contactNumber: string | null;
@@ -59,11 +80,16 @@ export class RefineEntry
   declare actualTouch: number | string | null;
   declare actualFine: number | string | null;
   declare loss: number | string | null;
+  declare inputWeight: number | string | null;
+  declare refiningCharge: number | string | null;
+  declare reference: string | null;
+  declare notes: string | null;
   declare createdById: string;
   declare readonly createdAt: Date;
   declare readonly updatedAt: Date;
   declare metal?: import("./Metal").MetalAttributes;
   declare counterparty?: import("./Counterparty").CounterpartyAttributes | null;
+  declare plTransfers?: import("./RefinePLTransfer").RefinePLTransferAttributes[];
 }
 
 RefineEntry.init(
@@ -72,6 +98,10 @@ RefineEntry.init(
     voucherNumber: { type: DataTypes.STRING(100), allowNull: false, unique: true },
     date: { type: DataTypes.DATE, allowNull: false },
     metalId: { type: DataTypes.STRING(191), allowNull: false },
+    inputMetalId: { type: DataTypes.STRING(191), allowNull: true },
+    outputMetalId: { type: DataTypes.STRING(191), allowNull: true },
+    inputPurityId: { type: DataTypes.STRING(191), allowNull: true },
+    outputPurityId: { type: DataTypes.STRING(191), allowNull: true },
     counterpartyId: { type: DataTypes.STRING(191), allowNull: true },
     partyName: { type: DataTypes.STRING(191), allowNull: false },
     contactNumber: { type: DataTypes.STRING(50), allowNull: true },
@@ -84,6 +114,10 @@ RefineEntry.init(
     actualTouch: { type: DataTypes.DECIMAL(12, 4), allowNull: true },
     actualFine: { type: DataTypes.DECIMAL(14, 4), allowNull: true },
     loss: { type: DataTypes.DECIMAL(14, 4), allowNull: true },
+    inputWeight: { type: DataTypes.DECIMAL(14, 4), allowNull: true },
+    refiningCharge: { type: DataTypes.DECIMAL(16, 2), allowNull: true },
+    reference: { type: DataTypes.STRING(191), allowNull: true },
+    notes: { type: DataTypes.TEXT, allowNull: true },
     createdById: { type: DataTypes.STRING(191), allowNull: false },
   },
   {

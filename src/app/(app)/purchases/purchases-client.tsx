@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState, useTransition } from "react";
+import Decimal from "decimal.js";
 import Link from "next/link";
 import {
   ShoppingCart,
@@ -27,6 +28,8 @@ import {
   fixPurchaseRateAction,
   setPurchasePendingInvoiceAction,
 } from "@/lib/actions/purchase-actions";
+import { getPartyDualBalanceAction } from "@/lib/actions/settlement-actions";
+import { outstandingMeaning } from "@/lib/outstanding-sign";
 import { formatCurrency, formatGrams, formatDate, formatPartyLabel } from "@/lib/utils/helpers";
 import {
   isBankPurchase,
@@ -546,8 +549,32 @@ function NewPurchaseModal({
   const [ratePerGram, setRatePerGram] = useState("");
   const [paymentMode, setPaymentMode] = useState<PaymentMode>("CASH");
   const [notes, setNotes] = useState("");
+  const [partyCash, setPartyCash] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!selectedSupplierId) {
+      setPartyCash(null);
+      return;
+    }
+    let current = true;
+    void getPartyDualBalanceAction(selectedSupplierId).then((res) => {
+      if (!current) return;
+      setPartyCash(res.success && res.data ? new Decimal(res.data.cashOutstanding?.netOutstanding || 0).toFixed(2) : null);
+    });
+    return () => {
+      current = false;
+    };
+  }, [selectedSupplierId]);
+
+  const purchaseAmount = (() => {
+    const weight = new Decimal(weightGrams || 0);
+    const rate = new Decimal(ratePerGram || 0);
+    if (weight.lte(0) || rate.lte(0)) return new Decimal(0);
+    return weight.times(rate).toDecimalPlaces(2);
+  })();
+  const resultingCash = partyCash == null ? null : new Decimal(partyCash).minus(purchaseAmount);
 
   // When metal changes, reset purity
   const handleMetalChange = (newMetalId: string) => {
@@ -704,6 +731,18 @@ function NewPurchaseModal({
               </div>
             </div>
           </div>
+
+          <section className="rounded-xl border border-[var(--border-primary)] p-3 space-y-1">
+            <h4 className="font-bold text-[var(--text-primary)]">Outstanding</h4>
+            <p className="text-[11px] text-[var(--text-secondary)]">
+              Previous: {partyCash == null ? "—" : formatCurrency(partyCash)}
+              {partyCash != null ? ` · ${outstandingMeaning(partyCash)}` : ""}.
+              {" "}This purchase: {formatCurrency(purchaseAmount.toFixed(2))}.
+              {" "}Resulting: {resultingCash == null ? "—" : formatCurrency(resultingCash.toFixed(2))}
+              {resultingCash != null ? ` · ${outstandingMeaning(resultingCash.toFixed(2))}` : ""}.
+              {" "}Weight × rate only. Choosing a payment mode does not pay this invoice. Shop cash and bank stay separate.
+            </p>
+          </section>
 
           {/* Metal & Purity Selection */}
           <div className="grid grid-cols-2 gap-3">

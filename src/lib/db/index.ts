@@ -12,6 +12,7 @@ import { StockMovement } from "./models/StockMovement";
 import { Purchase } from "./models/Purchase";
 import { Sale } from "./models/Sale";
 import { SaleItem } from "./models/SaleItem";
+import { SaleRateHistory } from "./models/SaleRateHistory";
 import { StockAdjustment } from "./models/StockAdjustment";
 import { AuditLog } from "./models/AuditLog";
 import { AppSetting } from "./models/AppSetting";
@@ -24,6 +25,12 @@ import { PartySettlement } from "./models/PartySettlement";
 import { ExchangeEntry } from "./models/ExchangeEntry";
 import { ExchangeItem } from "./models/ExchangeItem";
 import { RefineEntry } from "./models/RefineEntry";
+import { RefinePLTransfer } from "./models/RefinePLTransfer";
+import { RateBlockFulfillment } from "./models/RateBlockFulfillment";
+import { Loan } from "./models/Loan";
+import { StockClosing } from "./models/StockClosing";
+import { BankAccount } from "./models/BankAccount";
+import { BankLedger } from "./models/BankLedger";
 
 export * from "./types";
 
@@ -131,6 +138,12 @@ export function initAssociations() {
 
   User.hasMany(Payment, { foreignKey: "createdById", as: "payments" });
   Payment.belongsTo(User, { foreignKey: "createdById", as: "createdBy" });
+  BankAccount.hasMany(Payment, { foreignKey: "bankAccountId", as: "payments" });
+  Payment.belongsTo(BankAccount, { foreignKey: "bankAccountId", as: "bankAccount" });
+  BankAccount.hasMany(BankLedger, { foreignKey: "bankAccountId", as: "ledgerEntries" });
+  BankLedger.belongsTo(BankAccount, { foreignKey: "bankAccountId", as: "bankAccount" });
+  Payment.hasMany(BankLedger, { foreignKey: "paymentId", as: "bankLedgerEntries" });
+  BankLedger.belongsTo(Payment, { foreignKey: "paymentId", as: "payment" });
 
   Purchase.belongsTo(User, { foreignKey: "fixedById", as: "fixedBy" });
   Sale.belongsTo(User, { foreignKey: "fixedById", as: "fixedBy" });
@@ -154,6 +167,10 @@ export function initAssociations() {
   RefineEntry.belongsTo(Metal, { foreignKey: "metalId", as: "metal" });
   Counterparty.hasMany(RefineEntry, { foreignKey: "counterpartyId", as: "refines" });
   RefineEntry.belongsTo(Counterparty, { foreignKey: "counterpartyId", as: "counterparty" });
+  RefineEntry.hasMany(RefinePLTransfer, { foreignKey: "refineId", as: "plTransfers" });
+  RefinePLTransfer.belongsTo(RefineEntry, { foreignKey: "refineId", as: "refine" });
+  User.hasMany(RefinePLTransfer, { foreignKey: "createdById", as: "refinePLTransfers" });
+  RefinePLTransfer.belongsTo(User, { foreignKey: "createdById", as: "createdBy" });
 
   // MetalRate relations
   Metal.hasMany(MetalRate, { foreignKey: "metalId", as: "rates" });
@@ -169,6 +186,15 @@ export function initAssociations() {
   RateBlock.belongsTo(Purity, { foreignKey: "purityId", as: "purity" });
   RateBlock.belongsTo(Sale, { foreignKey: "fulfilledSaleId", as: "fulfilledSale" });
   RateBlock.belongsTo(User, { foreignKey: "createdById", as: "createdBy" });
+  RateBlock.hasMany(RateBlockFulfillment, { foreignKey: "rateBlockId", as: "fulfillments" });
+  RateBlockFulfillment.belongsTo(RateBlock, { foreignKey: "rateBlockId", as: "rateBlock" });
+  Sale.hasMany(RateBlockFulfillment, { foreignKey: "saleId", as: "rateBlockFulfillments" });
+  RateBlockFulfillment.belongsTo(Sale, { foreignKey: "saleId", as: "sale" });
+  Counterparty.hasMany(Loan, { foreignKey: "counterpartyId", as: "loans" }); Loan.belongsTo(Counterparty,{foreignKey:"counterpartyId",as:"counterparty"});
+  Metal.hasMany(Loan,{foreignKey:"metalId",as:"loans"}); Loan.belongsTo(Metal,{foreignKey:"metalId",as:"metal"});
+  Purity.hasMany(Loan,{foreignKey:"purityId",as:"loans"}); Loan.belongsTo(Purity,{foreignKey:"purityId",as:"purity"});
+  Metal.hasMany(StockClosing,{foreignKey:"metalId",as:"stockClosings"}); StockClosing.belongsTo(Metal,{foreignKey:"metalId",as:"metal"});
+  Purity.hasMany(StockClosing,{foreignKey:"purityId",as:"stockClosings"}); StockClosing.belongsTo(Purity,{foreignKey:"purityId",as:"purity"});
 
   // MetalDenomination relations
   Metal.hasMany(MetalDenomination, { foreignKey: "metalId", as: "denominations" });
@@ -223,6 +249,7 @@ export {
   Purchase,
   Sale,
   SaleItem,
+  SaleRateHistory,
   StockAdjustment,
   AuditLog,
   AppSetting,
@@ -235,6 +262,12 @@ export {
   ExchangeEntry,
   ExchangeItem,
   RefineEntry,
+  RefinePLTransfer,
+  RateBlockFulfillment,
+  Loan,
+  StockClosing,
+  BankAccount,
+  BankLedger,
 };
 
 export default sequelize;

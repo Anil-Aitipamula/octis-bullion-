@@ -20,6 +20,7 @@ export interface PaymentAttributes {
   date: Date;
   amount: number | string;
   paymentMode: "CASH" | "BANK_TRANSFER" | "UPI" | "CHEQUE" | "RTGS_NEFT" | "OTHER";
+  bankAccountId?: string | null;
   referenceNumber?: string | null;
   linkedPurchaseId?: string | null;
   linkedSaleId?: string | null;
@@ -44,6 +45,7 @@ export type PaymentCreationAttributes = Optional<
   PaymentAttributes,
   | "id"
   | "referenceNumber"
+  | "bankAccountId"
   | "linkedPurchaseId"
   | "linkedSaleId"
   | "cashDenominations"
@@ -65,6 +67,7 @@ export class Payment extends Model<PaymentAttributes, PaymentCreationAttributes>
   declare date: Date;
   declare amount: number | string;
   declare paymentMode: "CASH" | "BANK_TRANSFER" | "UPI" | "CHEQUE" | "RTGS_NEFT" | "OTHER";
+  declare bankAccountId: string | null;
   declare referenceNumber: string | null;
   declare linkedPurchaseId: string | null;
   declare linkedSaleId: string | null;
@@ -125,6 +128,7 @@ Payment.init(
       defaultValue: "CASH",
       field: "payment_mode",
     },
+    bankAccountId: { type: DataTypes.STRING(191), allowNull: true, field: "bank_account_id" },
     referenceNumber: {
       type: DataTypes.STRING(128),
       allowNull: true,
@@ -204,6 +208,7 @@ Payment.init(
       { fields: ["status"] },
       { fields: ["linked_purchase_id"] },
       { fields: ["linked_sale_id"] },
+      { fields: ["bank_account_id"] },
     ],
   }
 );

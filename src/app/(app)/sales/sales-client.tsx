@@ -17,6 +17,7 @@ import {
   AlertTriangle,
   Scale,
   Pin,
+  Printer,
 } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import {
@@ -28,8 +29,11 @@ import {
   setSalePendingInvoiceAction,
 } from "@/lib/actions/sale-actions";
 import { getPartyDualBalanceAction } from "@/lib/actions/settlement-actions";
+import { getPaymentsListAction, getPartyOutstandingAction } from "@/lib/actions/payment-actions";
 import { fulfillRateBlockAction } from "@/lib/actions/rate-block-actions";
 import { getAvailableStockAction } from "@/lib/actions/stock-actions";
+import { outstandingMeaning } from "@/lib/outstanding-sign";
+import { saleOutstandingTrail } from "@/lib/sale-outstanding";
 import { formatCurrency, formatGrams, formatDate, formatPartyLabel } from "@/lib/utils/helpers";
 import { isBankPurchase, paymentOptionLabel, summarizePurchases } from "@/lib/utils/purchase-summary";
 import type { PaymentMode, TransactionStatus } from "@/lib/db/types";
@@ -46,6 +50,9 @@ interface SaleLineView {
   totalAmount: string;
   makingCharge?: string | null;
   bookingRatePerGram?: string | null;
+  origin?: string | null;
+  discountAmount?: string | null;
+  otherCharges?: string | null;
   metal?: { id: string; name: string; code: string };
   purity?: { id: string; label: string; fineness: string };
 }
@@ -59,6 +66,9 @@ interface DraftLine {
   ratePerGram: string;
   makingCharge: string;
   bookingRatePerGram: string;
+  origin: string;
+  discountAmount: string;
+  otherCharges: string;
 }
 
 interface SaleRow {
@@ -654,6 +664,10 @@ function NewSaleModal({
   const [ratePerGram, setRatePerGram] = useState("");
   const [paymentMode, setPaymentMode] = useState<PaymentMode>("CASH");
   const [makingCharge, setMakingCharge] = useState("");
+  const [bookingRate, setBookingRate] = useState(prefillRateBlock?.rate || "");
+  const [origin, setOrigin] = useState("");
+  const [discountAmount, setDiscountAmount] = useState("");
+  const [otherCharges, setOtherCharges] = useState("");
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [lines, setLines] = useState<DraftLine[]>(() => {
     if (!prefillRateBlock?.weight && !prefillRateBlock?.rate) return [];
@@ -669,6 +683,9 @@ function NewSaleModal({
       ratePerGram: prefillRateBlock.rate || "",
       makingCharge: "",
       bookingRatePerGram: prefillRateBlock.rate || "",
+      origin: "",
+      discountAmount: "",
+      otherCharges: "",
     }];
   });
   const [partyPosition, setPartyPosition] = useState<{
@@ -771,7 +788,10 @@ function NewSaleModal({
     weightGrams,
     ratePerGram,
     makingCharge,
-    bookingRatePerGram: prefillRateBlock?.rate && lines.length === 0 ? prefillRateBlock.rate : "",
+    bookingRatePerGram: bookingRate,
+    origin,
+    discountAmount,
+    otherCharges,
   });
 
   const lineAmount = (line: DraftLine) => {
@@ -807,6 +827,10 @@ function NewSaleModal({
     setWeightGrams("");
     setRatePerGram("");
     setMakingCharge("");
+    setBookingRate("");
+    setOrigin("");
+    setDiscountAmount("");
+    setOtherCharges("");
     setEditingIndex(null);
   };
 
@@ -904,6 +928,9 @@ function NewSaleModal({
         ratePerGram: parseFloat(line.ratePerGram) > 0 ? line.ratePerGram : "0",
         makingCharge: line.makingCharge.trim() || undefined,
         bookingRatePerGram: line.bookingRatePerGram.trim() || undefined,
+        origin: line.origin.trim() || undefined,
+        discountAmount: line.discountAmount.trim() || undefined,
+        otherCharges: line.otherCharges.trim() || undefined,
       })),
     };
 
@@ -1034,17 +1061,28 @@ function NewSaleModal({
                 <p className="text-[10px] text-[var(--text-muted)]">Posted sales minus purchases, all silver purities</p>
               </div>
               <div className="rounded-lg border border-[var(--border-primary)] p-2">
-                <p className="text-[10px] font-bold uppercase text-[var(--text-muted)]">Cash JAMA</p>
+                <p className="text-[10px] font-bold uppercase text-[var(--text-muted)]">Previous outstanding</p>
                 <p className="mt-1 font-mono font-bold text-[var(--text-primary)]">
                   {partyPosition ? formatCurrency(partyPosition.cash) : "—"}
                 </p>
-                <p className="text-[10px] text-[var(--text-muted)]">Existing net outstanding</p>
+                <p className="text-[10px] text-[var(--text-muted)]">
+                  {partyPosition ? outstandingMeaning(partyPosition.cash) : "Select a party"}
+                </p>
               </div>
               <div className="rounded-lg border border-[var(--border-primary)] p-2">
-                <p className="text-[10px] font-bold uppercase text-[var(--text-muted)]">Bank JAMA</p>
-                <p className="mt-1 text-[11px] text-[var(--text-secondary)]">Not available. Payments are one rupee balance and are not split by bank.</p>
+                <p className="text-[10px] font-bold uppercase text-[var(--text-muted)]">This sale</p>
+                <p className="mt-1 font-mono font-bold text-[var(--text-primary)]">{formatCurrency(previewTotal)}</p>
+                <p className="text-[10px] text-[var(--text-muted)]">Weight × rate. Making is stored separately. Payment mode does not collect this.</p>
               </div>
             </div>
+            <p className="text-[11px] text-[var(--text-secondary)]">
+              Resulting outstanding:{" "}
+              <span className="font-mono font-bold text-[var(--text-primary)]">
+                {partyPosition ? formatCurrency(new Decimal(partyPosition.cash).plus(totalAmount).toFixed(2)) : "—"}
+              </span>
+              {partyPosition ? ` · ${outstandingMeaning(new Decimal(partyPosition.cash).plus(totalAmount).toFixed(2))}` : ""}
+              . Shop cash and bank are not included.
+            </p>
           </section>
 
           <section className="rounded-xl border border-[var(--border-primary)] p-3 space-y-2">
@@ -1127,15 +1165,15 @@ function NewSaleModal({
                       return (
                         <tr key={`${line.metalId}-${line.purityId}-${index}`} className="border-t border-[var(--border-primary)]">
                           <td className="py-1.5 pr-2 font-mono">{line.itemCode || metal?.code || "—"}</td>
-                          <td className="py-1.5 pr-2">{line.itemName || metal?.name}</td>
+                          <td className="py-1.5 pr-2">{line.itemName || metal?.name}{line.origin ? ` · ${line.origin}` : ""}</td>
                           <td className="py-1.5 pr-2">{metal?.name} {purity?.label}</td>
                           <td className="py-1.5 pr-2 font-mono">{purity ? Number(purity.fineness).toFixed(4) : "—"}</td>
                           <td className="py-1.5 pr-2 text-right font-mono">{formatGrams(line.weightGrams)}</td>
                           <td className="py-1.5 pr-2 text-right font-mono">{line.bookingRatePerGram ? formatCurrency(line.bookingRatePerGram) : "—"}</td>
                           <td className="py-1.5 pr-2 text-right font-mono">{parseFloat(line.ratePerGram) > 0 ? formatCurrency(line.ratePerGram) : "—"}</td>
                           <td className="py-1.5 pr-2 text-right font-mono">{line.makingCharge ? formatCurrency(line.makingCharge) : "—"}</td>
-                          <td className="py-1.5 pr-2 text-right" title="Discount is not stored">—</td>
-                          <td className="py-1.5 pr-2 text-right font-mono">{line.makingCharge ? formatCurrency(line.makingCharge) : "—"}</td>
+                          <td className="py-1.5 pr-2 text-right font-mono">{line.discountAmount ? formatCurrency(line.discountAmount) : "—"}</td>
+                          <td className="py-1.5 pr-2 text-right font-mono">{line.otherCharges ? formatCurrency(line.otherCharges) : "—"}</td>
                           <td className="py-1.5 pr-2 text-right font-mono">{formatCurrency(lineAmount(line).toFixed(2))}</td>
                           <td className="py-1.5 text-right whitespace-nowrap">
                             <button type="button" className="mr-2 font-semibold text-[#C59A58]" onClick={() => {
@@ -1148,6 +1186,10 @@ function NewSaleModal({
                               setWeightGrams(line.weightGrams);
                               setRatePerGram(line.ratePerGram);
                               setMakingCharge(line.makingCharge);
+                              setBookingRate(line.bookingRatePerGram);
+                              setOrigin(line.origin);
+                              setDiscountAmount(line.discountAmount);
+                              setOtherCharges(line.otherCharges);
                             }}>Edit</button>
                             <button type="button" className="font-semibold text-red-500" onClick={() => {
                               setLines((current) => current.filter((_, lineIndex) => lineIndex !== index));
@@ -1315,7 +1357,7 @@ function NewSaleModal({
             </div>
             <div>
               <label className="block mb-1 font-semibold text-[var(--text-secondary)]">
-                {rateType === "FIXED" ? "Selling Rate / g (₹) *" : "Provisional Rate / g (₹, Optional)"}
+                {rateType === "FIXED" ? "Shop rate / g (₹) *" : "Provisional shop rate / g (₹, Optional)"}
               </label>
               <input
                 type="text"
@@ -1330,13 +1372,34 @@ function NewSaleModal({
               <label className="block mb-1 font-semibold text-[var(--text-secondary)]">Making charge (₹)</label>
               <input
                 type="text"
-                placeholder="Optional, stored as entered"
+                placeholder="Stored. Not in the invoice total"
                 value={makingCharge}
                 onChange={(e) => setMakingCharge(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-primary)] text-[var(--text-primary)] font-mono"
               />
             </div>
           </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div>
+              <label className="block mb-1 font-semibold text-[var(--text-secondary)]">Booking rate / g (₹)</label>
+              <input type="text" value={bookingRate} onChange={(e) => setBookingRate(e.target.value)} placeholder="From a booking, or entered here" className="w-full px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-primary)] text-[var(--text-primary)] font-mono" />
+            </div>
+            <div>
+              <label className="block mb-1 font-semibold text-[var(--text-secondary)]">Origin</label>
+              <input type="text" value={origin} onChange={(e) => setOrigin(e.target.value)} placeholder="e.g. Counter, booking, job work" className="w-full px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-primary)] text-[var(--text-primary)]" />
+            </div>
+            <div>
+              <label className="block mb-1 font-semibold text-[var(--text-secondary)]">Discount (₹)</label>
+              <input type="text" value={discountAmount} onChange={(e) => setDiscountAmount(e.target.value)} placeholder="Stored. Not deducted yet" className="w-full px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-primary)] text-[var(--text-primary)] font-mono" />
+            </div>
+            <div>
+              <label className="block mb-1 font-semibold text-[var(--text-secondary)]">Other charges (₹)</label>
+              <input type="text" value={otherCharges} onChange={(e) => setOtherCharges(e.target.value)} placeholder="Stored. Not added yet" className="w-full px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-primary)] text-[var(--text-primary)] font-mono" />
+            </div>
+          </div>
+          <p className="text-[11px] text-[var(--text-muted)]">
+            The invoice total is weight × shop rate. Making, discount, and other charges are kept on the item and are not applied until the client approves those formulas.
+          </p>
 
           <div className="flex justify-end">
             <button
@@ -1390,18 +1453,18 @@ function NewSaleModal({
             </div>
             <div className="rounded-lg border border-[var(--border-primary)] px-2 py-1.5">
               <span className="block text-[var(--text-muted)]">Discount</span>
-              <span>Not stored</span>
+              <span className="font-mono">{summaryLines.some((line) => line.discountAmount.trim()) ? "Stored, not deducted" : "—"}</span>
             </div>
             <div className="rounded-lg border border-[var(--border-primary)] px-2 py-1.5">
               <span className="block text-[var(--text-muted)]">Origin</span>
-              <span>Not stored</span>
+              <span>{summaryLines.map((line) => line.origin.trim()).filter(Boolean).join(", ") || "—"}</span>
             </div>
           </div>
 
           {/* Payment & Notes */}
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block mb-1 font-semibold text-[var(--text-secondary)]">Payment Mode</label>
+              <label className="block mb-1 font-semibold text-[var(--text-secondary)]">Cash or bank</label>
               <select
                 value={paymentMode}
                 onChange={(e) => setPaymentMode(e.target.value as PaymentMode)}
@@ -1440,8 +1503,8 @@ function NewSaleModal({
               <span className="font-mono">{paymentMode === "BANK_TRANSFER" ? formatCurrency(previewTotal) : "—"}</span>
             </div>
             <div className="rounded-lg border border-[var(--border-primary)] px-2 py-1.5">
-              <span className="block text-[var(--text-muted)]">Other amount</span>
-              <span>Not stored</span>
+              <span className="block text-[var(--text-muted)]">Other charges</span>
+              <span className="font-mono">{summaryLines.some((line) => line.otherCharges.trim()) ? "Stored, not added" : "—"}</span>
             </div>
             <div className="rounded-lg border border-[var(--border-primary)] px-2 py-1.5">
               <span className="block text-[var(--text-muted)]">TDS amount</span>
@@ -1552,9 +1615,55 @@ function SaleDetailModal({
   onClose: () => void;
   onFixRate?: () => void;
 }) {
+  const [trail, setTrail] = useState<{ previous: string; current: string; resulting: string } | null>(null);
+  const [received, setReceived] = useState("0.00");
+
+  useEffect(() => {
+    if (!sale.counterpartyId || sale.status === "CANCELLED") {
+      setTrail(null);
+      return;
+    }
+    let current = true;
+    void getPartyOutstandingAction(sale.counterpartyId).then((res) => {
+      if (!current || !res.success || !res.data) return;
+      setTrail(saleOutstandingTrail({
+        partyBalance: new Decimal(res.data.netOutstanding || 0),
+        invoiceAmount: new Decimal(sale.totalAmount || 0),
+        posted: sale.status === "POSTED",
+      }));
+    });
+    void getPaymentsListAction({
+      linkedSaleId: sale.id,
+      type: "PAYMENT_RECEIVED",
+      status: "POSTED",
+    }).then((res) => {
+      if (!current || !res.success || !res.data) return;
+      const total = (res.data.payments || []).reduce(
+        (sum: Decimal, payment: { amount?: string | number }) => sum.plus(payment.amount || 0),
+        new Decimal(0)
+      );
+      setReceived(total.toFixed(2));
+    });
+    return () => {
+      current = false;
+    };
+  }, [sale]);
+
+  const receiptHref = sale.counterpartyId
+    ? `/payments?receive=1&party=${encodeURIComponent(sale.counterpartyId)}&sale=${encodeURIComponent(sale.id)}&mode=${sale.paymentMode === "CASH" ? "CASH" : sale.paymentMode === "UPI" ? "UPI" : sale.paymentMode === "CHEQUE" ? "CHEQUE" : "BANK_TRANSFER"}`
+    : "/payments";
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-      <div className="w-full max-w-lg bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl p-6 shadow-2xl space-y-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs print:static print:bg-white print:p-0">
+      <style>{`
+        @media print {
+          body * { visibility: hidden !important; }
+          #sale-print, #sale-print * { visibility: visible !important; }
+          #sale-print { position: absolute; left: 0; top: 0; width: 100%; background: white; color: black; }
+          .sale-print-hide { display: none !important; }
+        }
+      `}</style>
+      <div id="sale-print" className="w-full max-w-3xl bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto print:max-h-none print:overflow-visible print:shadow-none">
         <div className="flex items-center justify-between border-b border-[var(--border-primary)] pb-3">
           <div>
             <h3 className="text-base font-bold text-[var(--text-primary)]">
@@ -1593,10 +1702,16 @@ function SaleDetailModal({
               <tbody>
                 {sale.items.map((item) => (
                   <tr key={item.id || `${item.metalId}-${item.lineNumber}`} className="border-t border-[var(--border-primary)]">
-                    <td className="py-1.5 pr-2">{item.itemName || item.itemCode || "—"}</td>
+                    <td className="py-1.5 pr-2">
+                      {item.itemName || item.itemCode || "—"}
+                      {item.origin ? <div className="text-[10px] text-[var(--text-muted)]">Origin: {item.origin}</div> : null}
+                    </td>
                     <td className="py-1.5 pr-2">{item.metal?.name} {item.purity?.label}</td>
                     <td className="py-1.5 pr-2 text-right font-mono">{formatGrams(item.weightGrams)}</td>
-                    <td className="py-1.5 pr-2 text-right font-mono">{formatCurrency(item.ratePerGram)}</td>
+                    <td className="py-1.5 pr-2 text-right font-mono">
+                      {formatCurrency(item.ratePerGram)}
+                      {item.bookingRatePerGram ? <div className="text-[10px]">Booking {formatCurrency(item.bookingRatePerGram)}</div> : null}
+                    </td>
                     <td className="py-1.5 pr-2 text-right font-mono">{item.makingCharge ? formatCurrency(item.makingCharge) : "—"}</td>
                     <td className="py-1.5 text-right font-mono">{formatCurrency(item.totalAmount)}</td>
                   </tr>
@@ -1635,7 +1750,7 @@ function SaleDetailModal({
             </span>
           </div>
           <div>
-            <span className="text-[var(--text-muted)] block">Selling Rate:</span>
+            <span className="text-[var(--text-muted)] block">Shop rate:</span>
             <span className="font-mono font-bold text-[var(--text-secondary)]">
               {formatCurrency(sale.ratePerGram)} / g
             </span>
@@ -1703,7 +1818,29 @@ function SaleDetailModal({
           </div>
         )}
 
-        <div className="flex justify-end pt-2">
+        <div className="rounded-xl border border-[var(--border-primary)] p-3 text-xs space-y-1">
+          <p className="font-bold text-[var(--text-primary)]">Outstanding</p>
+          <p>Previous: {trail ? formatCurrency(trail.previous) : "—"}{trail ? ` · ${outstandingMeaning(trail.previous)}` : ""}</p>
+          <p>This sale: {trail ? formatCurrency(trail.current) : formatCurrency(sale.totalAmount)}. Weight × shop rate. Making, discount, and other charges are not included.</p>
+          <p>Resulting: {trail ? formatCurrency(trail.resulting) : "—"}{trail ? ` · ${outstandingMeaning(trail.resulting)}` : ""}</p>
+          <p>Receipts linked to this invoice: {formatCurrency(received)}. The balance above changes only when a receipt is posted in Payments.</p>
+          {sale.status !== "CANCELLED" && sale.counterpartyId ? (
+            <Link href={receiptHref} className="sale-print-hide inline-flex font-semibold text-[#C59A58] hover:underline">
+              Record a full or partial receipt
+            </Link>
+          ) : null}
+          <p className="text-[11px] text-[var(--text-muted)]">Cash or Bank on this invoice does not mark it paid. Cash receipts still use the payment denomination sheet.</p>
+        </div>
+
+        <div className="flex justify-end gap-2 pt-2 sale-print-hide">
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs rounded-xl border border-[var(--border-primary)] font-semibold"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            Print
+          </button>
           <button
             onClick={onClose}
             className="px-4 py-2 text-xs rounded-xl bg-[#C59A58] text-white font-semibold"

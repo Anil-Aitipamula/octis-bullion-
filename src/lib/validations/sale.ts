@@ -18,14 +18,17 @@ const positiveDecimalString = (field: string) =>
       { message: `${field} must be a positive number` },
     );
 
-const optionalMaking = z
-  .string()
-  .optional()
-  .refine((value) => {
-    if (value == null || value.trim() === "") return true;
-    const n = parseFloat(value);
-    return !isNaN(n) && n >= 0;
-  }, { message: "Making charge cannot be negative" });
+const optionalNonNegative = (label: string) =>
+  z
+    .string()
+    .optional()
+    .refine((value) => {
+      if (value == null || value.trim() === "") return true;
+      const n = parseFloat(value);
+      return !isNaN(n) && n >= 0;
+    }, { message: `${label} cannot be negative` });
+
+const optionalMaking = optionalNonNegative("Making charge");
 
 export const SaleItemSchema = z.object({
   itemCode: z.string().optional(),
@@ -36,6 +39,9 @@ export const SaleItemSchema = z.object({
   ratePerGram: z.string().optional(),
   makingCharge: optionalMaking,
   bookingRatePerGram: z.string().optional(),
+  origin: z.string().max(191).optional(),
+  discountAmount: optionalNonNegative("Discount"),
+  otherCharges: optionalNonNegative("Other charges"),
 });
 
 export const CreateSaleSchema = z

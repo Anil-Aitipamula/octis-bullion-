@@ -3,6 +3,7 @@
 > **Persistent Context Directive:**  
 > This file acts as the single source of truth for the **Bullion Trading** application located at `c:/Rishi/nextjsprojects/bulion`.  
 > Never rebuild existing working modules (Purchase, Sale, Stock, Masters, Reports, Audit). Extend the existing Sequelize/MySQL + Next.js codebase.  
+> Preserve every existing screen, action, filter, shortcut path, and cross-module link. A feature that the latest client note does not mention is still required. Read `docs/existing-functionality-baseline.md` before changing a module.  
 > Maintain clean, professional, disciplined UI aesthetics: avoid excessive box-shadows, jarring hover effects, or gaudy colors. Follow the established neutral/dark luxury design system.
 
 ---

@@ -2,6 +2,7 @@ import Decimal from "decimal.js";
 import { Op } from "sequelize";
 import {
   RateBlock,
+  RateBlockFulfillment,
   Counterparty,
   Metal,
   Purity,
@@ -175,6 +176,7 @@ export async function getRateBlocks(filters?: {
         as: "fulfilledSale",
         attributes: ["id", "invoiceNumber", "totalAmount", "status"],
       },
+      { model: RateBlockFulfillment, as: "fulfillments", attributes: ["id", "saleId", "fulfilledWeightGrams", "status", "reversedAt", "createdAt"], include: [{ model: Sale, as: "sale", attributes: ["invoiceNumber", "status"] }] },
       {
         model: User,
         as: "createdBy",
@@ -194,7 +196,7 @@ export async function cancelRateBlock(
   reason: string
 ): Promise<RateBlock> {
   return runTransaction(async (t) => {
-    const block = await RateBlock.findByPk(blockId, { transaction: t });
+    const block = await RateBlock.findByPk(blockId, { transaction: t, lock: t.LOCK.UPDATE });
     if (!block) {
       throw new Error("Rate Block not found");
     }
@@ -251,7 +253,16 @@ export async function fulfillRateBlock(
 
     const prevState = { ...block.toJSON() };
 
-    block.status = "FULFILLED";
+    if (sale.metalId !== block.metalId || sale.purityId !== block.purityId) throw new Error("Sale metal and purity must match the booking.");
+    const Decimal = (await import("decimal.js")).default;
+    const fulfilled = new Decimal(block.fulfilledWeightGrams || 0);
+    if (await RateBlockFulfillment.findOne({ where: { rateBlockId: block.id, saleId }, transaction: t, lock: t.LOCK.UPDATE })) throw new Error("Sale is already fulfilled against this booking.");
+    const remaining = new Decimal(block.blockedWeightGrams).minus(fulfilled);
+    const quantity = new Decimal(sale.weightGrams);
+    if (quantity.lte(0) || quantity.gt(remaining)) throw new Error("Sale quantity exceeds booking remaining quantity.");
+    block.fulfilledWeightGrams = fulfilled.plus(quantity).toFixed(4);
+    await RateBlockFulfillment.create({ rateBlockId: block.id, saleId, fulfilledWeightGrams: quantity.toFixed(4) }, { transaction: t });
+    block.status = fulfilled.plus(quantity).equals(block.blockedWeightGrams) ? "FULFILLED" : "ACTIVE";
     block.fulfilledSaleId = saleId;
     await block.save({ transaction: t });
 
@@ -264,7 +275,7 @@ export async function fulfillRateBlock(
       metalId: block.metalId,
       purityId: block.purityId,
       prevState,
-      nextState: { status: "FULFILLED", fulfilledSaleId: saleId },
+      nextState: { status: block.status, fulfilledSaleId: saleId, fulfilledWeightGrams: block.fulfilledWeightGrams },
       description: `Rate Block ${block.blockNumber} fulfilled into Sale ${sale.invoiceNumber}`,
     });
 

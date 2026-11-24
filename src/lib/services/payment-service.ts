@@ -9,7 +9,10 @@ import {
   Sale,
   AuditLog,
   User,
+  BankAccount,
+  BankLedger,
 } from "../db";
+import { modeRequiresBankAccount } from "./bank-account-service";
 import type { CashDenominationBreakdown } from "../db/models/Payment";
 
 export interface CreatePaymentInput {
@@ -17,6 +20,7 @@ export interface CreatePaymentInput {
   counterpartyId: string;
   amount: number | string;
   paymentMode: "CASH" | "BANK_TRANSFER" | "UPI" | "CHEQUE" | "RTGS_NEFT" | "OTHER";
+  bankAccountId?: string | null;
   date?: Date | string;
   referenceNumber?: string | null;
   linkedPurchaseId?: string | null;
@@ -34,6 +38,7 @@ export interface PaymentFilterInput {
   dateFrom?: string;
   dateTo?: string;
   search?: string;
+  linkedSaleId?: string;
   limit?: number;
   offset?: number;
 }
@@ -137,6 +142,13 @@ async function insertPayment(input: CreatePaymentInput, amountDec: Decimal): Pro
     if (!counterparty) {
       throw new Error("Counterparty not found");
     }
+    if (input.paymentMode === "CASH" && input.bankAccountId) throw new Error("Cash payments cannot be assigned to a bank account.");
+    if (input.paymentMode === "OTHER" && input.bankAccountId) throw new Error("Other mode is external/unallocated and cannot be assigned to a bank account.");
+    let bankAccount: BankAccount | null = null;
+    if (modeRequiresBankAccount(input.paymentMode) && input.bankAccountId) {
+      bankAccount = await BankAccount.findOne({ where: { id: input.bankAccountId, isActive: true }, transaction: t, lock: t.LOCK.UPDATE });
+      if (!bankAccount) throw new Error("Selected bank account is unavailable.");
+    }
 
     if (input.linkedPurchaseId) {
       const purchase = await Purchase.findByPk(input.linkedPurchaseId, { transaction: t });
@@ -159,6 +171,7 @@ async function insertPayment(input: CreatePaymentInput, amountDec: Decimal): Pro
         date: input.date ? new Date(input.date) : new Date(),
         amount: amountDec.toFixed(2),
         paymentMode: input.paymentMode,
+        bankAccountId: bankAccount?.id || null,
         referenceNumber: input.referenceNumber?.trim() || null,
         linkedPurchaseId: input.linkedPurchaseId || null,
         linkedSaleId: input.linkedSaleId || null,
@@ -169,6 +182,7 @@ async function insertPayment(input: CreatePaymentInput, amountDec: Decimal): Pro
       },
       { transaction: t }
     );
+    if (bankAccount) await BankLedger.create({ bankAccountId: bankAccount.id, paymentId: payment.id, entryType: "POSTING", direction: input.type === "PAYMENT_RECEIVED" ? "CREDIT" : "DEBIT", amount: amountDec.toFixed(2), entryDate: payment.date }, { transaction: t });
 
     await AuditLog.create(
       {
@@ -199,7 +213,7 @@ export async function cancelPayment(
   }
 
   return await runTransaction(async (t) => {
-    const payment = await Payment.findByPk(paymentId, { transaction: t });
+    const payment = await Payment.findByPk(paymentId, { transaction: t, lock: t.LOCK.UPDATE });
     if (!payment) throw new Error("Payment record not found");
 
     if (payment.status === "CANCELLED") {
@@ -218,6 +232,7 @@ export async function cancelPayment(
       },
       { transaction: t }
     );
+    if (payment.bankAccountId) await BankLedger.create({ bankAccountId: payment.bankAccountId, paymentId: payment.id, entryType: "REVERSAL", direction: payment.type === "PAYMENT_RECEIVED" ? "DEBIT" : "CREDIT", amount: payment.amount, entryDate: now }, { transaction: t });
 
     await AuditLog.create(
       {
@@ -257,6 +272,10 @@ export async function getPaymentsList(filters: PaymentFilterInput = {}) {
     where.paymentMode = filters.paymentMode;
   }
 
+  if (filters.linkedSaleId) {
+    where.linkedSaleId = filters.linkedSaleId;
+  }
+
   if (filters.dateFrom || filters.dateTo) {
     where.date = {};
     if (filters.dateFrom) where.date[Op.gte] = new Date(`${filters.dateFrom}T00:00:00.000Z`);
@@ -280,6 +299,7 @@ export async function getPaymentsList(filters: PaymentFilterInput = {}) {
       { model: Purchase, as: "purchase", attributes: ["id", "invoiceNumber", "totalAmount"] },
       { model: Sale, as: "sale", attributes: ["id", "invoiceNumber", "totalAmount"] },
       { model: User, as: "createdBy", attributes: ["id", "name", "email"] },
+      { model: BankAccount, as: "bankAccount", attributes: ["id", "accountName", "bankName", "accountReference"] },
     ],
     order: [["date", "DESC"], ["createdAt", "DESC"]],
     ...(filters.limit ? { limit: filters.limit } : {}),
@@ -347,8 +367,10 @@ export async function getPartyOutstanding(counterpartyId: string): Promise<Party
     totalPaymentsReceived = totalPaymentsReceived.plus(new Decimal(p.amount.toString()));
   });
 
-  const supplierPayableOutstanding = totalPurchasesAmount.minus(totalPaymentsMade);
-  const customerReceivableOutstanding = totalSalesAmount.minus(totalPaymentsReceived);
+  const openingDebit = new Decimal(counterparty.openingDebit || 0);
+  const openingCredit = new Decimal(counterparty.openingCredit || 0);
+  const supplierPayableOutstanding = totalPurchasesAmount.minus(totalPaymentsMade).plus(openingCredit);
+  const customerReceivableOutstanding = totalSalesAmount.minus(totalPaymentsReceived).plus(openingDebit);
 
   // Net: (Sales + Payments Made) - (Purchases + Payments Received)
   const netOutstanding = customerReceivableOutstanding.minus(supplierPayableOutstanding);

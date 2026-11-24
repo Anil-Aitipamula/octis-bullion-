@@ -14,6 +14,9 @@ export interface SaleItemAttributes {
   totalAmount: number | string;
   makingCharge?: number | string | null;
   bookingRatePerGram?: number | string | null;
+  origin?: string | null;
+  discountAmount?: number | string | null;
+  otherCharges?: number | string | null;
   createdAt?: Date;
   updatedAt?: Date;
   metal?: import("./Metal").MetalAttributes;
@@ -27,6 +30,9 @@ export type SaleItemCreationAttributes = Optional<
   | "itemName"
   | "makingCharge"
   | "bookingRatePerGram"
+  | "origin"
+  | "discountAmount"
+  | "otherCharges"
   | "createdAt"
   | "updatedAt"
 >;
@@ -47,6 +53,9 @@ export class SaleItem
   declare totalAmount: number | string;
   declare makingCharge: number | string | null;
   declare bookingRatePerGram: number | string | null;
+  declare origin: string | null;
+  declare discountAmount: number | string | null;
+  declare otherCharges: number | string | null;
   declare readonly createdAt: Date;
   declare readonly updatedAt: Date;
 }
@@ -100,6 +109,18 @@ SaleItem.init(
     },
     bookingRatePerGram: {
       type: DataTypes.DECIMAL(12, 4),
+      allowNull: true,
+    },
+    origin: {
+      type: DataTypes.STRING(191),
+      allowNull: true,
+    },
+    discountAmount: {
+      type: DataTypes.DECIMAL(16, 2),
+      allowNull: true,
+    },
+    otherCharges: {
+      type: DataTypes.DECIMAL(16, 2),
       allowNull: true,
     },
   },

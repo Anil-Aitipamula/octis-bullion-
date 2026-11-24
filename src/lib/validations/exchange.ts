@@ -13,6 +13,8 @@ const optionalDecimal = (label: string) =>
 export const ExchangeItemSchema = z.object({
   itemCode: z.string().optional(),
   itemName: z.string().optional(),
+  metalId: z.string().optional(),
+  purityId: z.string().optional(),
   grossWeight: z.string().min(1, "Gross weight is required").refine((value) => {
     const n = Number(value);
     return Number.isFinite(n) && n > 0;
@@ -21,6 +23,8 @@ export const ExchangeItemSchema = z.object({
   point: optionalDecimal("Point"),
   actualTouch: optionalDecimal("Actual touch"),
   fineWeight: optionalDecimal("Fine weight"),
+  applicableRate: optionalDecimal("Applicable rate"),
+  metalValue: optionalDecimal("Metal value"),
 });
 
 export const SaveExchangeSchema = z.object({

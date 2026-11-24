@@ -11,6 +11,7 @@ export interface RateBlockAttributes {
   blockedRatePerGram: number | string;
   totalBlockedAmount: number | string;
   advanceAmount: number | string;
+  fulfilledWeightGrams: number | string;
   validUntil: Date;
   status: "ACTIVE" | "FULFILLED" | "EXPIRED" | "CANCELLED";
   fulfilledSaleId?: string | null;
@@ -30,6 +31,7 @@ export type RateBlockCreationAttributes = Optional<
   | "id"
   | "totalBlockedAmount"
   | "advanceAmount"
+  | "fulfilledWeightGrams"
   | "status"
   | "fulfilledSaleId"
   | "notes"
@@ -50,6 +52,7 @@ export class RateBlock
   declare blockedRatePerGram: number | string;
   declare totalBlockedAmount: number | string;
   declare advanceAmount: number | string;
+  declare fulfilledWeightGrams: number | string;
   declare validUntil: Date;
   declare status: "ACTIVE" | "FULFILLED" | "EXPIRED" | "CANCELLED";
   declare fulfilledSaleId: string | null;
@@ -99,6 +102,7 @@ RateBlock.init(
       type: DataTypes.DECIMAL(16, 2),
       defaultValue: "0.00",
     },
+    fulfilledWeightGrams: { type: DataTypes.DECIMAL(14, 4), allowNull: false, defaultValue: "0.0000" },
     validUntil: {
       type: DataTypes.DATE,
       allowNull: false,

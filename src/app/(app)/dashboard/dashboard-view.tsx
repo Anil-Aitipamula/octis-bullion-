@@ -98,6 +98,31 @@ export function DashboardView({ snapshot }: { snapshot: DashboardSnapshot }) {
         />
       </section>
 
+      <section className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <Metric
+          label="Cash balance"
+          value={formatCurrency(snapshot.shopMoney.cash)}
+          detail="Last drawer count plus later posted cash. Not party outstanding."
+          href="/cash-closing"
+          tone="neutral"
+        />
+        <Metric
+          label="Bank balance"
+          value={formatCurrency(snapshot.shopMoney.bank)}
+          detail="Posted bank, UPI, cheque, RTGS and other modes together. Named bank accounts are not stored."
+          href="/payments"
+          tone="neutral"
+        />
+        <Metric
+          label="Cash and bank"
+          value={formatCurrency(snapshot.shopMoney.totalMoney)}
+          detail="Shop money only. Gold, silver, and party outstanding stay separate."
+          href="/payments"
+          tone="neutral"
+        />
+      </section>
+      {(snapshot.shopMoney.bankAccounts || []).length > 0 && <section className="rounded-xl border border-[var(--border-primary)] bg-[var(--bg-card)] p-4"><p className="text-xs font-semibold text-[var(--text-secondary)]">Bank accounts</p><div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{snapshot.shopMoney.bankAccounts!.map((account) => <div key={account.id} className="rounded-lg border border-[var(--border-primary)] px-3 py-2"><p className="text-xs font-medium text-[var(--text-primary)]">{account.accountName}</p><p className="text-[10px] text-[var(--text-muted)]">{account.bankName} · {account.accountReference}</p><p className="mt-1 font-mono text-sm font-bold">{formatCurrency(account.currentBalance)}</p></div>)}</div></section>}
+
       <section className="grid grid-cols-2 md:grid-cols-4 gap-2">
         <Shortcut href="/purchases" icon={<ShoppingCart className="w-4 h-4" />} label="Purchases" />
         <Shortcut href="/sales" icon={<TrendingDown className="w-4 h-4" />} label="Sales" />

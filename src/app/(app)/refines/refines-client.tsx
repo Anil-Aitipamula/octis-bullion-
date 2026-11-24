@@ -2,7 +2,8 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { saveRefineAction } from "@/lib/actions/refine-actions";
+import Decimal from "decimal.js";
+import { saveRefineAction, createRefinePLTransferAction, cancelRefinePLTransferAction } from "@/lib/actions/refine-actions";
 
 interface Party {
   id: string;
@@ -22,12 +23,18 @@ interface Suggestion {
   itemCode: string;
   itemName: string;
 }
+interface PurityOption { id: string; metalId: string; label: string; }
+interface TransferRow { id: string; transferDate: string; amount: string; destinationAccount: string; status: "PENDING_APPROVAL" | "CANCELLED"; reference: string; cancelReason: string; }
 
 interface RefineRow {
   id: string;
   voucherNumber: string;
   date: string;
   metalId: string;
+  inputMetalId: string;
+  outputMetalId: string;
+  inputPurityId: string;
+  outputPurityId: string;
   metalName: string;
   metalCode: string;
   counterpartyId: string;
@@ -42,16 +49,23 @@ interface RefineRow {
   actualTouch: string;
   actualFine: string;
   loss: string;
+  inputWeight: string;
+  refiningCharge: string;
+  reference: string;
+  notes: string;
+  plTransfers: TransferRow[];
 }
 
 export function RefinesClient({
   parties,
   metals,
+  purities,
   suggestions,
   entries,
 }: {
   parties: Party[];
   metals: MetalOption[];
+  purities: PurityOption[];
   suggestions: Suggestion[];
   entries: RefineRow[];
 }) {
@@ -78,6 +92,25 @@ export function RefinesClient({
   const [actualTouch, setActualTouch] = useState("");
   const [actualFine, setActualFine] = useState("");
   const [loss, setLoss] = useState("");
+  const [inputMetalId, setInputMetalId] = useState("");
+  const [outputMetalId, setOutputMetalId] = useState("");
+  const [inputPurityId, setInputPurityId] = useState("");
+  const [outputPurityId, setOutputPurityId] = useState("");
+  const [inputWeight, setInputWeight] = useState("");
+  const [refiningCharge, setRefiningCharge] = useState("");
+  const [reference, setReference] = useState("");
+  const [notes, setNotes] = useState("");
+  const [selectedTransfers, setSelectedTransfers] = useState<TransferRow[]>([]);
+  const [transferAmount, setTransferAmount] = useState("");
+  const [destinationAccount, setDestinationAccount] = useState("");
+  const [transferError, setTransferError] = useState("");
+  const [cancelTransferId, setCancelTransferId] = useState("");
+  const [cancelTransferReason, setCancelTransferReason] = useState("");
+
+  const fineDifference = useMemo(() => {
+    if (!outFine.trim() || !inFine.trim()) return null;
+    try { return new Decimal(outFine).minus(inFine).toFixed(4); } catch { return null; }
+  }, [outFine, inFine]);
 
   const visible = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -112,6 +145,9 @@ export function RefinesClient({
     setActualTouch("");
     setActualFine("");
     setLoss("");
+    setInputMetalId(metals[0]?.id || ""); setOutputMetalId(metals[0]?.id || "");
+    setInputPurityId(""); setOutputPurityId(""); setInputWeight(""); setRefiningCharge(""); setReference(""); setNotes("");
+    setSelectedTransfers([]); setTransferAmount(""); setDestinationAccount(""); setTransferError("");
     setError("");
     setOpen(true);
   }
@@ -133,6 +169,9 @@ export function RefinesClient({
     setActualTouch(entry.actualTouch);
     setActualFine(entry.actualFine);
     setLoss(entry.loss);
+    setInputMetalId(entry.inputMetalId); setOutputMetalId(entry.outputMetalId); setInputPurityId(entry.inputPurityId); setOutputPurityId(entry.outputPurityId);
+    setInputWeight(entry.inputWeight); setRefiningCharge(entry.refiningCharge); setReference(entry.reference); setNotes(entry.notes); setSelectedTransfers(entry.plTransfers);
+    setTransferAmount(""); setDestinationAccount(""); setTransferError("");
     setError("");
     setOpen(true);
   }
@@ -143,6 +182,7 @@ export function RefinesClient({
         voucherNumber,
         date,
         metalId,
+        inputMetalId: inputMetalId || undefined, outputMetalId: outputMetalId || undefined, inputPurityId: inputPurityId || undefined, outputPurityId: outputPurityId || undefined,
         counterpartyId: counterpartyId || undefined,
         partyName,
         contactNumber,
@@ -155,12 +195,24 @@ export function RefinesClient({
         actualTouch,
         actualFine,
         loss,
+        inputWeight, refiningCharge, reference, notes,
       });
       if (!result.success) {
         setError(result.error || "Save failed");
         return;
       }
       setOpen(false);
+      router.refresh();
+    });
+  }
+
+  function requestPLTransfer() {
+    if (!locked || !selectedTransfers) return;
+    const refine = entries.find((entry) => entry.voucherNumber === voucherNumber);
+    if (!refine) return;
+    startTransition(async () => {
+      const result = await createRefinePLTransferAction({ refineId: refine.id, transferDate: new Date().toISOString().slice(0, 10), amount: transferAmount, destinationAccount, reference, notes });
+      if (!result.success) { setTransferError(result.error || "P/L transfer request failed"); return; }
       router.refresh();
     });
   }
@@ -301,6 +353,12 @@ export function RefinesClient({
               <label><span className={labelClass}>Contact number</span>
                 <input disabled={locked} value={contactNumber} onChange={(event) => setContactNumber(event.target.value)} className={inputClass} />
               </label>
+              <label><span className={labelClass}>Reference</span>
+                <input disabled={locked} value={reference} onChange={(event) => setReference(event.target.value)} className={inputClass} />
+              </label>
+              <label><span className={labelClass}>Notes</span>
+                <textarea disabled={locked} value={notes} onChange={(event) => setNotes(event.target.value)} className={inputClass} />
+              </label>
             </section>
 
             <section className="space-y-3">
@@ -335,13 +393,26 @@ export function RefinesClient({
 
               <h3 className="text-sm font-bold pt-2">Refining details</h3>
               <div className="grid grid-cols-2 gap-2">
-                <Field label="Out weight" value={outWeight} setValue={setOutWeight} locked={locked} inputClass={inputClass} labelClass={labelClass} />
-                <Field label="Out fine" value={outFine} setValue={setOutFine} locked={locked} inputClass={inputClass} labelClass={labelClass} />
+                <SelectField label="Input metal" value={inputMetalId} setValue={setInputMetalId} disabled={locked} options={metals.map((metal) => [metal.id, metal.name])} inputClass={inputClass} labelClass={labelClass} />
+                <SelectField label="Input purity" value={inputPurityId} setValue={setInputPurityId} disabled={locked} options={purities.filter((purity) => purity.metalId === (inputMetalId || metalId)).map((purity) => [purity.id, purity.label])} inputClass={inputClass} labelClass={labelClass} />
+                <Field label="Input weight" value={inputWeight} setValue={setInputWeight} locked={locked} inputClass={inputClass} labelClass={labelClass} />
+                <Field label="Input fine (stored as In fine)" value={inFine} setValue={setInFine} locked={locked} inputClass={inputClass} labelClass={labelClass} />
+                <SelectField label="Output metal" value={outputMetalId} setValue={setOutputMetalId} disabled={locked} options={metals.map((metal) => [metal.id, metal.name])} inputClass={inputClass} labelClass={labelClass} />
+                <SelectField label="Output purity" value={outputPurityId} setValue={setOutputPurityId} disabled={locked} options={purities.filter((purity) => purity.metalId === (outputMetalId || metalId)).map((purity) => [purity.id, purity.label])} inputClass={inputClass} labelClass={labelClass} />
+                <Field label="Output weight (stored as Out weight)" value={outWeight} setValue={setOutWeight} locked={locked} inputClass={inputClass} labelClass={labelClass} />
+                <Field label="Output fine (stored as Out fine)" value={outFine} setValue={setOutFine} locked={locked} inputClass={inputClass} labelClass={labelClass} />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
                 <Field label="Touch" value={touch} setValue={setTouch} locked={locked} inputClass={inputClass} labelClass={labelClass} />
-                <Field label="In fine" value={inFine} setValue={setInFine} locked={locked} inputClass={inputClass} labelClass={labelClass} />
                 <Field label="Actual touch" value={actualTouch} setValue={setActualTouch} locked={locked} inputClass={inputClass} labelClass={labelClass} />
                 <Field label="Actual fine" value={actualFine} setValue={setActualFine} locked={locked} inputClass={inputClass} labelClass={labelClass} />
+                <Field label="Refining charge" value={refiningCharge} setValue={setRefiningCharge} locked={locked} inputClass={inputClass} labelClass={labelClass} />
               </div>
+              <section className="rounded-xl border border-[var(--border-primary)] p-3 space-y-1">
+                <p className="text-[10px] font-bold uppercase text-[var(--text-muted)]">Approval preview — not posted</p>
+                <p className="font-mono text-sm">Raw fine difference (Out Fine − In Fine): {fineDifference == null ? "—" : `${fineDifference} g`}</p>
+                <p className="text-[11px] text-[var(--text-secondary)]">This is a raw entered-value comparison only. Actual touch, actual fine, loss, charges, valuation, P/L, stock, outstanding, cash and bank remain uncalculated pending client approval.</p>
+              </section>
               <div className="rounded-xl border border-[#C59A58]/50 p-3">
                 <label><span className={labelClass}>Loss</span>
                   <input disabled={locked} value={loss} onChange={(event) => setLoss(event.target.value)} placeholder="Enter only if known" className={inputClass} />
@@ -358,6 +429,16 @@ export function RefinesClient({
             <div className="flex justify-end">
               <button type="submit" disabled={pending} className="px-4 py-2 rounded-xl text-sm font-semibold bg-[#4D2D20] text-white">Save</button>
             </div>
+          )}
+          {locked && (
+            <section className="border-t border-[var(--border-primary)] pt-4 space-y-3">
+              <div><h3 className="text-sm font-bold">P/L transfer history — non-posting</h3><p className="text-[11px] text-[var(--text-secondary)]">Bullion has no separate operational account ledger. These requests retain the approved amount and destination, but do not post funds or calculate P/L.</p></div>
+              {selectedTransfers.map((transfer) => <div key={transfer.id} className="flex flex-wrap items-center gap-3 rounded-lg border border-[var(--border-primary)] p-2 text-xs"><span className="font-mono">{transfer.transferDate.slice(0, 10)}</span><span>{transfer.destinationAccount}</span><span className="font-mono">₹{transfer.amount}</span><span>{transfer.status}</span>{transfer.status === "PENDING_APPROVAL" && <button type="button" className="font-semibold text-red-400" onClick={() => { setCancelTransferId(transfer.id); setCancelTransferReason(""); }}>Cancel request</button>}</div>)}
+              {selectedTransfers.length === 0 && <p className="text-xs text-[var(--text-muted)]">No P/L transfer request recorded.</p>}
+              {!selectedTransfers.some((transfer) => transfer.status === "PENDING_APPROVAL") && <div className="grid grid-cols-1 sm:grid-cols-3 gap-2"><Field label="Client-approved P/L amount" value={transferAmount} setValue={setTransferAmount} locked={false} inputClass={inputClass} labelClass={labelClass} /><Field label="Destination account" value={destinationAccount} setValue={setDestinationAccount} locked={false} inputClass={inputClass} labelClass={labelClass} /><div className="flex items-end"><button type="button" disabled={pending} onClick={requestPLTransfer} className="w-full px-3 py-2 rounded-xl text-xs font-bold border border-[var(--border-primary)]">Record non-posting request</button></div></div>}
+              {transferError && <p className="text-sm text-red-400">{transferError}</p>}
+              {cancelTransferId && <div className="flex flex-wrap gap-2"><input value={cancelTransferReason} onChange={(event) => setCancelTransferReason(event.target.value)} placeholder="Cancellation reason" className={inputClass} /><button type="button" className="px-3 py-2 text-xs font-bold text-red-400" onClick={() => startTransition(async () => { const result = await cancelRefinePLTransferAction({ transferId: cancelTransferId, reason: cancelTransferReason }); if (!result.success) setTransferError(result.error || "Cancel failed"); else { setCancelTransferId(""); router.refresh(); } })}>Confirm cancellation</button></div>}
+            </section>
           )}
         </form>
       )}
@@ -385,4 +466,8 @@ function Field({
       <input disabled={locked} value={value} onChange={(event) => setValue(event.target.value)} className={inputClass} />
     </label>
   );
+}
+
+function SelectField({ label, value, setValue, disabled, options, inputClass, labelClass }: { label: string; value: string; setValue: (value: string) => void; disabled: boolean; options: string[][]; inputClass: string; labelClass: string }) {
+  return <label><span className={labelClass}>{label}</span><select disabled={disabled} value={value} onChange={(event) => setValue(event.target.value)} className={inputClass}><option value="">Not selected</option>{options.map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select></label>;
 }

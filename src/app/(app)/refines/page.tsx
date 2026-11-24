@@ -51,12 +51,17 @@ export default async function RefinesPage() {
           serialNumber: party.serialNumber,
         }))}
         metals={metals.map((metal) => ({ id: metal.id, name: metal.name, code: metal.code }))}
+        purities={metals.flatMap((metal) => (metal.purities || []).map((purity) => ({ id: purity.id, metalId: metal.id, label: purity.label })))}
         suggestions={suggestions}
         entries={entries.map((entry) => ({
           id: entry.id,
           voucherNumber: entry.voucherNumber,
           date: new Date(entry.date).toISOString(),
           metalId: entry.metalId,
+          inputMetalId: entry.inputMetalId || "",
+          outputMetalId: entry.outputMetalId || "",
+          inputPurityId: entry.inputPurityId || "",
+          outputPurityId: entry.outputPurityId || "",
           metalName: entry.metal?.name || "",
           metalCode: entry.metal?.code || "",
           counterpartyId: entry.counterpartyId || "",
@@ -71,6 +76,11 @@ export default async function RefinesPage() {
           actualTouch: entry.actualTouch != null ? String(entry.actualTouch) : "",
           actualFine: entry.actualFine != null ? String(entry.actualFine) : "",
           loss: entry.loss != null ? String(entry.loss) : "",
+          inputWeight: entry.inputWeight != null ? String(entry.inputWeight) : "",
+          refiningCharge: entry.refiningCharge != null ? String(entry.refiningCharge) : "",
+          reference: entry.reference || "",
+          notes: entry.notes || "",
+          plTransfers: (entry.plTransfers || []).map((transfer) => ({ id: transfer.id, transferDate: new Date(transfer.transferDate).toISOString(), amount: String(transfer.amount), destinationAccount: transfer.destinationAccount, status: transfer.status, reference: transfer.reference || "", cancelReason: transfer.cancelReason || "" })),
         }))}
       />
     </div>

@@ -96,6 +96,62 @@ describe("exchange vouchers", () => {
     await expect(postExchange(testUser.id, "ADMIN", saved.id)).rejects.toThrow(/cannot be posted/);
   });
 
+  it("stores item metal, purity, and rate without treating either value preview as a posted amount", async () => {
+    const saved = await saveExchange(testUser.id, "ADMIN", {
+      voucherNumber: `EX-I-${Date.now()}`,
+      date: new Date(),
+      metalId: gold.id,
+      purityId: goldPurity.id,
+      counterpartyId: party.id,
+      partyName: party.name,
+      mode: "EXCHANGE",
+      items: [{
+        itemCode: "MIXED",
+        itemName: "Captured per item",
+        metalId: silver.id,
+        purityId: silverPurity.id,
+        grossWeight: "4.5000",
+        touch: "88.0000",
+        point: "0.2500",
+        actualTouch: "87.7500",
+        fineWeight: "3.9488",
+        applicableRate: "95.5000",
+      }],
+    });
+    ids.push(saved.id);
+    const item = saved.items?.[0];
+    expect(item?.metalId).toBe(silver.id);
+    expect(item?.purityId).toBe(silverPurity.id);
+    expect(new Decimal(item?.applicableRate || 0).toFixed(4)).toBe("95.5000");
+    expect(item?.metalValue).toBeNull();
+    await postExchange(testUser.id, "ADMIN", saved.id);
+    expect(await StockMovement.count({ where: { exchangeId: saved.id } })).toBe(0);
+  });
+
+  it("posts each item to its own metal and purity bucket", async () => {
+    const saved = await saveExchange(testUser.id, "ADMIN", {
+      voucherNumber: `EX-M-${Date.now()}`,
+      date: new Date(),
+      metalId: gold.id,
+      purityId: goldPurity.id,
+      partyName: party.name,
+      mode: "PURCHASE",
+      items: [
+        { itemName: "Gold", metalId: gold.id, purityId: goldPurity.id, grossWeight: "1.0000" },
+        { itemName: "Silver", metalId: silver.id, purityId: silverPurity.id, grossWeight: "2.0000" },
+      ],
+    });
+    ids.push(saved.id);
+    await postExchange(testUser.id, "ADMIN", saved.id);
+    const movements = await StockMovement.findAll({ where: { exchangeId: saved.id }, order: [["weightGrams", "ASC"]] });
+    expect(movements).toHaveLength(2);
+    expect(movements.map((movement) => `${movement.metalId}:${movement.purityId}:${new Decimal(movement.weightGrams).toFixed(4)}`).sort())
+      .toEqual([
+        `${gold.id}:${goldPurity.id}:1.0000`,
+        `${silver.id}:${silverPurity.id}:2.0000`,
+      ].sort());
+  });
+
   it("posts and reverses one gross movement per item for purchase and sell", async () => {
     const purchase = await saveExchange(testUser.id, "ADMIN", {
       voucherNumber: `EX-P-${Date.now()}`,

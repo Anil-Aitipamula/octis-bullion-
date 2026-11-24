@@ -11,7 +11,9 @@ export default defineConfig({
     include: ["tests/**/*.test.ts", "src/**/*.test.ts"],
     globalSetup: ["./tests/global-setup.ts"],
     setupFiles: ["./tests/env-setup.ts", "./tests/vitest-setup.ts"],
-    maxWorkers: 2,
+    // Tests share one isolated MySQL ledger. Run files serially so a stock
+    // assertion cannot observe another file's simultaneous ledger movement.
+    maxWorkers: 1,
     env: {
       DATABASE_URL: testDatabaseUrl,
       MYSQL_DATABASE: "bullion_test_db",

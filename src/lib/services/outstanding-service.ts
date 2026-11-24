@@ -10,9 +10,9 @@ import {
   PartySettlement,
 } from "../db";
 import { ensureSaleItemSchema } from "@/lib/db/ensure-sale-item";
-import { cashDebitCredit, singleSignFromRawNet } from "@/lib/outstanding-sign";
+import { cashDebitCredit, openingInRange, singleSignFromRawNet } from "@/lib/outstanding-sign";
 
-export { rawCashNet, singleSignFromRawNet, sumOutstanding, cashDebitCredit } from "@/lib/outstanding-sign";
+export { rawCashNet, singleSignFromRawNet, sumOutstanding, cashDebitCredit, openingInRange } from "@/lib/outstanding-sign";
 
 /**
  * Outstanding Master uses the existing party formulas.
@@ -27,13 +27,15 @@ export { rawCashNet, singleSignFromRawNet, sumOutstanding, cashDebitCredit } fro
  *   Exchange and refine are not part of that formula.
  *   Settlement cash is already a posted payment, so it is not counted again.
  *
- * The screen shows one sign. A debit is negative, which is BAKI
- * (receivable by the shop). A positive figure is JAMA (payable to the party).
- * The stored formulas are not changed; only this display sign is applied.
+ * The cash screen shows one net. Positive is Debit: the party owes the business.
+ * Negative is Credit: the business owes the party.
+ * Opening debit and opening credit are included in that net. They do not change
+ * posted invoice amounts. Shop cash and shop bank are not added to it.
  *
- * A date window limits which posted documents enter those same formulas.
- * It does not create an opening balance. Party opening debit and credit
- * stay on the party record and are not posted here. Bank is not split out.
+ * A date window limits which posted documents enter the formula. Opening
+ * amounts are included when their date falls in that window. An undated
+ * opening is included only on the all-dates balance.
+ * Metal grams keep their existing display sign and are not converted to rupees.
  */
 
 export type OutstandingBook = "GOLD" | "SILVER" | "CASH";
@@ -124,6 +126,9 @@ export interface OutstandingSources {
     phone?: string | null;
     type: "SUPPLIER" | "CUSTOMER" | "BOTH";
     isActive: boolean;
+    openingDebit?: string | number | null;
+    openingCredit?: string | number | null;
+    openingBalanceDate?: string | Date | null;
   }>;
   metals: MetalRef[];
   sales: SaleSource[];
@@ -262,6 +267,19 @@ export function buildOutstandingRows(source: OutstandingSources): OutstandingRow
         });
       });
 
+    const openingDebit = new Decimal(party.openingDebit || 0);
+    const openingCredit = new Decimal(party.openingCredit || 0);
+    if (!openingDebit.isZero() || !openingCredit.isZero()) {
+      lines.push({
+        id: `opening-${party.id}`,
+        date: isoDate(party.openingBalanceDate || "1970-01-01"),
+        book: "CASH",
+        reference: "Opening",
+        detail: "Party opening balance",
+        amount: openingDebit.minus(openingCredit).toFixed(2),
+      });
+    }
+
     const gold = singleSignFromRawNet(goldRaw);
     const silver = singleSignFromRawNet(silverRaw);
     const cashSides = cashDebitCredit({
@@ -269,6 +287,8 @@ export function buildOutstandingRows(source: OutstandingSources): OutstandingRow
       purchases: purchaseAmount,
       received,
       paid,
+      openingDebit,
+      openingCredit,
     });
     const cash = cashSides.balance;
     const hasBalance = !gold.isZero() || !silver.isZero() || !cash.isZero() || lines.length > 0;
@@ -338,13 +358,19 @@ export async function listOutstandingMaster(
     dateFrom: filters.dateFrom || null,
     dateTo: filters.dateTo || null,
     rows: buildOutstandingRows({
-      parties: parties.map((party) => ({
-        id: party.id,
-        name: party.name,
-        phone: party.phone,
-        type: party.type,
-        isActive: party.isActive,
-      })),
+      parties: parties.map((party) => {
+        const opening = openingInRange(party, filters);
+        return {
+          id: party.id,
+          name: party.name,
+          phone: party.phone,
+          type: party.type,
+          isActive: party.isActive,
+          openingDebit: opening.debit.toFixed(2),
+          openingCredit: opening.credit.toFixed(2),
+          openingBalanceDate: party.openingBalanceDate,
+        };
+      }),
       metals: metals.map((metal) => ({ id: metal.id, type: metal.type })),
       sales: sales.map((sale) => {
         const withItems = sale as Sale & {

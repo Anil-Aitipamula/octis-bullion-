@@ -69,11 +69,15 @@ export default async function ExchangesPage() {
           items: (entry.items || []).map((item) => ({
             itemCode: item.itemCode || "",
             itemName: item.itemName || "",
+            metalId: item.metalId || "",
+            purityId: item.purityId || "",
             grossWeight: String(item.grossWeight),
             touch: item.touch != null ? String(item.touch) : "",
             point: item.point != null ? String(item.point) : "",
             actualTouch: item.actualTouch != null ? String(item.actualTouch) : "",
             fineWeight: item.fineWeight != null ? String(item.fineWeight) : "",
+            applicableRate: item.applicableRate != null ? String(item.applicableRate) : "",
+            metalValue: item.metalValue != null ? String(item.metalValue) : "",
           })),
         }))}
       />

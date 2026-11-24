@@ -32,6 +32,7 @@ import {
   FlaskConical,
   BookOpen,
   Layers,
+  Landmark,
 } from "lucide-react";
 import { authClient } from "@/lib/auth/auth-client";
 import { useTheme } from "@/components/theme-provider";
@@ -251,6 +252,7 @@ export function Sidebar({ user }: SidebarProps) {
     { label: "Rates Desk", href: "/rates", icon: TrendingUp },
     { label: "Bookings", href: "/rate-blocks", icon: BookmarkCheck },
     { label: "Payments", href: "/payments", icon: Wallet },
+    { label: "Bank Accounts", href: "/bank-accounts", icon: Landmark },
     { label: "Outstanding", href: "/outstanding", icon: BookOpen },
     { label: "Dual Settlement", href: "/settlements", icon: Scale },
     { label: "Drawer Closing", href: "/cash-closing", icon: Lock },

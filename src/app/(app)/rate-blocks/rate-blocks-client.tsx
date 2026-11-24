@@ -33,6 +33,8 @@ interface SerializedBlock {
   blockedRatePerGram: string;
   totalBlockedAmount: string;
   advanceAmount: string;
+  fulfilledWeightGrams: string;
+  fulfillments: Array<{ saleId: string; fulfilledWeightGrams: string; status: "ACTIVE" | "REVERSED"; invoiceNumber: string }>;
   validUntil: string;
   status: "ACTIVE" | "FULFILLED" | "EXPIRED" | "CANCELLED";
   fulfilledSaleId: string | null;
@@ -389,7 +391,7 @@ export function RateBlocksClient({
                         <span className="text-muted-foreground">({block.purity?.label || "—"})</span>
                       </td>
                       <td className="py-3 px-4 text-right font-mono font-medium">
-                        {parseFloat(block.blockedWeightGrams).toFixed(3)}
+                        <div>{parseFloat(block.blockedWeightGrams).toFixed(3)} g</div><div className="text-[10px] text-muted-foreground">Done {parseFloat(block.fulfilledWeightGrams).toFixed(3)} · Left {(parseFloat(block.blockedWeightGrams)-parseFloat(block.fulfilledWeightGrams)).toFixed(3)}</div>
                       </td>
                       <td className="py-3 px-4 text-right font-mono font-semibold text-foreground">
                         ₹{parseFloat(block.blockedRatePerGram).toFixed(2)}
@@ -441,6 +443,7 @@ export function RateBlocksClient({
                         )}
                       </td>
                       <td className="py-3 px-4 text-right">
+                        {block.fulfillments.length > 0 && <div className="mb-1 text-[10px] text-muted-foreground">{block.fulfillments.map(f => `${f.invoiceNumber} ${f.fulfilledWeightGrams}g ${f.status === "REVERSED" ? "(reversed)" : ""}`).join(" · ")}</div>}
                         {block.status === "ACTIVE" && (
                           <div className="flex items-center justify-end gap-1.5">
                             <button

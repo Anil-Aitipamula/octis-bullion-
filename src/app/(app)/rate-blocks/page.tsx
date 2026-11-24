@@ -28,6 +28,8 @@ export default async function RateBlocksPage() {
     blockedRatePerGram: b.blockedRatePerGram.toString(),
     totalBlockedAmount: b.totalBlockedAmount.toString(),
     advanceAmount: b.advanceAmount ? b.advanceAmount.toString() : "0.00",
+    fulfilledWeightGrams: String(b.fulfilledWeightGrams || 0),
+    fulfillments: (b.fulfillments || []).map((f: any) => ({ saleId: f.saleId, fulfilledWeightGrams: String(f.fulfilledWeightGrams), status: f.status, invoiceNumber: f.sale?.invoiceNumber || "Sale" })),
     validUntil: new Date(b.validUntil).toISOString(),
     status: b.status,
     fulfilledSaleId: b.fulfilledSaleId,

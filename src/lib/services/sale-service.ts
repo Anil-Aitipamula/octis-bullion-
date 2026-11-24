@@ -20,11 +20,14 @@ import { Op } from "sequelize";
 import {
   Sale,
   SaleItem,
+  SaleRateHistory,
   StockMovement,
   Metal,
   Purity,
   Counterparty,
   User,
+  RateBlock,
+  RateBlockFulfillment,
   runTransaction,
 } from "@/lib/db";
 import { ensureSaleItemSchema } from "@/lib/db/ensure-sale-item";
@@ -49,6 +52,9 @@ export interface SaleItemInput {
   ratePerGram?: string;
   makingCharge?: string;
   bookingRatePerGram?: string;
+  origin?: string;
+  discountAmount?: string;
+  otherCharges?: string;
 }
 
 export interface CreateSaleInput {
@@ -88,6 +94,9 @@ interface PreparedLine {
   total: Decimal;
   making: Decimal | null;
   bookingRate: Decimal | null;
+  origin: string | null;
+  discountAmount: Decimal | null;
+  otherCharges: Decimal | null;
 }
 
 export function metalLinesFromSale(sale: {
@@ -145,6 +154,8 @@ function prepareLines(input: CreateSaleInput, isUnfixed: boolean): PreparedLine[
     const booking = line.bookingRatePerGram != null && line.bookingRatePerGram.trim() !== ""
       ? new Decimal(line.bookingRatePerGram)
       : null;
+    const discount = optionalStoredAmount(line.discountAmount, "Discount");
+    const charges = optionalStoredAmount(line.otherCharges, "Other charges");
     return {
       itemCode: line.itemCode?.trim() || null,
       itemName: line.itemName?.trim() || null,
@@ -155,8 +166,18 @@ function prepareLines(input: CreateSaleInput, isUnfixed: boolean): PreparedLine[
       total: weight.times(rate).toDecimalPlaces(2),
       making,
       bookingRate: booking,
+      origin: line.origin?.trim() || null,
+      discountAmount: discount,
+      otherCharges: charges,
     };
   });
+}
+
+function optionalStoredAmount(value: string | undefined, label: string): Decimal | null {
+  if (value == null || value.trim() === "") return null;
+  const amount = new Decimal(value);
+  if (amount.isNegative()) throw new Error(`${label} cannot be negative.`);
+  return amount.toDecimalPlaces(2);
 }
 
 function headerFromLines(lines: PreparedLine[]) {
@@ -240,6 +261,9 @@ export async function createSale(
         totalAmount: line.total.toFixed(2),
         makingCharge: line.making ? line.making.toFixed(2) : null,
         bookingRatePerGram: line.bookingRate ? line.bookingRate.toFixed(4) : null,
+        origin: line.origin,
+        discountAmount: line.discountAmount ? line.discountAmount.toFixed(2) : null,
+        otherCharges: line.otherCharges ? line.otherCharges.toFixed(2) : null,
       })),
       { transaction: t }
     );
@@ -433,6 +457,15 @@ export async function cancelSale(
         { transaction: t }
       );
     }
+    const fulfillments = await RateBlockFulfillment.findAll({ where: { saleId: sale.id, status: "ACTIVE" }, transaction: t, lock: t.LOCK.UPDATE });
+    for (const fulfillment of fulfillments) {
+      const block = await RateBlock.findByPk(fulfillment.rateBlockId, { transaction: t, lock: t.LOCK.UPDATE });
+      if (!block) continue;
+      block.fulfilledWeightGrams = new Decimal(block.fulfilledWeightGrams).minus(fulfillment.fulfilledWeightGrams).toFixed(4);
+      block.status = "ACTIVE";
+      await block.save({ transaction: t });
+      await fulfillment.update({ status: "REVERSED", reversedAt: new Date() }, { transaction: t });
+    }
 
     // 3. Audit
     await writeAudit(t, {
@@ -543,13 +576,35 @@ export async function fixSaleRate(
     }
 
     const weight = new Decimal(items[0] ? items[0].weightGrams : sale.weightGrams);
+    const previousTotal = new Decimal(items[0] ? items[0].totalAmount : sale.totalAmount);
     const newTotal = weight.times(rate).toDecimalPlaces(2);
-    const oldRate = sale.ratePerGram;
+    const oldRate = new Decimal(items[0] ? items[0].ratePerGram : sale.ratePerGram);
+    const provisional = sale.provisionalRate != null && String(sale.provisionalRate) !== ""
+      ? new Decimal(sale.provisionalRate)
+      : oldRate;
+
+    await SaleRateHistory.create(
+      {
+        saleId: sale.id,
+        lineNumber: items[0]?.lineNumber || 1,
+        previousRatePerGram: oldRate.toFixed(4),
+        previousTotalAmount: previousTotal.toFixed(2),
+        newRatePerGram: rate.toFixed(4),
+        newTotalAmount: newTotal.toFixed(2),
+        provisionalRate: provisional.toFixed(4),
+        fixingNotes: fixingNotes?.trim() || null,
+        actorId,
+      },
+      { transaction: t }
+    );
 
     if (items[0]) {
       items[0].ratePerGram = rate.toString();
       items[0].totalAmount = newTotal.toString();
       await items[0].save({ transaction: t });
+    }
+    if (sale.provisionalRate == null || String(sale.provisionalRate) === "") {
+      sale.provisionalRate = oldRate.toString();
     }
 
     sale.ratePerGram = rate.toString();
@@ -568,7 +623,7 @@ export async function fixSaleRate(
       saleId: sale.id,
       metalId: sale.metalId,
       purityId: sale.purityId,
-      prevState: { rateStatus: "UNFIXED", ratePerGram: oldRate },
+      prevState: { rateStatus: "UNFIXED", ratePerGram: oldRate.toString(), totalAmount: previousTotal.toString() },
       nextState: { rateStatus: "FIXED", ratePerGram: rate.toString(), totalAmount: newTotal.toString() },
       description: `Rate fixed for sale ${sale.invoiceNumber} @ ₹${rate.toFixed(2)}/g. Final Amount: ₹${newTotal.toFixed(2)}`,
     });

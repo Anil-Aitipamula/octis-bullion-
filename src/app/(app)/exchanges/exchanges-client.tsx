@@ -37,11 +37,15 @@ interface MetalOption {
 interface ItemRow {
   itemCode: string;
   itemName: string;
+  metalId: string;
+  purityId: string;
   grossWeight: string;
   touch: string;
   point: string;
   actualTouch: string;
   fineWeight: string;
+  applicableRate: string;
+  metalValue: string;
 }
 
 interface ExchangeRow {
@@ -77,11 +81,15 @@ interface ExchangeRow {
 const emptyItem = (): ItemRow => ({
   itemCode: "",
   itemName: "",
+  metalId: "",
+  purityId: "",
   grossWeight: "",
   touch: "",
   point: "",
   actualTouch: "",
   fineWeight: "",
+  applicableRate: "",
+  metalValue: "",
 });
 
 function sumField(rows: ItemRow[], field: "grossWeight" | "fineWeight") {
@@ -141,6 +149,13 @@ export function ExchangesClient({
   const grossTotal = useMemo(() => sumField(items, "grossWeight"), [items]);
   const fineTotal = useMemo(() => sumField(items, "fineWeight"), [items]);
   const fineEntered = items.some((row) => row.fineWeight.trim() !== "");
+  const previewRows = items.length > 0 ? items : (draft.grossWeight.trim() ? [draft] : []);
+  const valuationPreview = useMemo(() => previewRows.reduce((result, row) => {
+    const rate = new Decimal(row.applicableRate || 0);
+    result.gross = result.gross.plus(new Decimal(row.grossWeight || 0).times(rate));
+    if (row.fineWeight.trim()) result.fine = result.fine.plus(new Decimal(row.fineWeight).times(rate));
+    return result;
+  }, { gross: new Decimal(0), fine: new Decimal(0) }), [previewRows]);
 
   function resetForm() {
     const today = new Date().toISOString().slice(0, 10);
@@ -257,11 +272,15 @@ export function ExchangesClient({
       items: rows.map((row) => ({
         itemCode: row.itemCode,
         itemName: row.itemName,
+        metalId: row.metalId || metalId,
+        purityId: row.purityId || purityId,
         grossWeight: row.grossWeight,
         touch: row.touch,
         point: row.point,
         actualTouch: row.actualTouch,
         fineWeight: row.fineWeight,
+        applicableRate: row.applicableRate,
+        metalValue: row.metalValue,
       })),
     };
   }
@@ -454,6 +473,17 @@ export function ExchangesClient({
               <div className="rounded-xl border border-[var(--border-primary)] p-3 space-y-2">
                 <h3 className="text-sm font-bold">Item entry</h3>
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                  <label><span className={labelClass}>Item metal</span>
+                    <select disabled={locked} value={draft.metalId || metalId} onChange={(event) => setDraft({ ...draft, metalId: event.target.value, purityId: "" })} className={inputClass}>
+                      {metals.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+                    </select>
+                  </label>
+                  <label><span className={labelClass}>Item purity</span>
+                    <select disabled={locked} value={draft.purityId || purityId} onChange={(event) => setDraft({ ...draft, purityId: event.target.value })} className={inputClass}>
+                      <option value="">Not selected</option>
+                      {(metals.find((option) => option.id === (draft.metalId || metalId))?.purities || []).map((purity) => <option key={purity.id} value={purity.id}>{purity.label}</option>)}
+                    </select>
+                  </label>
                   {([
                     ["itemCode", "Item code"],
                     ["itemName", "Item name"],
@@ -462,13 +492,14 @@ export function ExchangesClient({
                     ["point", "Point"],
                     ["actualTouch", "Actual touch"],
                     ["fineWeight", "Fine weight"],
+                    ["applicableRate", "Applicable rate"],
                   ] as const).map(([key, label]) => (
                     <label key={key}><span className={labelClass}>{label}</span>
                       <input disabled={locked} value={draft[key]} onChange={(event) => setDraft({ ...draft, [key]: event.target.value })} className={inputClass} />
                     </label>
                   ))}
                 </div>
-                <p className="text-[11px] text-[var(--text-muted)]">Actual touch and fine weight are stored as entered. They are not calculated from touch or point.</p>
+                <p className="text-[11px] text-[var(--text-muted)]">Actual touch and fine weight are stored as entered. They are not calculated from touch or point. Rate is stored per item.</p>
                 {!locked && (
                   <button type="button" onClick={addOrUpdateItem} className="px-3 py-1.5 rounded-lg text-xs font-bold border border-[var(--border-primary)]">
                     {editIndex == null ? "Add item" : "Update item"}
@@ -480,11 +511,14 @@ export function ExchangesClient({
                       <tr>
                         <th className="py-1 pr-2">Code</th>
                         <th className="py-1 pr-2">Name</th>
+                        <th className="py-1 pr-2">Metal / purity</th>
                         <th className="py-1 pr-2 text-right">Gross</th>
                         <th className="py-1 pr-2 text-right">Touch</th>
                         <th className="py-1 pr-2 text-right">Point</th>
                         <th className="py-1 pr-2 text-right">Actual</th>
                         <th className="py-1 pr-2 text-right">Fine</th>
+                        <th className="py-1 pr-2 text-right">Rate</th>
+                        <th className="py-1 pr-2 text-right">Value preview</th>
                         <th className="py-1"></th>
                       </tr>
                     </thead>
@@ -493,11 +527,18 @@ export function ExchangesClient({
                         <tr key={`${row.itemCode}-${index}`} className="border-t border-[var(--border-primary)]">
                           <td className="py-1 pr-2">{row.itemCode || "—"}</td>
                           <td className="py-1 pr-2">{row.itemName || "—"}</td>
+                          <td className="py-1 pr-2">{metals.find((option) => option.id === (row.metalId || metalId))?.name || "—"} / {(metals.find((option) => option.id === (row.metalId || metalId))?.purities || []).find((purity) => purity.id === (row.purityId || purityId))?.label || "—"}</td>
                           <td className="py-1 pr-2 text-right font-mono">{row.grossWeight}</td>
                           <td className="py-1 pr-2 text-right font-mono">{row.touch || "—"}</td>
                           <td className="py-1 pr-2 text-right font-mono">{row.point || "—"}</td>
                           <td className="py-1 pr-2 text-right font-mono">{row.actualTouch || "—"}</td>
                           <td className="py-1 pr-2 text-right font-mono">{row.fineWeight || "—"}</td>
+                          <td className="py-1 pr-2 text-right font-mono">{row.applicableRate || "—"}</td>
+                          <td className="py-1 pr-2 text-right font-mono">
+                            {row.applicableRate && row.grossWeight
+                              ? `${formatCurrency(new Decimal(row.grossWeight).times(row.applicableRate).toFixed(2))}${row.fineWeight ? ` / ${formatCurrency(new Decimal(row.fineWeight).times(row.applicableRate).toFixed(2))}` : "—"}`
+                              : "—"}
+                          </td>
                           <td className="py-1 text-right">
                             {!locked && (
                               <>
@@ -546,12 +587,11 @@ export function ExchangesClient({
               </div>
 
               <section className="rounded-xl border border-[var(--border-primary)] p-3 space-y-2">
-                <h3 className="text-sm font-bold">Fine weight adjustment</h3>
-                <p className="text-[11px] text-[var(--text-muted)]">Ex. fine weight</p>
-                <p className="font-mono font-bold">{fineEntered ? `${fineTotal.toFixed(4)} g` : "—"}</p>
-                <p className="text-[11px] text-[var(--text-secondary)]">
-                  JAMA / BAKI is not calculated. The reference does not establish how this fine weight changes the party balance.
-                </p>
+                <h3 className="text-sm font-bold">Approval preview — not posted</h3>
+                <p className="text-[11px] text-[var(--text-muted)]">Actual touch / fine weight are stored inputs. Formula approval is pending.</p>
+                <p className="font-mono text-xs">Gross × item rate: {formatCurrency(valuationPreview.gross.toFixed(2))}</p>
+                <p className="font-mono text-xs">Fine × item rate: {fineEntered ? formatCurrency(valuationPreview.fine.toFixed(2)) : "—"}</p>
+                <p className="text-[11px] text-[var(--text-secondary)]">These alternatives are previews only. Neither becomes metal value, JAMA/BAKI, outstanding, or a receipt until the client approves the basis, discounts, charges, and receipt treatment.</p>
               </section>
 
               {mode === "PURCHASE" && (
@@ -589,7 +629,7 @@ export function ExchangesClient({
                 <p className="text-[11px] text-[var(--text-muted)]">Exchange mode records the items and does not move vault stock.</p>
               )}
               {mode !== "EXCHANGE" && (
-                <p className="text-[11px] text-[var(--text-muted)]">Posting moves gross grams for every item into the selected purity. A purity is required before post.</p>
+                <p className="text-[11px] text-[var(--text-muted)]">Posting moves gross grams per item into its selected purity (legacy rows use the voucher purity). A purity is required before post.</p>
               )}
             </div>
           </div>

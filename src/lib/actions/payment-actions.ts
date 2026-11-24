@@ -12,6 +12,7 @@ import {
 import { CreatePaymentSchema, CancelPaymentSchema } from "@/lib/validations/payment";
 import { sanitizeErrorMessage } from "@/lib/utils/errors";
 import { serializeForClient } from "@/lib/utils/serialize";
+import { saveBankAccount, listBankAccounts, bankLedgerForAccount } from "@/lib/services/bank-account-service";
 
 export async function createPaymentAction(formData: unknown) {
   try {
@@ -23,6 +24,7 @@ export async function createPaymentAction(formData: unknown) {
       counterpartyId: parsed.counterpartyId,
       amount: parsed.amount,
       paymentMode: parsed.paymentMode,
+      bankAccountId: parsed.bankAccountId,
       date: parsed.date,
       referenceNumber: parsed.referenceNumber,
       linkedPurchaseId: parsed.linkedPurchaseId,
@@ -40,6 +42,13 @@ export async function createPaymentAction(formData: unknown) {
     return { success: false, error: sanitizeErrorMessage(err, "Failed to record payment") };
   }
 }
+
+export async function saveBankAccountAction(formData: { id?: string; accountName: string; bankName: string; accountReference: string; openingBalance: string; isActive: boolean }) {
+  try { await requireAdmin(); const account = await saveBankAccount(formData); revalidatePath("/payments"); revalidatePath("/dashboard"); return { success: true, data: serializeForClient(account) }; }
+  catch (err) { return { success: false, error: sanitizeErrorMessage(err, "Failed to save bank account") }; }
+}
+export async function listBankAccountsAction() { try { await requireUser(); return { success: true, data: serializeForClient(await listBankAccounts(true)) }; } catch (err) { return { success: false, error: sanitizeErrorMessage(err, "Failed to load bank accounts") }; } }
+export async function getBankLedgerAction(bankAccountId: string) { try { await requireUser(); return { success: true, data: serializeForClient(await bankLedgerForAccount(bankAccountId)) }; } catch (err) { return { success: false, error: sanitizeErrorMessage(err, "Failed to load bank ledger") }; } }
 
 export async function cancelPaymentAction(formData: unknown) {
   try {

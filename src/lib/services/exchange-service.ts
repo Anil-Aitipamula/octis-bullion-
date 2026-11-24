@@ -37,11 +37,15 @@ import type { ExchangeMode, ExchangeEntryAttributes } from "@/lib/db/models/Exch
 export interface ExchangeLineInput {
   itemCode?: string;
   itemName?: string;
+  metalId?: string;
+  purityId?: string;
   grossWeight: string;
   touch?: string;
   point?: string;
   actualTouch?: string;
   fineWeight?: string;
+  applicableRate?: string;
+  metalValue?: string;
 }
 
 export interface SaveExchangeInput {
@@ -75,6 +79,10 @@ interface PreparedLine {
   point: Decimal | null;
   actualTouch: Decimal | null;
   fine: Decimal | null;
+  metalId: string | null;
+  purityId: string | null;
+  applicableRate: Decimal | null;
+  metalValue: Decimal | null;
 }
 
 function optionalDecimal(value: string | undefined, scale: number, label: string) {
@@ -97,6 +105,10 @@ function prepareLines(items: ExchangeLineInput[]): PreparedLine[] {
       point: optionalDecimal(item.point, 4, "Point"),
       actualTouch: optionalDecimal(item.actualTouch, 4, "Actual touch"),
       fine: optionalDecimal(item.fineWeight, 4, "Fine weight"),
+      metalId: item.metalId?.trim() || null,
+      purityId: item.purityId?.trim() || null,
+      applicableRate: optionalDecimal(item.applicableRate, 4, "Applicable rate"),
+      metalValue: optionalDecimal(item.metalValue, 2, "Metal value"),
     };
   });
 }
@@ -162,6 +174,10 @@ export async function saveExchange(actorId: string, _actorRole: Role, input: Sav
   return runTransaction(async (t) => {
     await assertMetalActive(t, input.metalId);
     if (input.purityId) await assertPurityActive(t, input.purityId, input.metalId);
+    for (const line of lines) {
+      if (line.metalId) await assertMetalActive(t, line.metalId);
+      if (line.purityId) await assertPurityActive(t, line.purityId, line.metalId || input.metalId);
+    }
 
     const values = {
       voucherNumber: input.voucherNumber.trim(),
@@ -200,11 +216,15 @@ export async function saveExchange(actorId: string, _actorRole: Role, input: Sav
         lineNumber: index + 1,
         itemCode: line.itemCode,
         itemName: line.itemName,
+        metalId: line.metalId,
+        purityId: line.purityId,
         grossWeight: line.gross.toFixed(4),
         touch: line.touch ? line.touch.toFixed(4) : null,
         point: line.point ? line.point.toFixed(4) : null,
         actualTouch: line.actualTouch ? line.actualTouch.toFixed(4) : null,
         fineWeight: line.fine ? line.fine.toFixed(4) : null,
+        applicableRate: line.applicableRate ? line.applicableRate.toFixed(4) : null,
+        metalValue: line.metalValue ? line.metalValue.toFixed(2) : null,
       })),
       { transaction: t }
     );
@@ -248,21 +268,30 @@ export async function postExchange(actorId: string, _actorRole: Role, exchangeId
     if (existing > 0) throw new Error("This exchange already has stock movements.");
 
     if (entry.mode === "PURCHASE" || entry.mode === "SELL") {
-      if (!entry.purityId) {
-        throw new Error("Select a purity before posting. Stock is kept by metal and purity.");
+      const buckets = new Map<string, Decimal>();
+      for (const item of items) {
+        const metalId = item.metalId || entry.metalId;
+        const purityId = item.purityId || entry.purityId;
+        if (!purityId) throw new Error("Select a purity for every item before posting. Stock is kept by metal and purity.");
+        await assertMetalActive(t, metalId);
+        await assertPurityActive(t, purityId, metalId);
+        if (entry.mode === "SELL") {
+          const key = `${metalId}:${purityId}`;
+          buckets.set(key, (buckets.get(key) || new Decimal(0)).plus(item.grossWeight.toString()));
+        }
       }
-      await assertMetalActive(t, entry.metalId);
-      await assertPurityActive(t, entry.purityId, entry.metalId);
-      if (entry.mode === "SELL") {
-        const required = items.reduce((sum, item) => sum.plus(item.grossWeight.toString()), new Decimal(0));
-        await assertSufficientStock(t, entry.metalId, entry.purityId, required);
+      if (entry.mode === "SELL") for (const [key, required] of buckets) {
+        const [metalId, purityId] = key.split(":");
+        await assertSufficientStock(t, metalId, purityId, required);
       }
       for (const item of items) {
         const gross = new Decimal(item.grossWeight.toString());
+        const metalId = item.metalId || entry.metalId;
+        const purityId = item.purityId || entry.purityId!;
         await StockMovement.create(
           {
-            metalId: entry.metalId,
-            purityId: entry.purityId,
+            metalId,
+            purityId,
             movementType: entry.mode === "PURCHASE" ? "EXCHANGE_RECEIPT" : "EXCHANGE_ISSUE",
             weightGrams: entry.mode === "PURCHASE" ? gross.toFixed(4) : gross.negated().toFixed(4),
             exchangeId: entry.id,

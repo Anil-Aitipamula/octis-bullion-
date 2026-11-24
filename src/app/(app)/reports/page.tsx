@@ -118,6 +118,8 @@ export default async function ReportsHubPage() {
       accent: "#7A5035",
       role: "STAFF",
     },
+    { title: "Making Charges History", description: "Posted sale-line making values, retained as entered without an assumed formula.", href: "/reports/making-history", icon: History, accent: "#7A5035", role: "STAFF" },
+    { title: "Repeat Customers", description: "Parties with posted purchase, sale and exchange activity, ordered by frequency.", href: "/reports/repeat-customers", icon: UserCheck, accent: "#8B5CF6", role: "STAFF" },
     {
       title: "Current Stock Report",
       description:

@@ -1,14 +1,15 @@
 import "dotenv/config";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import Decimal from "decimal.js";
-import { sequelize, Counterparty, User, Metal, RefineEntry, StockMovement } from "../../src/lib/db";
-import { saveRefine, listRefines } from "../../src/lib/services/refine-service";
+import { sequelize, Counterparty, User, Metal, Purity, RefineEntry, RefinePLTransfer, StockMovement, Payment } from "../../src/lib/db";
+import { saveRefine, listRefines, createRefinePLTransfer, cancelRefinePLTransfer } from "../../src/lib/services/refine-service";
 
 describe("refine master", () => {
   let testUser: User;
   let party: Counterparty;
   let gold: Metal;
   let silver: Metal;
+  let goldPurity: Purity;
   const ids: string[] = [];
 
   beforeAll(async () => {
@@ -16,6 +17,7 @@ describe("refine master", () => {
     testUser = (await User.findOne({ where: { role: "ADMIN" } }))!;
     gold = (await Metal.findOne({ where: { code: "GOLD" } }))!;
     silver = (await Metal.findOne({ where: { code: "SILVER" } }))!;
+    goldPurity = (await Purity.findOne({ where: { metalId: gold.id } }))!;
     party = await Counterparty.create({
       name: `Refine Party ${Date.now()}`,
       type: "BOTH",
@@ -25,7 +27,10 @@ describe("refine master", () => {
   });
 
   afterAll(async () => {
-    if (ids.length > 0) await RefineEntry.destroy({ where: { id: ids } });
+    if (ids.length > 0) {
+      await RefinePLTransfer.destroy({ where: { refineId: ids } });
+      await RefineEntry.destroy({ where: { id: ids } });
+    }
     await Counterparty.destroy({ where: { id: party.id } });
   });
 
@@ -46,6 +51,14 @@ describe("refine master", () => {
       actualTouch: "90.0000",
       actualFine: "8.8000",
       loss: "0.4000",
+      inputMetalId: gold.id,
+      outputMetalId: gold.id,
+      inputPurityId: goldPurity.id,
+      outputPurityId: goldPurity.id,
+      inputWeight: "10.2500",
+      refiningCharge: "125.50",
+      reference: "REF-CLIENT-01",
+      notes: "Stored without posting",
     });
     ids.push(saved.id);
     expect(new Decimal(saved.outWeight).toFixed(4)).toBe("10.0000");
@@ -56,6 +69,10 @@ describe("refine master", () => {
     expect(new Decimal(saved.actualFine || 0).toFixed(4)).toBe("8.8000");
     expect(new Decimal(saved.loss || 0).toFixed(4)).toBe("0.4000");
     expect(new Decimal(saved.loss || 0).equals(new Decimal(saved.outWeight).minus(saved.inFine))).toBe(false);
+    expect(saved.inputMetalId).toBe(gold.id);
+    expect(new Decimal(saved.inputWeight || 0).toFixed(4)).toBe("10.2500");
+    expect(new Decimal(saved.refiningCharge || 0).toFixed(2)).toBe("125.50");
+    expect(saved.reference).toBe("REF-CLIENT-01");
     expect(new Decimal(saved.actualTouch || 0).equals(saved.touch)).toBe(false);
     expect(await StockMovement.count({ where: { reference: saved.voucherNumber } })).toBe(0);
 
@@ -82,5 +99,32 @@ describe("refine master", () => {
     const reopened = found.find((row) => row.id === saved.id)!;
     expect(reopened.contactNumber).toBe("9111111111");
     expect(new Decimal(reopened.actualFine || 0).toFixed(4)).toBe("8.8000");
+  });
+
+  it("keeps P/L transfer requests non-posting, historically reversible, and duplicate-safe", async () => {
+    const refine = await saveRefine(testUser.id, "ADMIN", {
+      voucherNumber: `RF-PL-${Date.now()}`, date: new Date(), metalId: gold.id, partyName: party.name,
+      outWeight: "5", outFine: "4.5", touch: "90", inFine: "4.4",
+    });
+    ids.push(refine.id);
+    const [stockBefore, paymentsBefore] = await Promise.all([
+      StockMovement.count({ where: { reference: refine.voucherNumber } }),
+      Payment.count({ where: { referenceNumber: "APPROVED-MANUAL" } }),
+    ]);
+    const transfer = await createRefinePLTransfer(testUser.id, "ADMIN", {
+      refineId: refine.id, transferDate: new Date(), amount: "450.25", destinationAccount: "Refining P/L holding", reference: "APPROVED-MANUAL",
+    });
+    expect(transfer.status).toBe("PENDING_APPROVAL");
+    expect(await StockMovement.count({ where: { reference: refine.voucherNumber } })).toBe(stockBefore);
+    expect(await Payment.count({ where: { referenceNumber: "APPROVED-MANUAL" } })).toBe(paymentsBefore);
+    await expect(createRefinePLTransfer(testUser.id, "ADMIN", {
+      refineId: refine.id, transferDate: new Date(), amount: "451", destinationAccount: "Other",
+    })).rejects.toThrow(/already exists/);
+    await cancelRefinePLTransfer(testUser.id, "ADMIN", transfer.id, "Approval withdrawn");
+    const historical = await RefinePLTransfer.findByPk(transfer.id);
+    expect(historical?.status).toBe("CANCELLED");
+    expect(historical?.cancelReason).toBe("Approval withdrawn");
+    expect(await StockMovement.count({ where: { reference: refine.voucherNumber } })).toBe(stockBefore);
+    expect(await Payment.count({ where: { referenceNumber: "APPROVED-MANUAL" } })).toBe(paymentsBefore);
   });
 });

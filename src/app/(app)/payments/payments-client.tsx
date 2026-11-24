@@ -46,6 +46,8 @@ interface PaymentItem {
   date: string;
   amount: string;
   paymentMode: string;
+  bankAccountId: string | null;
+  bankAccount: { id: string; accountName: string; bankName: string; accountReference: string } | null;
   referenceNumber: string | null;
   linkedPurchaseId: string | null;
   linkedSaleId: string | null;
@@ -70,6 +72,13 @@ interface PaymentsClientProps {
     name: string;
     role: string;
   };
+  bankAccounts: Array<{ id: string; accountName: string; bankName: string; accountReference: string; currentBalance: string }>;
+  prefill?: {
+    partyId: string;
+    saleId: string;
+    amount: string;
+    mode: string;
+  } | null;
 }
 
 export function PaymentsClient({
@@ -78,6 +87,8 @@ export function PaymentsClient({
   purchases,
   sales,
   currentUser,
+  bankAccounts,
+  prefill = null,
 }: PaymentsClientProps) {
   const router = useRouter();
   const [payments, setPayments] = useState<PaymentItem[]>(initialPayments);
@@ -95,11 +106,23 @@ export function PaymentsClient({
   const [counterpartyId, setCounterpartyId] = useState("");
   const [amount, setAmount] = useState("");
   const [paymentMode, setPaymentMode] = useState<"CASH" | "BANK_TRANSFER" | "UPI" | "CHEQUE" | "RTGS_NEFT" | "OTHER">("CASH");
+  const [bankAccountId, setBankAccountId] = useState("");
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [referenceNumber, setReferenceNumber] = useState("");
   const [linkedPurchaseId, setLinkedPurchaseId] = useState("");
   const [linkedSaleId, setLinkedSaleId] = useState("");
   const [notes, setNotes] = useState("");
+  useEffect(() => {
+    if (!prefill) return;
+    const modes = ["CASH", "BANK_TRANSFER", "UPI", "CHEQUE", "RTGS_NEFT", "OTHER"] as const;
+    setFormType("PAYMENT_RECEIVED");
+    setCounterpartyId(prefill.partyId);
+    setLinkedSaleId(prefill.saleId);
+    setAmount(prefill.amount);
+    setPaymentMode(modes.includes(prefill.mode as (typeof modes)[number]) ? prefill.mode as (typeof modes)[number] : "BANK_TRANSFER");
+    setShowCreateModal(true);
+  }, [prefill]);
+
   const [denoms, setDenoms] = useState<{ [key: string]: number }>({
     500: 0,
     200: 0,
@@ -222,6 +245,7 @@ export function PaymentsClient({
       );
       return;
     }
+    if (["BANK_TRANSFER", "UPI", "CHEQUE", "RTGS_NEFT"].includes(paymentMode) && !bankAccountId) { setErrorMsg("Select the bank account used for this payment."); return; }
 
     startTransition(async () => {
       const payload: any = {
@@ -229,6 +253,7 @@ export function PaymentsClient({
         counterpartyId,
         amount: amountNum,
         paymentMode,
+        bankAccountId: bankAccountId || null,
         date,
         referenceNumber: referenceNumber.trim() || null,
         linkedPurchaseId: linkedPurchaseId || null,
@@ -299,6 +324,7 @@ export function PaymentsClient({
   const resetForm = () => {
     setCounterpartyId("");
     setAmount("");
+    setBankAccountId("");
     setReferenceNumber("");
     setLinkedPurchaseId("");
     setLinkedSaleId("");
@@ -595,6 +621,7 @@ export function PaymentsClient({
                           Ref: {p.referenceNumber}
                         </div>
                       )}
+                      {p.bankAccount && <div className="text-[10px] text-[var(--text-muted)] mt-0.5">{p.bankAccount.accountName}</div>}
                     </td>
                     <td className="py-3 px-4">
                       {p.purchase ? (
@@ -800,7 +827,7 @@ export function PaymentsClient({
                   <label className="font-semibold text-[var(--text-secondary)]">Payment Mode *</label>
                   <select
                     value={paymentMode}
-                    onChange={(e) => setPaymentMode(e.target.value as any)}
+                    onChange={(e) => { setPaymentMode(e.target.value as any); setBankAccountId(""); }}
                     className="w-full px-3 py-2 rounded-xl bg-black/25 border border-[var(--border-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[#C59A58]"
                   >
                     <option value="CASH">Cash at Counter</option>
@@ -810,6 +837,7 @@ export function PaymentsClient({
                     <option value="RTGS_NEFT">RTGS / NEFT</option>
                     <option value="OTHER">Other</option>
                   </select>
+                  {paymentMode === "OTHER" && <p className="text-[10px] text-[var(--text-muted)]">External/unallocated: does not change a bank balance.</p>}
                 </div>
 
                 <div className="space-y-1">
@@ -825,6 +853,8 @@ export function PaymentsClient({
                   />
                 </div>
               </div>
+
+              {["BANK_TRANSFER", "UPI", "CHEQUE", "RTGS_NEFT"].includes(paymentMode) && <div className="space-y-1"><label className="font-semibold text-[var(--text-secondary)]">Bank account *</label><select value={bankAccountId} onChange={(e) => setBankAccountId(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-black/25 border border-[var(--border-primary)] text-[var(--text-primary)]"><option value="">-- Select account --</option>{bankAccounts.map((account) => <option key={account.id} value={account.id}>{account.accountName} · {account.bankName} ({account.accountReference})</option>)}</select><p className="text-[10px] text-[var(--text-muted)]">Transfer, UPI, cheque and RTGS/NEFT use the selected account.</p></div>}
 
               {/* Cash Denominations (Requirement 9 & 10) */}
               {paymentMode === "CASH" && (

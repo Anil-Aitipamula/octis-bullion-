@@ -19,6 +19,7 @@ import {
 import { listPendingInvoiceSales } from "@/lib/services/sale-service";
 import { ensureExchangeSchema } from "@/lib/db/ensure-exchange";
 import { ensureRefineSchema } from "@/lib/db/ensure-refine";
+import { getShopMoneyBalances } from "@/lib/services/shop-money-service";
 import { getStockBalancesInOneRead, listStockMovements } from "@/lib/services/stock-service";
 
 export interface DashboardFilters {
@@ -69,6 +70,12 @@ export interface DashboardSnapshot {
   };
   receiptsAmount: string;
   paymentsAmount: string;
+  shopMoney: {
+    cash: string;
+    bank: string;
+    totalMoney: string;
+    bankAccounts?: Array<{ id: string; accountName: string; bankName: string; accountReference: string; currentBalance: string }>;
+  };
   outstanding: {
     receivable: string;
     payable: string;
@@ -183,6 +190,7 @@ export async function getDashboardSnapshot(filters: DashboardFilters = {}): Prom
     recentExchanges,
     recentRefines,
     movements,
+    shopMoney,
   ] = await Promise.all([
     getStockBalancesInOneRead(),
     getPurchaseRegisterReport(reportFilters),
@@ -240,6 +248,7 @@ export async function getDashboardSnapshot(filters: DashboardFilters = {}): Prom
       limit: 5,
     }),
     listStockMovements({ limit: 6 }),
+    getShopMoneyBalances(),
   ]);
 
   const stock = sumStockByMetal(positions);
@@ -279,6 +288,12 @@ export async function getDashboardSnapshot(filters: DashboardFilters = {}): Prom
     },
     receiptsAmount: new Decimal(receipts || 0).toFixed(2),
     paymentsAmount: new Decimal(paymentsMade || 0).toFixed(2),
+    shopMoney: {
+      cash: shopMoney.cash,
+      bank: shopMoney.bank,
+      totalMoney: shopMoney.totalMoney,
+      bankAccounts: shopMoney.bankAccounts,
+    },
     outstanding: {
       receivable: debitCredit.totals.debit,
       payable: debitCredit.totals.credit,
@@ -363,6 +378,7 @@ function emptySnapshot(dateFrom: string | null, dateTo: string | null): Dashboar
     sales: { amount: "0.00", postedCount: 0, weightGrams: "0.0000", thisMonthAmount: null, thisMonthCount: null },
     receiptsAmount: "0.00",
     paymentsAmount: "0.00",
+    shopMoney: { cash: "0.00", bank: "0.00", totalMoney: "0.00", bankAccounts: [] },
     outstanding: { receivable: "0.00", payable: "0.00", balance: "0.00" },
     pendingInvoices: 0,
     activeParties: 0,

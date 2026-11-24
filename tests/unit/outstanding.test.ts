@@ -8,7 +8,7 @@ import {
   listOutstandingMaster,
   type OutstandingSources,
 } from "../../src/lib/services/outstanding-service";
-import { cashDebitCredit, rawCashNet, singleSignFromRawNet, sumOutstanding } from "../../src/lib/outstanding-sign";
+import { cashDebitCredit, openingInRange, rawCashNet, sumOutstanding } from "../../src/lib/outstanding-sign";
 
 const gold = { id: "gold", type: "GOLD" as const };
 const silver = { id: "silver", type: "SILVER" as const };
@@ -39,8 +39,22 @@ describe("Debit Credit cash sides", () => {
     const sides = cashDebitCredit(input);
     expect(sides.debit.toFixed(2)).toBe("900.00");
     expect(sides.credit.toFixed(2)).toBe("300.00");
-    expect(sides.balance.toFixed(2)).toBe(singleSignFromRawNet(rawCashNet(input)).toFixed(2));
-    expect(sides.balance.toFixed(2)).toBe("-600.00");
+    expect(sides.balance.toFixed(2)).toBe(rawCashNet(input).toFixed(2));
+    expect(sides.balance.toFixed(2)).toBe("600.00");
+  });
+
+  it("adds opening debit to what the party owes and opening credit to what the business owes", () => {
+    const sides = cashDebitCredit({
+      sales: new Decimal("1000"),
+      purchases: new Decimal("500"),
+      received: new Decimal("100"),
+      paid: new Decimal("200"),
+      openingDebit: new Decimal("50"),
+      openingCredit: new Decimal("20"),
+    });
+    expect(sides.debit.toFixed(2)).toBe("950.00");
+    expect(sides.credit.toFixed(2)).toBe("320.00");
+    expect(sides.balance.toFixed(2)).toBe("630.00");
   });
 });
 
@@ -69,17 +83,47 @@ describe("Outstanding Master single sign", () => {
     }));
 
     expect(rows).toHaveLength(1);
-    expect(rows[0].cash).toBe("-900.00");
+    expect(rows[0].cash).toBe("900.00");
     expect(rows[0].cashDebit).toBe("900.00");
     expect(rows[0].cashCredit).toBe("0.00");
     expect(rows[0].gold).toBe("-2.0000");
     expect(rows[0].silver).toBe("0.0000");
-    expect(singleSignFromRawNet(rawCashNet({
+    expect(rawCashNet({
       sales: new Decimal(1000),
       purchases: new Decimal(0),
       received: new Decimal(100),
       paid: new Decimal(0),
-    })).toFixed(2)).toBe("-900.00");
+    }).toFixed(2)).toBe("900.00");
+  });
+
+  it("includes a party opening balance without changing the sale amount", () => {
+    const rows = buildOutstandingRows(sources({
+      parties: [{
+        ...party("buyer", "Buyer"),
+        openingDebit: "40.00",
+        openingCredit: "10.00",
+        openingBalanceDate: "2026-01-01",
+      }],
+      sales: [{
+        id: "s1",
+        counterpartyId: "buyer",
+        invoiceNumber: "SAL-1",
+        date: "2026-11-01",
+        totalAmount: "1000.00",
+        metalId: "gold",
+        weightGrams: "2.0000",
+      }],
+    }));
+    expect(rows[0].cashDebit).toBe("1040.00");
+    expect(rows[0].cashCredit).toBe("10.00");
+    expect(rows[0].cash).toBe("1030.00");
+    expect(rows[0].lines.some((line) => line.reference === "Opening")).toBe(true);
+    const outside = openingInRange(
+      { openingDebit: "40", openingCredit: "10", openingBalanceDate: "2026-01-01" },
+      { dateFrom: "2026-11-01", dateTo: "2026-11-30" }
+    );
+    expect(outside.debit.toFixed(2)).toBe("0.00");
+    expect(outside.credit.toFixed(2)).toBe("0.00");
   });
 
   it("shows a purchase balance as JAMA and does not count a party twice", () => {
@@ -115,13 +159,13 @@ describe("Outstanding Master single sign", () => {
 
     const supplier = rows.find((row) => row.id === "supplier");
     const buyer = rows.find((row) => row.id === "buyer");
-    expect(supplier?.cash).toBe("300.00");
+    expect(supplier?.cash).toBe("-300.00");
     expect(supplier?.cashDebit).toBe("0.00");
     expect(supplier?.cashCredit).toBe("300.00");
     expect(supplier?.silver).toBe("1.0000");
     expect(buyer?.gold).toBe("0.5000");
     const totals = sumOutstanding(rows);
-    expect(totals.cash).toBe("300.00");
+    expect(totals.cash).toBe("-300.00");
     expect(totals.silver).toBe("1.0000");
     expect(totals.gold).toBe("0.5000");
   });
@@ -169,8 +213,8 @@ describe("Outstanding Master posted payments", () => {
     const live = await getPartyOutstanding(customer.id);
     const listed = await listOutstandingMaster();
     const row = listed.rows.find((entry) => entry.id === customer.id);
-    expect(row?.cash).toBe(singleSignFromRawNet(live.netOutstanding).toFixed(2));
-    expect(row?.cash).toBe("150.00");
+    expect(row?.cash).toBe(live.netOutstanding.toFixed(2));
+    expect(row?.cash).toBe("-150.00");
 
     const outside = await listOutstandingMaster({ dateFrom: "2026-07-01", dateTo: "2026-07-02" });
     expect(outside.rows.find((entry) => entry.id === customer.id)?.cash).toBe("0.00");

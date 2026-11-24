@@ -60,11 +60,15 @@ export function ensureExchangeSchema() {
           lineNumber INT NOT NULL,
           itemCode VARCHAR(100) NULL,
           itemName VARCHAR(191) NULL,
+          metalId VARCHAR(191) NULL,
+          purityId VARCHAR(191) NULL,
           grossWeight DECIMAL(14,4) NOT NULL,
           touch DECIMAL(12,4) NULL,
           point DECIMAL(12,4) NULL,
           actualTouch DECIMAL(12,4) NULL,
           fineWeight DECIMAL(14,4) NULL,
+          applicableRate DECIMAL(12,4) NULL,
+          metalValue DECIMAL(16,2) NULL,
           createdAt DATETIME NOT NULL,
           updatedAt DATETIME NOT NULL,
           PRIMARY KEY (id),
@@ -72,6 +76,19 @@ export function ensureExchangeSchema() {
           CONSTRAINT exchange_item_entry_fk FOREIGN KEY (exchangeId) REFERENCES exchange_entry (id) ON DELETE CASCADE
         )
       `);
+      for (const [column, definition] of [
+        ["metalId", "VARCHAR(191) NULL"],
+        ["purityId", "VARCHAR(191) NULL"],
+        ["applicableRate", "DECIMAL(12,4) NULL"],
+        ["metalValue", "DECIMAL(16,2) NULL"],
+      ]) {
+        const [rows] = await sequelize.query(
+          `SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'exchange_item' AND COLUMN_NAME = '${column}'`
+        );
+        if (Number((rows as { n: number }[])[0]?.n || 0) === 0) {
+          await sequelize.query(`ALTER TABLE exchange_item ADD COLUMN ${column} ${definition}`);
+        }
+      }
 
       const [typeRows] = await sequelize.query(
         `SELECT COLUMN_TYPE AS columnType
