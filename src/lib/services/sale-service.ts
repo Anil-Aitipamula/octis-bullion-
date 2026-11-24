@@ -387,7 +387,7 @@ export async function postSale(
       include: [
         { model: Metal, as: "metal" },
         { model: Purity, as: "purity" },
-        { model: SaleItem, as: "items", include: itemInclude },
+        { model: SaleItem, as: "items", attributes: { exclude: ["origin", "discountAmount", "otherCharges"] }, include: itemInclude },
       ],
       transaction: t,
     });
@@ -497,7 +497,7 @@ export async function getSale(id: string) {
       { model: Purity, as: "purity" },
       { model: Counterparty, as: "counterparty" },
       { model: User, as: "createdBy" },
-      { model: SaleItem, as: "items", include: itemInclude },
+      { model: SaleItem, as: "items", attributes: { exclude: ["origin", "discountAmount", "otherCharges"] }, include: itemInclude },
     ],
   });
   if (!sale) throw new Error(`Sale ${id} not found.`);
@@ -521,7 +521,7 @@ export async function listSales(opts?: {
       { model: Counterparty, as: "counterparty" },
       { model: User, as: "createdBy", attributes: ["id", "name", "email"] },
       { model: User, as: "fixedBy", attributes: ["id", "name", "email"] },
-      { model: SaleItem, as: "items", include: itemInclude },
+      { model: SaleItem, as: "items", attributes: { exclude: ["origin", "discountAmount", "otherCharges"] }, include: itemInclude },
     ],
     order: [["date", "DESC"]],
   });
