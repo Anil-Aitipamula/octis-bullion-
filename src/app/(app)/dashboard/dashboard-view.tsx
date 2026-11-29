@@ -12,6 +12,7 @@ import {
 import { outstandingMeaning } from "@/lib/outstanding-sign";
 import { formatCurrency, formatDate, formatGrams } from "@/lib/utils/helpers";
 import type { DashboardActivityRow, DashboardSnapshot } from "@/lib/services/dashboard-service";
+import { BalanceLookup } from "./balance-lookup";
 
 function datedHref(href: string, snapshot: DashboardSnapshot) {
   const params = new URLSearchParams();
@@ -21,7 +22,7 @@ function datedHref(href: string, snapshot: DashboardSnapshot) {
   return query ? `${href}?${query}` : href;
 }
 
-export function DashboardView({ snapshot }: { snapshot: DashboardSnapshot }) {
+export function DashboardView({ snapshot, parties }: { snapshot: DashboardSnapshot; parties: Array<{ id: string; name: string; phone: string | null }> }) {
   const rangeLabel = snapshot.dateFrom || snapshot.dateTo
     ? `${snapshot.dateFrom || "Start"} to ${snapshot.dateTo || "Today"}`
     : "All posted documents";
@@ -122,6 +123,14 @@ export function DashboardView({ snapshot }: { snapshot: DashboardSnapshot }) {
         />
       </section>
       {(snapshot.shopMoney.bankAccounts || []).length > 0 && <section className="rounded-xl border border-[var(--border-primary)] bg-[var(--bg-card)] p-4"><p className="text-xs font-semibold text-[var(--text-secondary)]">Bank accounts</p><div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{snapshot.shopMoney.bankAccounts!.map((account) => <div key={account.id} className="rounded-lg border border-[var(--border-primary)] px-3 py-2"><p className="text-xs font-medium text-[var(--text-primary)]">{account.accountName}</p><p className="text-[10px] text-[var(--text-muted)]">{account.bankName} · {account.accountReference}</p><p className="mt-1 font-mono text-sm font-bold">{formatCurrency(account.currentBalance)}</p></div>)}</div></section>}
+
+      <section className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <Metric label="Exchange fine" value={formatGrams(snapshot.activity.exchangeFine)} detail={`${snapshot.activity.exchangeCount} posted exchanges`} href="/exchanges" tone="gold" />
+        <Metric label="Sale bookings" value={String(snapshot.activity.bookingSaleCount)} detail="Not cancelled" href="/rate-blocks" tone="neutral" />
+        <Metric label="Purchase bookings" value={String(snapshot.activity.bookingPurchaseCount)} detail="Not cancelled. Delivery does not create a purchase." href="/rate-blocks" tone="neutral" />
+        <Metric label="Refine documents" value={String(snapshot.activity.refineCount)} detail="In the selected dates" href="/refines" tone="silver" />
+      </section>
+      <BalanceLookup parties={parties} />
 
       <section className="grid grid-cols-2 md:grid-cols-4 gap-2">
         <Shortcut href="/purchases" icon={<ShoppingCart className="w-4 h-4" />} label="Purchases" />

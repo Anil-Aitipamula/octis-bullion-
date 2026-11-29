@@ -23,6 +23,7 @@ export class Metal extends Model<MetalAttributes, MetalCreationAttributes> imple
   declare name: string;
   declare type: "GOLD" | "SILVER";
   declare isActive: boolean;
+  declare purities?: import("./Purity").Purity[];
   declare readonly createdAt: Date;
   declare readonly updatedAt: Date;
 }

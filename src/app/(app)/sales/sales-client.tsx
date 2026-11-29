@@ -69,6 +69,10 @@ interface DraftLine {
   origin: string;
   discountAmount: string;
   otherCharges: string;
+  quantity: string;
+  unit: string;
+  calculatedWeight: string;
+  tdsAmount: string;
 }
 
 interface SaleRow {
@@ -668,6 +672,10 @@ function NewSaleModal({
   const [origin, setOrigin] = useState("");
   const [discountAmount, setDiscountAmount] = useState("");
   const [otherCharges, setOtherCharges] = useState("");
+  const [quantity, setQuantity] = useState("");
+  const [unit, setUnit] = useState("pc");
+  const [calculatedWeight, setCalculatedWeight] = useState("");
+  const [tdsAmount, setTdsAmount] = useState("");
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [lines, setLines] = useState<DraftLine[]>(() => {
     if (!prefillRateBlock?.weight && !prefillRateBlock?.rate) return [];
@@ -686,6 +694,10 @@ function NewSaleModal({
       origin: "",
       discountAmount: "",
       otherCharges: "",
+      quantity: "",
+      unit: "pc",
+      calculatedWeight: "",
+      tdsAmount: "",
     }];
   });
   const [partyPosition, setPartyPosition] = useState<{
@@ -792,6 +804,10 @@ function NewSaleModal({
     origin,
     discountAmount,
     otherCharges,
+    quantity,
+    unit,
+    calculatedWeight,
+    tdsAmount,
   });
 
   const lineAmount = (line: DraftLine) => {
@@ -831,6 +847,10 @@ function NewSaleModal({
     setOrigin("");
     setDiscountAmount("");
     setOtherCharges("");
+    setQuantity("");
+    setUnit("pc");
+    setCalculatedWeight("");
+    setTdsAmount("");
     setEditingIndex(null);
   };
 
@@ -931,6 +951,10 @@ function NewSaleModal({
         origin: line.origin.trim() || undefined,
         discountAmount: line.discountAmount.trim() || undefined,
         otherCharges: line.otherCharges.trim() || undefined,
+        quantity: line.quantity.trim() || undefined,
+        unit: line.unit.trim() || undefined,
+        calculatedWeight: line.calculatedWeight.trim() || undefined,
+        tdsAmount: line.tdsAmount.trim() || undefined,
       })),
     };
 
@@ -1190,6 +1214,10 @@ function NewSaleModal({
                               setOrigin(line.origin);
                               setDiscountAmount(line.discountAmount);
                               setOtherCharges(line.otherCharges);
+                              setQuantity(line.quantity);
+                              setUnit(line.unit || "pc");
+                              setCalculatedWeight(line.calculatedWeight);
+                              setTdsAmount(line.tdsAmount);
                             }}>Edit</button>
                             <button type="button" className="font-semibold text-red-500" onClick={() => {
                               setLines((current) => current.filter((_, lineIndex) => lineIndex !== index));
@@ -1397,8 +1425,26 @@ function NewSaleModal({
               <input type="text" value={otherCharges} onChange={(e) => setOtherCharges(e.target.value)} placeholder="Stored. Not added yet" className="w-full px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-primary)] text-[var(--text-primary)] font-mono" />
             </div>
           </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div>
+              <label className="block mb-1 font-semibold text-[var(--text-secondary)]">Quantity</label>
+              <input type="text" value={quantity} onChange={(e) => setQuantity(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-primary)] text-[var(--text-primary)] font-mono" />
+            </div>
+            <div>
+              <label className="block mb-1 font-semibold text-[var(--text-secondary)]">Unit</label>
+              <input type="text" value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="pc, g" className="w-full px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-primary)] text-[var(--text-primary)]" />
+            </div>
+            <div>
+              <label className="block mb-1 font-semibold text-[var(--text-secondary)]">Calculated weight (g)</label>
+              <input type="text" value={calculatedWeight} onChange={(e) => setCalculatedWeight(e.target.value)} placeholder="Stored. Does not replace sale weight" className="w-full px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-primary)] text-[var(--text-primary)] font-mono" />
+            </div>
+            <div>
+              <label className="block mb-1 font-semibold text-[var(--text-secondary)]">TDS (₹)</label>
+              <input type="text" value={tdsAmount} onChange={(e) => setTdsAmount(e.target.value)} placeholder="Stored. Not deducted" className="w-full px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-primary)] text-[var(--text-primary)] font-mono" />
+            </div>
+          </div>
           <p className="text-[11px] text-[var(--text-muted)]">
-            The invoice total is weight × shop rate. Making, discount, and other charges are kept on the item and are not applied until the client approves those formulas.
+            The invoice total is weight × shop rate. Making, discount, other charges, and TDS are stored and are not applied. GST and TCS are not on the invoice. Calculated weight does not replace the weight used for stock.
           </p>
 
           <div className="flex justify-end">

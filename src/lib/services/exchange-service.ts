@@ -1,23 +1,18 @@
 /**
  * Exchange vouchers are stored separately from purchase and sale invoices.
  *
- * Actual touch and fine weight are stored as entered. This application has no
- * function that derives them from touch and point.
+ * Actual touch and fine weight are stored as entered. Nothing derives actual
+ * touch or fine weight from touch and point.
  *
- * Purchase and sell amounts are not calculated. The existing invoice formula
- * (weight × rate) belongs to purchase and sale invoices, and the reference does
- * not establish that it applies to fine weight, discount, charges, or receipt.
- *
- * Stock, when posted:
- * - EXCHANGE mode writes no vault movement. The reference does not say which
- *   metal enters or leaves.
- * - PURCHASE mode writes one positive EXCHANGE_RECEIPT per item, in gross grams,
- *   into the selected purity bucket. The vault ledger is kept in gross grams.
- * - SELL mode writes one negative EXCHANGE_ISSUE per item after the existing
- *   stock check. Cancellation writes the opposite movement for each line.
+ * Posted stock uses the entered fine weight, in the item's metal and purity.
+ * Exchange and purchase modes receive that fine weight. Sell mode issues it.
+ * A cash receipt or payment entered on the voucher is posted as its own cash
+ * payment so party outstanding moves by that amount. Making, discount, and
+ * charges stay on the voucher and are not turned into a second amount.
  */
 
 import Decimal from "decimal.js";
+import { Op, type Transaction } from "sequelize";
 import {
   ExchangeEntry,
   ExchangeItem,
@@ -25,6 +20,8 @@ import {
   Purity,
   Counterparty,
   StockMovement,
+  Payment,
+  sequelize,
   runTransaction,
 } from "@/lib/db";
 import { ensureExchangeSchema } from "@/lib/db/ensure-exchange";
@@ -244,6 +241,53 @@ export async function saveExchange(actorId: string, _actorRole: Role, input: Sav
   });
 }
 
+function postedFineWeight(item: ExchangeItem) {
+  if (item.fineWeight == null || String(item.fineWeight).trim() === "") {
+    throw new Error(`Line ${item.lineNumber} needs a fine weight before posting. Actual touch is stored as entered and is not calculated.`);
+  }
+  const fine = new Decimal(item.fineWeight.toString());
+  if (fine.lessThanOrEqualTo(0)) throw new Error(`Line ${item.lineNumber} fine weight must be positive.`);
+  return fine;
+}
+
+async function nextPaymentNumber(type: "PAYMENT_MADE" | "PAYMENT_RECEIVED", t: Transaction) {
+  const prefix = type === "PAYMENT_RECEIVED" ? "REC" : "PAY";
+  const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+  const count = await Payment.count({
+    where: { paymentNumber: { [Op.like]: `${prefix}-${dateStr}-%` } },
+    transaction: t,
+  });
+  return `${prefix}-${dateStr}-${String(count + 1).padStart(4, "0")}`;
+}
+
+async function postExchangeCash(t: Transaction, entry: ExchangeEntry, actorId: string) {
+  if (!entry.counterpartyId) return;
+  const legs: Array<{ type: "PAYMENT_MADE" | "PAYMENT_RECEIVED"; amount: Decimal }> = [];
+  const paid = new Decimal(entry.purchaseReceipt || 0);
+  const received = new Decimal(entry.sellReceipt || 0);
+  if ((entry.mode === "PURCHASE" || entry.mode === "EXCHANGE") && paid.greaterThan(0)) {
+    legs.push({ type: "PAYMENT_MADE", amount: paid });
+  }
+  if ((entry.mode === "SELL" || entry.mode === "EXCHANGE") && received.greaterThan(0)) {
+    legs.push({ type: "PAYMENT_RECEIVED", amount: received });
+  }
+  for (const leg of legs) {
+    await Payment.create({
+      paymentNumber: await nextPaymentNumber(leg.type, t),
+      type: leg.type,
+      counterpartyId: entry.counterpartyId,
+      partyName: entry.partyName,
+      date: entry.date,
+      amount: leg.amount.toFixed(2),
+      paymentMode: "CASH",
+      referenceNumber: `EX-${entry.id}`,
+      status: "POSTED",
+      notes: `Cash on exchange ${entry.voucherNumber}`,
+      createdById: actorId,
+    }, { transaction: t });
+  }
+}
+
 export async function postExchange(actorId: string, _actorRole: Role, exchangeId: string) {
   await ensureExchangeSchema();
   return runTransaction(async (t) => {
@@ -267,41 +311,42 @@ export async function postExchange(actorId: string, _actorRole: Role, exchangeId
     });
     if (existing > 0) throw new Error("This exchange already has stock movements.");
 
-    if (entry.mode === "PURCHASE" || entry.mode === "SELL") {
-      const buckets = new Map<string, Decimal>();
-      for (const item of items) {
-        const metalId = item.metalId || entry.metalId;
-        const purityId = item.purityId || entry.purityId;
-        if (!purityId) throw new Error("Select a purity for every item before posting. Stock is kept by metal and purity.");
-        await assertMetalActive(t, metalId);
-        await assertPurityActive(t, purityId, metalId);
-        if (entry.mode === "SELL") {
-          const key = `${metalId}:${purityId}`;
-          buckets.set(key, (buckets.get(key) || new Decimal(0)).plus(item.grossWeight.toString()));
-        }
-      }
-      if (entry.mode === "SELL") for (const [key, required] of buckets) {
-        const [metalId, purityId] = key.split(":");
-        await assertSufficientStock(t, metalId, purityId, required);
-      }
-      for (const item of items) {
-        const gross = new Decimal(item.grossWeight.toString());
-        const metalId = item.metalId || entry.metalId;
-        const purityId = item.purityId || entry.purityId!;
-        await StockMovement.create(
-          {
-            metalId,
-            purityId,
-            movementType: entry.mode === "PURCHASE" ? "EXCHANGE_RECEIPT" : "EXCHANGE_ISSUE",
-            weightGrams: entry.mode === "PURCHASE" ? gross.toFixed(4) : gross.negated().toFixed(4),
-            exchangeId: entry.id,
-            createdById: actorId,
-            reference: `Exchange ${entry.voucherNumber} line ${item.lineNumber}`,
-          },
-          { transaction: t }
-        );
+    const incoming = entry.mode === "EXCHANGE" || entry.mode === "PURCHASE";
+    const buckets = new Map<string, Decimal>();
+    for (const item of items) {
+      const fine = postedFineWeight(item);
+      const metalId = item.metalId || entry.metalId;
+      const purityId = item.purityId || entry.purityId;
+      if (!purityId) throw new Error("Select a purity for every item before posting. Stock is kept by metal and purity.");
+      await assertMetalActive(t, metalId);
+      await assertPurityActive(t, purityId, metalId);
+      if (!incoming) {
+        const key = `${metalId}:${purityId}`;
+        buckets.set(key, (buckets.get(key) || new Decimal(0)).plus(fine));
       }
     }
+    if (!incoming) for (const [key, required] of buckets) {
+      const [metalId, purityId] = key.split(":");
+      await assertSufficientStock(t, metalId, purityId, required);
+    }
+    for (const item of items) {
+      const fine = postedFineWeight(item);
+      const metalId = item.metalId || entry.metalId;
+      const purityId = item.purityId || entry.purityId!;
+      await StockMovement.create(
+        {
+          metalId,
+          purityId,
+          movementType: incoming ? "EXCHANGE_RECEIPT" : "EXCHANGE_ISSUE",
+          weightGrams: incoming ? fine.toFixed(4) : fine.negated().toFixed(4),
+          exchangeId: entry.id,
+          createdById: actorId,
+          reference: `Exchange ${entry.voucherNumber} line ${item.lineNumber} fine weight`,
+        },
+        { transaction: t }
+      );
+    }
+    await postExchangeCash(t, entry, actorId);
 
     entry.status = "POSTED";
     await entry.save({ transaction: t });
@@ -364,6 +409,11 @@ export async function cancelExchange(actorId: string, actorRole: Role, exchangeI
     entry.cancelReason = reason.trim();
     entry.cancelledAt = new Date();
     await entry.save({ transaction: t });
+
+    await sequelize.query(
+      `UPDATE payment SET status = 'CANCELLED', cancel_reason = :reason, cancelled_at = :cancelledAt WHERE reference_number = :reference AND status = 'POSTED'`,
+      { replacements: { reason: reason.trim(), cancelledAt: new Date(), reference: `EX-${entry.id}` }, transaction: t }
+    );
 
     for (const movement of movements) {
       const weight = new Decimal(movement.weightGrams.toString()).abs();

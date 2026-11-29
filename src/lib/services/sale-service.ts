@@ -32,6 +32,8 @@ import {
 } from "@/lib/db";
 import { ensureSaleItemSchema } from "@/lib/db/ensure-sale-item";
 import { writeAudit } from "./audit-service";
+import { ensureOperationalSchema } from "@/lib/db/ensure-operational";
+import { reverseOrderFulfilmentsForSale } from "./order-fulfilment";
 import { assertMetalActive, assertPurityActive } from "./master-service";
 import {
   assertSufficientStock,
@@ -55,6 +57,10 @@ export interface SaleItemInput {
   origin?: string;
   discountAmount?: string;
   otherCharges?: string;
+  quantity?: string;
+  unit?: string;
+  calculatedWeight?: string;
+  tdsAmount?: string;
 }
 
 export interface CreateSaleInput {
@@ -97,6 +103,10 @@ interface PreparedLine {
   origin: string | null;
   discountAmount: Decimal | null;
   otherCharges: Decimal | null;
+  quantity: Decimal | null;
+  unit: string | null;
+  calculatedWeight: Decimal | null;
+  tdsAmount: Decimal | null;
 }
 
 export function metalLinesFromSale(sale: {
@@ -169,15 +179,19 @@ function prepareLines(input: CreateSaleInput, isUnfixed: boolean): PreparedLine[
       origin: line.origin?.trim() || null,
       discountAmount: discount,
       otherCharges: charges,
+      quantity: optionalStoredAmount(line.quantity, "Quantity", 4),
+      unit: line.unit?.trim() || null,
+      calculatedWeight: optionalStoredAmount(line.calculatedWeight, "Calculated weight", 4),
+      tdsAmount: optionalStoredAmount(line.tdsAmount, "TDS amount"),
     };
   });
 }
 
-function optionalStoredAmount(value: string | undefined, label: string): Decimal | null {
+function optionalStoredAmount(value: string | undefined, label: string, scale = 2): Decimal | null {
   if (value == null || value.trim() === "") return null;
   const amount = new Decimal(value);
   if (amount.isNegative()) throw new Error(`${label} cannot be negative.`);
-  return amount.toDecimalPlaces(2);
+  return amount.toDecimalPlaces(scale);
 }
 
 function headerFromLines(lines: PreparedLine[]) {
@@ -264,6 +278,10 @@ export async function createSale(
         origin: line.origin,
         discountAmount: line.discountAmount ? line.discountAmount.toFixed(2) : null,
         otherCharges: line.otherCharges ? line.otherCharges.toFixed(2) : null,
+        quantity: line.quantity ? line.quantity.toFixed(4) : null,
+        unit: line.unit,
+        calculatedWeight: line.calculatedWeight ? line.calculatedWeight.toFixed(4) : null,
+        tdsAmount: line.tdsAmount ? line.tdsAmount.toFixed(2) : null,
       })),
       { transaction: t }
     );
@@ -411,6 +429,7 @@ export async function cancelSale(
   }
   if (!reason?.trim()) throw new Error("Cancellation reason is required.");
   await ensureSaleItemSchema();
+  await ensureOperationalSchema();
 
   return runTransaction(async (t) => {
     const sale = await Sale.findByPk(saleId, {
@@ -466,6 +485,7 @@ export async function cancelSale(
       await block.save({ transaction: t });
       await fulfillment.update({ status: "REVERSED", reversedAt: new Date() }, { transaction: t });
     }
+    await reverseOrderFulfilmentsForSale(t, sale.id, actorId);
 
     // 3. Audit
     await writeAudit(t, {

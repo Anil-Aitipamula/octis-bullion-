@@ -33,6 +33,15 @@ export async function setup() {
         `${TEST_DATABASE} has no metal table. Create it from the shop schema without copying shop transactions.`
       );
     }
+    const [payment] = await connection.query("SHOW TABLES LIKE 'payment'");
+    if ((payment as unknown[]).length > 0) {
+      const [cheque] = await connection.query(
+        "SELECT 1 AS ok FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'payment' AND column_name = 'cheque_status'"
+      );
+      if ((cheque as unknown[]).length === 0) {
+        await connection.query("ALTER TABLE payment ADD COLUMN cheque_status VARCHAR(40) NULL");
+      }
+    }
   } finally {
     await connection.end();
   }

@@ -21,6 +21,7 @@ import { formatPartyLabel } from "@/lib/utils/helpers";
 import {
   createRateBlockAction,
   cancelRateBlockAction,
+  recordPurchaseDeliveryAction,
 } from "@/lib/actions/rate-block-actions";
 
 interface SerializedBlock {
@@ -34,6 +35,9 @@ interface SerializedBlock {
   totalBlockedAmount: string;
   advanceAmount: string;
   fulfilledWeightGrams: string;
+  origin?: string | null;
+  bookingSide?: "SALE" | "PURCHASE" | null;
+  deliveryLog?: string | null;
   fulfillments: Array<{ saleId: string; fulfilledWeightGrams: string; status: "ACTIVE" | "REVERSED"; invoiceNumber: string }>;
   validUntil: string;
   status: "ACTIVE" | "FULFILLED" | "EXPIRED" | "CANCELLED";
@@ -126,6 +130,8 @@ export function RateBlocksClient({
     advanceAmount: "0",
     validHours: 4,
     notes: "",
+    origin: "",
+    bookingSide: "SALE" as "SALE" | "PURCHASE",
   });
 
   // Keep purity synced when metal changes
@@ -196,6 +202,8 @@ export function RateBlocksClient({
       advanceAmount: formData.advanceAmount,
       validHours: Number(formData.validHours),
       notes: formData.notes,
+      origin: formData.origin,
+      bookingSide: formData.bookingSide,
     });
 
     setLoading(false);
@@ -214,6 +222,8 @@ export function RateBlocksClient({
       advanceAmount: "0",
       validHours: 4,
       notes: "",
+      origin: "",
+      bookingSide: "SALE",
     });
     router.refresh();
   };
@@ -391,7 +401,7 @@ export function RateBlocksClient({
                         <span className="text-muted-foreground">({block.purity?.label || "—"})</span>
                       </td>
                       <td className="py-3 px-4 text-right font-mono font-medium">
-                        <div>{parseFloat(block.blockedWeightGrams).toFixed(3)} g</div><div className="text-[10px] text-muted-foreground">Done {parseFloat(block.fulfilledWeightGrams).toFixed(3)} · Left {(parseFloat(block.blockedWeightGrams)-parseFloat(block.fulfilledWeightGrams)).toFixed(3)}</div>
+                        <div>{parseFloat(block.blockedWeightGrams).toFixed(3)} g</div><div className="text-[10px] text-muted-foreground">{block.bookingSide === "PURCHASE" ? "Purchase" : "Sale"}{block.origin ? ` · ${block.origin}` : ""} · Done {parseFloat(block.fulfilledWeightGrams).toFixed(3)} · Left {(parseFloat(block.blockedWeightGrams)-parseFloat(block.fulfilledWeightGrams)).toFixed(3)}</div>{block.deliveryLog ? <div className="text-[10px] text-muted-foreground whitespace-pre-line">{block.deliveryLog}</div> : null}
                       </td>
                       <td className="py-3 px-4 text-right font-mono font-semibold text-foreground">
                         ₹{parseFloat(block.blockedRatePerGram).toFixed(2)}
@@ -448,14 +458,21 @@ export function RateBlocksClient({
                           <div className="flex items-center justify-end gap-1.5">
                             <button
                               onClick={() => {
+                                const left = Math.max(0, parseFloat(block.blockedWeightGrams) - parseFloat(block.fulfilledWeightGrams || "0"));
+                                if ((block.bookingSide || "SALE") === "PURCHASE") {
+                                  const entered = window.prompt("Delivery weight in grams. This does not create a purchase.");
+                                  if (!entered) return;
+                                  void recordPurchaseDeliveryAction(block.id, entered).then(() => router.refresh());
+                                  return;
+                                }
                                 router.push(
-                                  `/sales?rateBlockId=${block.id}&counterpartyId=${block.counterpartyId}&weight=${block.blockedWeightGrams}&rate=${block.blockedRatePerGram}`
+                                  `/sales?rateBlockId=${block.id}&counterpartyId=${block.counterpartyId}&weight=${left}&rate=${block.blockedRatePerGram}`
                                 );
                               }}
                               className="px-2.5 py-1 rounded-md bg-emerald-500 text-white font-medium text-[11px] hover:bg-emerald-600 transition-colors cursor-pointer flex items-center gap-1"
                               title="Create Sale using locked rate"
                             >
-                              Fulfill Sale
+                              {(block.bookingSide || "SALE") === "PURCHASE" ? "Record delivery" : "Fulfill Sale"}
                               <ArrowRight className="w-3 h-3" />
                             </button>
                             <button
@@ -656,10 +673,25 @@ export function RateBlocksClient({
 
               {/* Notes */}
               <div>
-                <label className="block text-xs font-semibold text-foreground mb-1">Notes / Terms</label>
+                <label className="block text-xs font-semibold text-foreground mb-1">Origin</label>
                 <input
                   type="text"
-                  placeholder="e.g. Deposit paid via UPI, customer will pick 50g bar by 6 PM"
+                  value={formData.origin}
+                  onChange={(e) => setFormData({ ...formData, origin: e.target.value })}
+                  placeholder="Counter, phone, job work"
+                  className="w-full bg-background border border-border rounded-lg px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-bold text-muted-foreground uppercase">Booking</label>
+                <select value={formData.bookingSide} onChange={(e) => setFormData({ ...formData, bookingSide: e.target.value as "SALE" | "PURCHASE" })} className="w-full bg-background border border-border rounded-lg px-3 py-2 text-xs">
+                  <option value="SALE">Sale booking</option>
+                  <option value="PURCHASE">Purchase booking</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-[10px] font-bold text-muted-foreground uppercase">Notes</label>
+                <input
                   value={formData.notes}
                   onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
                   className="w-full px-3 py-2 rounded-lg border border-input bg-background text-xs focus:outline-none focus:ring-1 focus:ring-primary"

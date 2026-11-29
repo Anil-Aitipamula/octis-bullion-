@@ -591,7 +591,7 @@ export function ExchangesClient({
                 <p className="text-[11px] text-[var(--text-muted)]">Actual touch / fine weight are stored inputs. Formula approval is pending.</p>
                 <p className="font-mono text-xs">Gross × item rate: {formatCurrency(valuationPreview.gross.toFixed(2))}</p>
                 <p className="font-mono text-xs">Fine × item rate: {fineEntered ? formatCurrency(valuationPreview.fine.toFixed(2)) : "—"}</p>
-                <p className="text-[11px] text-[var(--text-secondary)]">These alternatives are previews only. Neither becomes metal value, JAMA/BAKI, outstanding, or a receipt until the client approves the basis, discounts, charges, and receipt treatment.</p>
+                <p className="text-[11px] text-[var(--text-secondary)]">Posting uses the fine weight you entered, not gross weight. Actual touch is not calculated. A cash receipt or payment on this voucher is posted as cash and changes party outstanding. Making, discount, and charges stay on the voucher.</p>
               </section>
 
               {mode === "PURCHASE" && (

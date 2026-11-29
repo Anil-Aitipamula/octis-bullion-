@@ -21,6 +21,8 @@ export const CreateRateBlockSchema = z.object({
     .max(168, "Validity cannot exceed 7 days (168h)")
     .default(4),
   notes: z.string().max(500).optional(),
+  origin: z.string().max(191).optional(),
+  bookingSide: z.enum(["SALE", "PURCHASE"]).optional(),
 });
 
 export type CreateRateBlockInput = z.infer<typeof CreateRateBlockSchema>;

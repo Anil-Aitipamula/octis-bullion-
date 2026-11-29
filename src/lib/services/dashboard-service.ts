@@ -20,6 +20,7 @@ import { listPendingInvoiceSales } from "@/lib/services/sale-service";
 import { ensureExchangeSchema } from "@/lib/db/ensure-exchange";
 import { ensureRefineSchema } from "@/lib/db/ensure-refine";
 import { getShopMoneyBalances } from "@/lib/services/shop-money-service";
+import { ensureRateBlockSchema } from "@/lib/services/rate-block-service";
 import { getStockBalancesInOneRead, listStockMovements } from "@/lib/services/stock-service";
 
 export interface DashboardFilters {
@@ -84,6 +85,13 @@ export interface DashboardSnapshot {
   pendingInvoices: number;
   activeParties: number;
   activeBookings: number;
+  activity: {
+    exchangeCount: number;
+    exchangeFine: string;
+    bookingSaleCount: number;
+    bookingPurchaseCount: number;
+    refineCount: number;
+  };
   recentPurchases: DashboardActivityRow[];
   recentSales: DashboardActivityRow[];
   recentPayments: DashboardActivityRow[];
@@ -251,6 +259,16 @@ export async function getDashboardSnapshot(filters: DashboardFilters = {}): Prom
     getShopMoneyBalances(),
   ]);
 
+  await ensureRateBlockSchema();
+  const postedExchange = { status: "POSTED" as const, ...paymentDateWhere(dateFrom, dateTo) };
+  const [exchangeCount, exchangeFine, bookingSaleCount, bookingPurchaseCount, refineCount] = await Promise.all([
+    ExchangeEntry.count({ where: postedExchange }),
+    ExchangeEntry.sum("fineWeight", { where: postedExchange }),
+    RateBlock.count({ where: { bookingSide: "SALE", status: { [Op.ne]: "CANCELLED" } } }),
+    RateBlock.count({ where: { bookingSide: "PURCHASE", status: { [Op.ne]: "CANCELLED" } } }),
+    RefineEntry.count({ where: paymentDateWhere(dateFrom, dateTo) }),
+  ]);
+
   const stock = sumStockByMetal(positions);
   const stockRows = positions
     .filter((position) => !position.currentWeightGrams.isZero())
@@ -302,6 +320,13 @@ export async function getDashboardSnapshot(filters: DashboardFilters = {}): Prom
     pendingInvoices: pendingPurchases.length + pendingSales.length,
     activeParties,
     activeBookings,
+    activity: {
+      exchangeCount,
+      exchangeFine: new Decimal(exchangeFine || 0).toFixed(4),
+      bookingSaleCount,
+      bookingPurchaseCount,
+      refineCount,
+    },
     recentPurchases: recentPurchases.map((row) => ({
       id: row.id,
       href: "/purchases",
@@ -383,6 +408,7 @@ function emptySnapshot(dateFrom: string | null, dateTo: string | null): Dashboar
     pendingInvoices: 0,
     activeParties: 0,
     activeBookings: 0,
+    activity: { exchangeCount: 0, exchangeFine: "0.0000", bookingSaleCount: 0, bookingPurchaseCount: 0, refineCount: 0 },
     recentPurchases: [],
     recentSales: [],
     recentPayments: [],

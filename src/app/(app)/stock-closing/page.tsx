@@ -1,2 +1,40 @@
-import { PageHeader } from "@/components/page-header"; import { requireUser } from "@/lib/auth/session"; import { listStockClosings } from "@/lib/services/stock-closing-service";
-export default async function StockClosingPage(){await requireUser();const rows=await listStockClosings();return <div className="space-y-5"><PageHeader title="Stock Closing" subtitle="Physical reconciliation snapshots. Differences do not post adjustments automatically."/><div className="rounded-xl border border-[var(--border-primary)] overflow-hidden"><table className="w-full text-xs"><thead><tr><th>Date</th><th>Metal</th><th>Purity</th><th>Expected</th><th>Physical</th><th>Difference</th><th>Notes</th></tr></thead><tbody>{rows.map(r=><tr key={r.id} className="border-t border-[var(--border-primary)]"><td>{new Date(r.closingDate).toLocaleDateString()}</td><td>{r.metalId}</td><td>{r.purityId}</td><td>{String(r.expectedWeight)}</td><td>{String(r.physicalWeight)}</td><td>{String(r.differenceWeight)}</td><td>{r.notes||"—"}</td></tr>)}</tbody></table></div></div>}
+import { PageHeader } from "@/components/page-header";
+import { requireUser } from "@/lib/auth/session";
+import { Metal, Purity } from "@/lib/db";
+import { listStockClosings } from "@/lib/services/stock-closing-service";
+import { StockClosingClient } from "./stock-closing-client";
+
+export const metadata = { title: "Stock Closing — Bullion" };
+
+export default async function StockClosingPage() {
+  const user = await requireUser();
+  const [rows, metals] = await Promise.all([
+    listStockClosings(),
+    Metal.findAll({ where: { isActive: true }, include: [{ model: Purity, as: "purities", where: { isActive: true }, required: false }] }),
+  ]);
+  return (
+    <div className="space-y-5">
+      <PageHeader title="Stock Closing" subtitle="Physical count against the current vault. Posting the difference uses the existing stock adjustment and is admin only." />
+      <StockClosingClient
+        admin={user.role === "ADMIN"}
+        metals={metals.map((metal) => ({
+          id: metal.id,
+          name: metal.name,
+          code: metal.code,
+          purities: (metal.purities || []).map((purity) => ({ id: purity.id, label: purity.label })),
+        }))}
+        rows={rows.map((row) => ({
+          id: row.id,
+          closingDate: new Date(row.closingDate).toISOString(),
+          metalId: row.metalId,
+          purityId: row.purityId,
+          expectedWeight: String(row.expectedWeight),
+          physicalWeight: String(row.physicalWeight),
+          differenceWeight: String(row.differenceWeight),
+          notes: row.notes,
+          adjustmentId: row.adjustmentId,
+        }))}
+      />
+    </div>
+  );
+}

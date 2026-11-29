@@ -29,6 +29,7 @@ import { RefinePLTransfer } from "./models/RefinePLTransfer";
 import { RateBlockFulfillment } from "./models/RateBlockFulfillment";
 import { Loan } from "./models/Loan";
 import { StockClosing } from "./models/StockClosing";
+import { OperationalRecord } from "./models/OperationalRecord";
 import { BankAccount } from "./models/BankAccount";
 import { BankLedger } from "./models/BankLedger";
 
@@ -266,6 +267,7 @@ export {
   RateBlockFulfillment,
   Loan,
   StockClosing,
+  OperationalRecord,
   BankAccount,
   BankLedger,
 };

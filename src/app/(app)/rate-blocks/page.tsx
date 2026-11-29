@@ -34,6 +34,9 @@ export default async function RateBlocksPage() {
     status: b.status,
     fulfilledSaleId: b.fulfilledSaleId,
     notes: b.notes,
+    origin: b.origin || null,
+    bookingSide: b.bookingSide || "SALE",
+    deliveryLog: b.deliveryLog || null,
     createdAt: new Date(b.createdAt).toISOString(),
     counterparty: b.counterparty
       ? {

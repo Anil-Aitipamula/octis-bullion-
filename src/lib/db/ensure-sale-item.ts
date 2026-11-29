@@ -20,6 +20,10 @@ async function ensureSaleCommercialSchema() {
     { name: "origin", mysql: "VARCHAR(191) NULL", postgres: "varchar(191)" },
     { name: "discountAmount", mysql: "DECIMAL(16,2) NULL", postgres: "decimal(16,2)" },
     { name: "otherCharges", mysql: "DECIMAL(16,2) NULL", postgres: "decimal(16,2)" },
+    { name: "quantity", mysql: "DECIMAL(14,4) NULL", postgres: "decimal(14,4)" },
+    { name: "unit", mysql: "VARCHAR(40) NULL", postgres: "varchar(40)" },
+    { name: "calculatedWeight", mysql: "DECIMAL(14,4) NULL", postgres: "decimal(14,4)" },
+    { name: "tdsAmount", mysql: "DECIMAL(16,2) NULL", postgres: "decimal(16,2)" },
   ];
   for (const column of columns) {
     if (await columnExists("sale_item", column.name)) continue;

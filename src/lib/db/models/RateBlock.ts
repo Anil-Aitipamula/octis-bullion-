@@ -15,6 +15,9 @@ export interface RateBlockAttributes {
   validUntil: Date;
   status: "ACTIVE" | "FULFILLED" | "EXPIRED" | "CANCELLED";
   fulfilledSaleId?: string | null;
+  origin?: string | null;
+  bookingSide?: "SALE" | "PURCHASE" | null;
+  deliveryLog?: string | null;
   notes?: string | null;
   createdById: string;
   createdAt?: Date;
@@ -34,6 +37,9 @@ export type RateBlockCreationAttributes = Optional<
   | "fulfilledWeightGrams"
   | "status"
   | "fulfilledSaleId"
+  | "origin"
+  | "bookingSide"
+  | "deliveryLog"
   | "notes"
   | "createdAt"
   | "updatedAt"
@@ -56,6 +62,9 @@ export class RateBlock
   declare validUntil: Date;
   declare status: "ACTIVE" | "FULFILLED" | "EXPIRED" | "CANCELLED";
   declare fulfilledSaleId: string | null;
+  declare origin: string | null;
+  declare bookingSide: "SALE" | "PURCHASE" | null;
+  declare deliveryLog: string | null;
   declare notes: string | null;
   declare createdById: string;
   declare readonly createdAt: Date;
@@ -115,6 +124,9 @@ RateBlock.init(
       type: DataTypes.STRING(191),
       allowNull: true,
     },
+    origin: { type: DataTypes.STRING(191), allowNull: true },
+    bookingSide: { type: DataTypes.STRING(20), allowNull: false, defaultValue: "SALE" },
+    deliveryLog: { type: DataTypes.TEXT, allowNull: true },
     notes: {
       type: DataTypes.TEXT,
       allowNull: true,

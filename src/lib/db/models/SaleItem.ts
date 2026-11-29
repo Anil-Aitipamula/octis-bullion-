@@ -17,6 +17,10 @@ export interface SaleItemAttributes {
   origin?: string | null;
   discountAmount?: number | string | null;
   otherCharges?: number | string | null;
+  quantity?: number | string | null;
+  unit?: string | null;
+  calculatedWeight?: number | string | null;
+  tdsAmount?: number | string | null;
   createdAt?: Date;
   updatedAt?: Date;
   metal?: import("./Metal").MetalAttributes;
@@ -33,6 +37,10 @@ export type SaleItemCreationAttributes = Optional<
   | "origin"
   | "discountAmount"
   | "otherCharges"
+  | "quantity"
+  | "unit"
+  | "calculatedWeight"
+  | "tdsAmount"
   | "createdAt"
   | "updatedAt"
 >;
@@ -56,6 +64,10 @@ export class SaleItem
   declare origin: string | null;
   declare discountAmount: number | string | null;
   declare otherCharges: number | string | null;
+  declare quantity: number | string | null;
+  declare unit: string | null;
+  declare calculatedWeight: number | string | null;
+  declare tdsAmount: number | string | null;
   declare readonly createdAt: Date;
   declare readonly updatedAt: Date;
 }
@@ -123,6 +135,10 @@ SaleItem.init(
       type: DataTypes.DECIMAL(16, 2),
       allowNull: true,
     },
+    quantity: { type: DataTypes.DECIMAL(14, 4), allowNull: true },
+    unit: { type: DataTypes.STRING(40), allowNull: true },
+    calculatedWeight: { type: DataTypes.DECIMAL(14, 4), allowNull: true },
+    tdsAmount: { type: DataTypes.DECIMAL(16, 2), allowNull: true },
   },
   {
     sequelize,

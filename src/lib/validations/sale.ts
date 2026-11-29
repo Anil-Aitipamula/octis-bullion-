@@ -42,6 +42,10 @@ export const SaleItemSchema = z.object({
   origin: z.string().max(191).optional(),
   discountAmount: optionalNonNegative("Discount"),
   otherCharges: optionalNonNegative("Other charges"),
+  quantity: optionalNonNegative("Quantity"),
+  unit: z.string().max(40).optional(),
+  calculatedWeight: optionalNonNegative("Calculated weight"),
+  tdsAmount: optionalNonNegative("TDS amount"),
 });
 
 export const CreateSaleSchema = z

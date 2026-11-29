@@ -13,6 +13,8 @@ import {
   BankLedger,
 } from "../db";
 import { modeRequiresBankAccount } from "./bank-account-service";
+import { ChequeEvent } from "@/lib/db/models/ChequeEvent";
+import { nextEventOrder } from "@/lib/event-order";
 import type { CashDenominationBreakdown } from "../db/models/Payment";
 
 export interface CreatePaymentInput {
@@ -107,7 +109,37 @@ async function generatePaymentNumber(type: "PAYMENT_MADE" | "PAYMENT_RECEIVED"):
 /**
  * Record a payment or receipt transaction
  */
+export async function ensureChequeSchema() {
+  if (sequelize.getDialect() === "postgres") return;
+  const [columns] = await sequelize.query(`SELECT 1 AS ok FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'payment' AND column_name = 'cheque_status'`);
+  if ((columns as unknown[]).length === 0) {
+    await sequelize.query(`ALTER TABLE payment ADD COLUMN cheque_status VARCHAR(40) NULL`);
+  }
+  await sequelize.query(`
+    CREATE TABLE IF NOT EXISTS cheque_event (
+      id VARCHAR(191) NOT NULL PRIMARY KEY,
+      payment_id VARCHAR(191) NOT NULL,
+      previous_state VARCHAR(40) NULL,
+      new_state VARCHAR(40) NOT NULL,
+      actor_id VARCHAR(191) NOT NULL,
+      sort_key BIGINT NOT NULL DEFAULT 0,
+      created_at DATETIME(3) NOT NULL,
+      KEY cheque_event_payment (payment_id)
+    )
+  `);
+  await sequelize.query("ALTER TABLE cheque_event MODIFY created_at DATETIME(3) NOT NULL").catch(() => undefined);
+  const [sortColumn] = await sequelize.query(`SELECT 1 AS ok FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'cheque_event' AND column_name = 'sort_key'`);
+  if ((sortColumn as unknown[]).length === 0) await sequelize.query(`ALTER TABLE cheque_event ADD COLUMN sort_key BIGINT NOT NULL DEFAULT 0`);
+}
+
+const CHEQUE_MOVES: Record<string, string[]> = {
+  RECEIVED: ["PENDING_CLEARANCE", "BOUNCED"],
+  PENDING_CLEARANCE: ["CLEARED", "BOUNCED"],
+  CLEARED: ["BOUNCED"],
+};
+
 export async function createPayment(input: CreatePaymentInput): Promise<Payment> {
+  await ensureChequeSchema();
   const amountDec = new Decimal(input.amount);
   if (amountDec.lessThanOrEqualTo(0)) {
     throw new Error("Payment amount must be greater than zero");
@@ -179,9 +211,13 @@ async function insertPayment(input: CreatePaymentInput, amountDec: Decimal): Pro
         status: "POSTED",
         notes: input.notes?.trim() || null,
         createdById: input.createdById,
+        chequeStatus: input.paymentMode === "CHEQUE" ? "RECEIVED" : null,
       },
       { transaction: t }
     );
+    if (input.paymentMode === "CHEQUE") {
+      await ChequeEvent.create({ paymentId: payment.id, previousState: null, newState: "RECEIVED", actorId: input.createdById, sortKey: nextEventOrder() }, { transaction: t });
+    }
     if (bankAccount) await BankLedger.create({ bankAccountId: bankAccount.id, paymentId: payment.id, entryType: "POSTING", direction: input.type === "PAYMENT_RECEIVED" ? "CREDIT" : "DEBIT", amount: amountDec.toFixed(2), entryDate: payment.date }, { transaction: t });
 
     await AuditLog.create(
@@ -212,6 +248,7 @@ export async function cancelPayment(
     throw new Error("Cancellation reason is mandatory");
   }
 
+  await ensureChequeSchema();
   return await runTransaction(async (t) => {
     const payment = await Payment.findByPk(paymentId, { transaction: t, lock: t.LOCK.UPDATE });
     if (!payment) throw new Error("Payment record not found");
@@ -253,7 +290,56 @@ export async function cancelPayment(
 /**
  * List payment records with filters
  */
+export async function listChequeEvents(paymentId: string) {
+  await ensureChequeSchema();
+  await sequelize.query("ALTER TABLE cheque_event MODIFY created_at DATETIME(3) NOT NULL").catch(() => undefined);
+  return ChequeEvent.findAll({ where: { paymentId }, order: [["createdAt", "ASC"], ["id", "ASC"]] });
+}
+
+export async function transitionCheque(actorId: string, paymentId: string, next: "PENDING_CLEARANCE" | "CLEARED" | "BOUNCED") {
+  await ensureChequeSchema();
+  return runTransaction(async (t) => {
+    const payment = await Payment.findByPk(paymentId, { transaction: t, lock: t.LOCK.UPDATE });
+    if (!payment) throw new Error("Payment record not found");
+    if (payment.paymentMode !== "CHEQUE") throw new Error("Only a cheque can use this lifecycle.");
+    const current = payment.chequeStatus || "RECEIVED";
+    if (!(CHEQUE_MOVES[current] || []).includes(next)) {
+      throw new Error(`Cannot move a cheque from ${current} to ${next}.`);
+    }
+    if (next === "BOUNCED") {
+      if (payment.status === "CANCELLED") throw new Error("Payment is already cancelled");
+      payment.status = "CANCELLED";
+      payment.cancelledAt = new Date();
+      payment.cancelledById = actorId;
+      payment.cancelReason = "Cheque bounced";
+      if (payment.bankAccountId) {
+        await BankLedger.create({
+          bankAccountId: payment.bankAccountId,
+          paymentId: payment.id,
+          entryType: "REVERSAL",
+          direction: payment.type === "PAYMENT_RECEIVED" ? "DEBIT" : "CREDIT",
+          amount: payment.amount,
+          entryDate: new Date(),
+        }, { transaction: t });
+      }
+    }
+    payment.chequeStatus = next;
+    await payment.save({ transaction: t });
+    await ChequeEvent.create({ paymentId: payment.id, previousState: current, newState: next, actorId, sortKey: nextEventOrder() }, { transaction: t });
+    await AuditLog.create({
+      entityType: "PAYMENT",
+      entityId: payment.id,
+      action: next === "BOUNCED" ? "CANCEL" : "UPDATE",
+      actorId,
+      nextState: { chequeStatus: next, status: payment.status },
+      description: `Cheque ${payment.paymentNumber} moved from ${current} to ${next}`,
+    }, { transaction: t });
+    return payment;
+  });
+}
+
 export async function getPaymentsList(filters: PaymentFilterInput = {}) {
+  await ensureChequeSchema();
   const where: any = {};
 
   if (filters.counterpartyId) {

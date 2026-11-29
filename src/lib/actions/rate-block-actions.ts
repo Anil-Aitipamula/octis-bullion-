@@ -7,6 +7,7 @@ import {
   getRateBlocks,
   cancelRateBlock,
   fulfillRateBlock,
+  recordPurchaseDelivery,
 } from "@/lib/services/rate-block-service";
 import {
   CreateRateBlockSchema,
@@ -29,6 +30,8 @@ export async function createRateBlockAction(formData: unknown) {
       advanceAmount: parsed.advanceAmount,
       validHours: parsed.validHours,
       notes: parsed.notes,
+      origin: parsed.origin,
+      bookingSide: parsed.bookingSide,
     });
 
     revalidatePath("/rate-blocks");
@@ -64,6 +67,17 @@ export async function fulfillRateBlockAction(blockId: string, saleId: string) {
     return { success: true, data: serializeForClient(block) };
   } catch (err: unknown) {
     return { success: false, error: sanitizeErrorMessage(err, "Failed to fulfill rate block") };
+  }
+}
+
+export async function recordPurchaseDeliveryAction(blockId: string, weightGrams: string) {
+  try {
+    const user = await requireUser();
+    const block = await recordPurchaseDelivery(user.id, blockId, weightGrams);
+    revalidatePath("/rate-blocks");
+    return { success: true, data: serializeForClient(block) };
+  } catch (err: unknown) {
+    return { success: false, error: sanitizeErrorMessage(err, "Failed to record booking delivery") };
   }
 }
 

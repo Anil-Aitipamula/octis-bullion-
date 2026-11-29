@@ -26,6 +26,7 @@ export interface PaymentAttributes {
   linkedSaleId?: string | null;
   cashDenominations?: CashDenominationBreakdown | null;
   status: "POSTED" | "CANCELLED";
+  chequeStatus?: "RECEIVED" | "PENDING_CLEARANCE" | "CLEARED" | "BOUNCED" | null;
   cancelReason?: string | null;
   cancelledAt?: Date | null;
   cancelledById?: string | null;
@@ -53,6 +54,7 @@ export type PaymentCreationAttributes = Optional<
   | "cancelReason"
   | "cancelledAt"
   | "cancelledById"
+  | "chequeStatus"
   | "notes"
   | "createdAt"
   | "updatedAt"
@@ -73,6 +75,7 @@ export class Payment extends Model<PaymentAttributes, PaymentCreationAttributes>
   declare linkedSaleId: string | null;
   declare cashDenominations: CashDenominationBreakdown | null;
   declare status: "POSTED" | "CANCELLED";
+  declare chequeStatus: "RECEIVED" | "PENDING_CLEARANCE" | "CLEARED" | "BOUNCED" | null;
   declare cancelReason: string | null;
   declare cancelledAt: Date | null;
   declare cancelledById: string | null;
@@ -161,6 +164,11 @@ Payment.init(
       type: DataTypes.ENUM("POSTED", "CANCELLED"),
       allowNull: false,
       defaultValue: "POSTED",
+    },
+    chequeStatus: {
+      type: DataTypes.STRING(40),
+      allowNull: true,
+      field: "cheque_status",
     },
     cancelReason: {
       type: DataTypes.STRING(255),
