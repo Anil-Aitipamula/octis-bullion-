@@ -1,128 +1,91 @@
-# Bullion Production Deployment Guide (Vercel)
+# Bullion — CI/CD & Deployment (Local DB + Vercel)
 
-This guide documents the exact procedure to deploy **Bullion** to [Vercel](https://vercel.com) with PostgreSQL and Better Auth.
+Shop data runs on **local MariaDB/MySQL**. GitHub Actions and Vercel do **not** use a cloud database.
 
----
+| Layer | What runs | Database |
+| --- | --- | --- |
+| Local shop (`npm run dev` / `npm run start`) | Full app | Local `DATABASE_URL` (MySQL/MariaDB) |
+| GitHub Actions (`CI`) | Lint, typecheck, pure unit tests, `next build` | None |
+| Vercel | Hosted Next.js build from Git | None for now (`BULLION_LOCAL_DB_ONLY`) |
 
-## 1. System Requirements
-
-- **Node.js**: 20.x or 22.x LTS
-- **PostgreSQL**: PostgreSQL 15+ (e.g. Supabase, Neon, AWS RDS, Railway) with connection pooling support
-- **Package Manager**: npm (uses `package-lock.json`)
-- **Vercel Account**: With access to GitHub integration
-
----
-
-## 2. Vercel Import Instructions
-
-1. Log into your **Vercel Dashboard**.
-2. Click **Add New...** → **Project**.
-3. Import the repository: `https://github.com/Sriikaran/Bulion` (*Note: repository is named "Bulion"*).
-4. Keep Framework Preset as **Next.js**.
-5. Keep Root Directory as `./`.
-6. Verify Build and Output Settings:
-   - **Build Command**: `prisma generate && next build` (detected automatically from `package.json`)
-   - **Output Directory**: `.next` (default)
-   - **Install Command**: `npm install` or `npm ci` (default)
-7. Configure the Environment Variables (see Section 3 below).
-8. Click **Deploy**.
+Vercel cannot open `127.0.0.1` MySQL. Use the Vercel URL for deploy smoke / UI hosting; run the shop against local DB on this machine until you add hosted Postgres.
 
 ---
 
-## 3. Environment Variables Contract
+## 1. Local (source of truth for data)
 
-Add the following variables in Vercel under **Settings → Environment Variables**:
+1. Copy `.env.example` → `.env.local` and set MySQL `DATABASE_URL`.
+2. Sync schema / seed: `npm run db:sync`.
+3. Develop: `npm run dev` (port **3001**).
+4. Production-like locally: `npm run build` then `npm run start`.
 
-| Variable Name | Required | Target Environments | Secret / Public | Purpose | Example Placeholder |
-|---|---|---|---|---|---|
-| `DATABASE_URL` | **Yes** | Production, Preview, Development | Server-only (Secret) | Pooled PostgreSQL connection string for serverless runtime | `postgresql://postgres.[ref]:[pass]@aws-0-[region].pooler.supabase.com:6543/postgres?pgbouncer=true` |
-| `DIRECT_URL` | **Yes** | Production, Preview, Development | Server-only (Secret) | Direct PostgreSQL connection string for Prisma CLI operations | `postgresql://postgres:[pass]@db.[ref].supabase.co:5432/postgres` |
-| `BETTER_AUTH_SECRET` | **Yes** | Production, Preview | Server-only (Secret) | High-entropy random secret key (min 32 chars) for session tokens | `openssl rand -base64 32` |
-| `BETTER_AUTH_URL` | **Yes** | Production | Server-only | Canonical public URL of the deployed application | `https://bulion.vercel.app` |
-| `NEXT_PUBLIC_APP_URL` | **Yes** | Production | Public | Client-side public base URL for metadataBase & client auth | `https://bulion.vercel.app` |
-| `DB_POOL_MAX` | No | Production | Server-only | Maximum pool connections per serverless container (default: 10) | `10` |
-| `DEBUG` | No | Production, Preview | Server-only | Enable verbose service logging (default: false) | `false` |
+Full DB test suite (needs `bullion_test_db`):
 
----
-
-## 4. Production Database Initialization
-
-Before deploying or upon provisioning a fresh PostgreSQL database:
-
-1. In your local terminal, export your production `DIRECT_URL`:
-   ```bash
-   export DIRECT_URL="postgresql://postgres:[PASSWORD]@[HOST]:5432/bullion_db"
-   export DATABASE_URL="postgresql://postgres:[PASSWORD]@[HOST]:6543/bullion_db?pgbouncer=true"
-   ```
-2. Push the schema to create tables and indexes:
-   ```bash
-   npx prisma db push
-   ```
-   *Note: `prisma db reset` or `--force-reset` is strictly forbidden in production.*
-
----
-
-## 5. First Admin User & Master Data Bootstrap Procedure
-
-A fresh production database requires:
-1. One initial **ADMIN** user.
-2. Initial metal masters (e.g. Gold, Silver) and standard purities (e.g. 24K, 22K, 18K, 999 Fine Silver, 925 Sterling Silver).
-
-To bootstrap securely:
-1. Ensure your local environment is configured with the production `DATABASE_URL` and `DIRECT_URL`.
-2. Run the secure production bootstrap script:
-   ```bash
-   npx tsx prisma/seed.ts
-   ```
-   *Note: Bullion's seed script uses `upsert` and checks for existing records to prevent duplicating data if run repeatedly.*
-3. Once bootstrapped, log in with the admin credentials at `/login` and immediately update the password under `/profile`.
-
----
-
-## 6. Build & Verification Commands
-
-To verify locally before any deployment:
 ```bash
-# 1. Generate Prisma Client
-npm run db:generate
-
-# 2. Typecheck
-npm run typecheck
-
-# 3. Lint
-npm run lint
-
-# 4. Run Automated Test Suite (88/88 passing)
 npm test
-
-# 5. Production Build
-npm run build
 ```
 
 ---
 
-## 7. Production Verification Checklist
+## 2. GitHub Actions CI (no cloud DB)
 
-After Vercel finishes deploying:
+Workflow: [`.github/workflows/ci.yml`](.github/workflows/ci.yml)
 
-- [ ] Visit `https://your-bullion-deployment.vercel.app/login` — verify the login page loads cleanly.
-- [ ] Log in with the ADMIN account.
-- [ ] Verify Masters: Metal and Purity configurations are visible.
-- [ ] Create a Counterparty (Supplier / Buyer).
-- [ ] Post an Opening Stock or Purchase entry; verify stock movements increment accordingly.
-- [ ] Attempt a Sale exceeding available stock; verify oversell prevention halts the transaction.
-- [ ] Post a valid Sale; verify stock decreases and StockMovement append-only audit entry is created.
-- [ ] Verify Reports: Stock positions, Purchase Register, Sales Register, and CSV exports work without errors.
-- [ ] Verify STAFF accounts cannot perform ADMIN-restricted operations.
-- [ ] Test Logout.
+On every push/PR to `main`:
+
+1. **Lint · Typecheck · Build** — placeholder env only; no MySQL service.
+2. **Unit tests (no DB)** — `npm run test:pure` via `vitest.pure.config.ts`.
+
+Run the same gate locally:
+
+```bash
+npm run ci
+```
+
+Optional CLI deploy workflow: [`.github/workflows/vercel.yml`](.github/workflows/vercel.yml) (`workflow_dispatch` only). Needs secrets `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`. Prefer the Vercel dashboard Git link instead.
 
 ---
 
-## 8. Troubleshooting Common Deployment Failures
+## 3. Vercel CD (Git integration)
 
-1. **Prisma Client not found / P2021 error**:
-   - Verify `prisma generate` is run during build (`"build": "prisma generate && next build"`).
-2. **Database Connection Pool Exhaustion**:
-   - Make sure `DATABASE_URL` points to your pooled connection (e.g. PgBouncer/Supabase pooler).
-3. **Authentication Session Fails on HTTPS**:
-   - Ensure `BETTER_AUTH_URL` uses `https://` matching your exact Vercel production domain.
+1. Vercel Dashboard → **Add New… → Project**.
+2. Import `https://github.com/Anil-Aitipamula/octis-bullion-`.
+3. Framework: **Next.js**. Root: `./`. Build: `npm run build` (see `vercel.json`, region `bom1`).
+4. Environment variables (Production + Preview):
+
+| Variable | Required | Notes |
+| --- | --- | --- |
+| `BULLION_LOCAL_DB_ONLY` | **Yes** (for now) | `true` — skips Postgres URL requirement at boot |
+| `BETTER_AUTH_SECRET` | **Yes** | ≥ 32 chars (`openssl rand -base64 32`) |
+| `BETTER_AUTH_URL` | **Yes** | Public Vercel URL, e.g. `https://your-app.vercel.app` |
+| `NEXT_PUBLIC_APP_URL` | **Yes** | Same public URL |
+| `DATABASE_URL` | No while local-only | Omit or leave unset on Vercel |
+| `DEBUG` | No | Default `false` |
+
+5. Deploy. Production updates on push to `main`; PRs get preview deployments after CI is green.
+
+When you later add hosted Postgres (Neon/Supabase/etc.): set `DATABASE_URL` to `postgresql://…`, remove `BULLION_LOCAL_DB_ONLY`, migrate with the repo’s Postgres scripts, then re-deploy.
+
+---
+
+## 4. Verify before / after deploy
+
+```bash
+npm run ci          # same as GitHub quality + pure tests + build
+npm run test:pure   # CI-safe units only
+```
+
+After Vercel deploy:
+
+- [ ] `/login` loads.
+- [ ] Auth env URLs match the Vercel domain.
+- [ ] Do **not** expect stock/purchases/sales against shop data on Vercel until Postgres is connected — use local `npm run start` for real ledgers.
+
+---
+
+## 5. Troubleshooting
+
+1. **CI build fails on env assert** — Build phase sets `NEXT_PHASE=phase-production-build` and skips DB checks. Use the placeholder vars from `ci.yml` if you reproduce locally with `NODE_ENV=production`.
+2. **Vercel runtime: Refusing to start … DATABASE_URL** — Set `BULLION_LOCAL_DB_ONLY=true`, or provide a real `postgresql://` URL.
+3. **App on Vercel cannot see local MySQL** — Expected. Tunneling localhost into Vercel is out of scope; keep shop DB local or move to hosted Postgres.
+4. **Full `npm test` fails in CI** — Expected. Full suites need `bullion_test_db`; only `test:pure` runs in Actions.

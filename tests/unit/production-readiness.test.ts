@@ -43,6 +43,18 @@ describe("production environment guard", () => {
     ).toThrow(/PostgreSQL/);
   });
 
+  it("allows Vercel boot without cloud DB when BULLION_LOCAL_DB_ONLY is set", () => {
+    expect(() =>
+      assertProductionEnvironment({
+        VERCEL_ENV: "production",
+        BULLION_LOCAL_DB_ONLY: "true",
+        BETTER_AUTH_SECRET: secret,
+        BETTER_AUTH_URL: "https://bullion.example.com",
+        NEXT_PUBLIC_APP_URL: "https://bullion.example.com",
+      })
+    ).not.toThrow();
+  });
+
   it("accepts a Supabase URL without printing the credential", () => {
     expect(() =>
       assertProductionEnvironment({
