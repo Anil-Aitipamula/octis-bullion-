@@ -29,7 +29,7 @@ import {
   getPartyDualBalanceAction,
 } from "@/backend/actions/settlement-actions";
 import { MetalPurityField } from "@/frontend/components/ui/metal-purity-field";
-import { defaultPurityId } from "@/shared/purity/match";
+import { defaultPurityId, type PurityRow } from "@/shared/purity/match";
 
 interface CounterpartyItem {
   id: string;
@@ -137,7 +137,7 @@ export function SettlementsClient({
   const [cancelReason, setCancelReason] = useState("");
 
   const formMetal = metals.find((m) => m.id === formMetalId);
-  const [formPurities, setFormPurities] = useState(() => formMetal?.purities || []);
+  const [formPurities, setFormPurities] = useState<PurityRow[]>(() => formMetal?.purities || []);
   useEffect(() => {
     const next = formMetal?.purities || [];
     setFormPurities(next);

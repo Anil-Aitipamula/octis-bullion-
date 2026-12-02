@@ -51,7 +51,7 @@ import { GsKpiCard, GsKpiGrid } from "@/frontend/components/ui/gs-kpi";
 import { DateFilterBar, useUrlDateRange } from "@/frontend/components/ui/date-filter-bar";
 import { inDateRange } from "@/shared/utils/dates";
 import { MetalPurityField } from "@/frontend/components/ui/metal-purity-field";
-import { defaultPurityId } from "@/shared/purity/match";
+import { defaultPurityId, type PurityRow } from "@/shared/purity/match";
 import { useSuggestedVoucher } from "@/frontend/hooks/use-suggested-voucher";
 import { VOUCHER_PREFIX } from "@/shared/voucher/prefixes";
 import type { PaymentMode, TransactionStatus } from "@/backend/db/types";
@@ -789,7 +789,7 @@ function NewSaleModal({
   // Metal & purity (Gold Shop lists: gold 24/22/18K… · silver 999/92.5 · Custom)
   const [metalId, setMetalId] = useState(metals[0]?.id || "");
   const selectedMetal = metals.find((m) => m.id === metalId) || metals[0];
-  const [metalPurities, setMetalPurities] = useState(
+  const [metalPurities, setMetalPurities] = useState<PurityRow[]>(
     () => selectedMetal?.purities.filter((p) => p.isActive) || [],
   );
   const [purityId, setPurityId] = useState(

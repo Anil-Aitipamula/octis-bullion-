@@ -59,7 +59,10 @@ function classifyLegacy(raw: unknown) {
   if (karat) return { metal: "gold" as const, value: karat };
   const value = normalizeCustomPurity(text);
   if (!value) return null;
-  return { metal: (/K$/i.test(value) ? "gold" : "silver") as const, value };
+  return {
+    metal: /K$/i.test(value) ? ("gold" as const) : ("silver" as const),
+    value,
+  };
 }
 
 function cleanList(values: unknown) {

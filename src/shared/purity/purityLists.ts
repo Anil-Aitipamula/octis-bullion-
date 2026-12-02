@@ -31,7 +31,7 @@ export type PurityChoice = { value: string; label: string };
 
 /** Standard gold karats plus extras, highest fineness first. */
 export function goldPurityChoices(extras: string[] = []): PurityChoice[] {
-  const known = new Set(GOLD_PURITY_OPTIONS.map((option) => option.value));
+  const known = new Set<string>(GOLD_PURITY_OPTIONS.map((option) => option.value));
   const karats = [
     ...GOLD_PURITY_OPTIONS.map((option) => ({
       value: option.value,
@@ -57,7 +57,7 @@ export function goldPurityChoices(extras: string[] = []): PurityChoice[] {
 
 /** Standard silver purities plus extras. */
 export function silverPurityChoices(extras: string[] = []): PurityChoice[] {
-  const known = new Set(SILVER_PURITY_OPTIONS.map((option) => option.value));
+  const known = new Set<string>(SILVER_PURITY_OPTIONS.map((option) => option.value));
   const extra = extras.filter(
     (value) => !known.has(value) && !canonicalSilverPurity(value),
   );

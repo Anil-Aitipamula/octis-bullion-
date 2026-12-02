@@ -28,6 +28,7 @@ export async function saveExchangeAction(formData: unknown) {
       ...parsed,
       counterpartyId: parsed.counterpartyId || undefined,
       purityId: parsed.purityId || undefined,
+      bankAccountId: parsed.bankAccountId ?? undefined,
     });
     refresh();
     return { success: true, data: serializeForClient(saved) };

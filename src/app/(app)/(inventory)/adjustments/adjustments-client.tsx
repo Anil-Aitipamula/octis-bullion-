@@ -24,7 +24,7 @@ import type { AdjustmentDirection, TransactionStatus } from "@/backend/db/types"
 import { DateFilterBar, useUrlDateRange } from "@/frontend/components/ui/date-filter-bar";
 import { inDateRange } from "@/shared/utils/dates";
 import { MetalPurityField } from "@/frontend/components/ui/metal-purity-field";
-import { defaultPurityId } from "@/shared/purity/match";
+import { defaultPurityId, type PurityRow } from "@/shared/purity/match";
 
 interface AdjustmentRow {
   id: string;
@@ -361,7 +361,7 @@ function NewAdjustmentModal({
 
   const [metalId, setMetalId] = useState(metals[0]?.id || "");
   const selectedMetal = metals.find((m) => m.id === metalId) || metals[0];
-  const [metalPurities, setMetalPurities] = useState(
+  const [metalPurities, setMetalPurities] = useState<PurityRow[]>(
     () => selectedMetal?.purities.filter((p) => p.isActive) || [],
   );
   const [purityId, setPurityId] = useState(

@@ -21,7 +21,7 @@ import {
 } from "@/backend/actions/stock-actions";
 import { formatCurrency, formatGrams, formatDate } from "@/shared/utils/helpers";
 import { MetalPurityField } from "@/frontend/components/ui/metal-purity-field";
-import { defaultPurityId } from "@/shared/purity/match";
+import { defaultPurityId, type PurityRow } from "@/shared/purity/match";
 
 interface StockPositionRow {
   metalId: string;
@@ -424,7 +424,7 @@ function OpeningStockModal({
 }) {
   const [metalId, setMetalId] = useState(preselected?.metalId || metals[0]?.id || "");
   const selectedMetal = metals.find((m) => m.id === metalId) || metals[0];
-  const [metalPurities, setMetalPurities] = useState(
+  const [metalPurities, setMetalPurities] = useState<PurityRow[]>(
     () => selectedMetal?.purities.filter((p) => p.isActive) || [],
   );
   const [purityId, setPurityId] = useState(

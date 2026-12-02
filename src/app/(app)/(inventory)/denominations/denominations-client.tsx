@@ -28,7 +28,7 @@ import {
   seedStandardDenominationsAction,
 } from "@/backend/actions/denomination-actions";
 import { MetalPurityField } from "@/frontend/components/ui/metal-purity-field";
-import { defaultPurityId } from "@/shared/purity/match";
+import { defaultPurityId, type PurityRow } from "@/shared/purity/match";
 
 interface DenominationItem {
   id: string;
@@ -120,7 +120,7 @@ export function DenominationsClient({
   const [rbLoading, setRbLoading] = useState(false);
 
   const calcMetal = metals.find((m) => m.id === calcMetalId);
-  const [calcPurities, setCalcPurities] = useState(() => calcMetal?.purities || []);
+  const [calcPurities, setCalcPurities] = useState<PurityRow[]>(() => calcMetal?.purities || []);
   useEffect(() => {
     const next = calcMetal?.purities || [];
     setCalcPurities(next);
@@ -130,7 +130,7 @@ export function DenominationsClient({
   }, [calcMetalId, calcMetal]);
 
   const rbMetal = metals.find((m) => m.id === rbMetalId);
-  const [rbPurities, setRbPurities] = useState(() => rbMetal?.purities || []);
+  const [rbPurities, setRbPurities] = useState<PurityRow[]>(() => rbMetal?.purities || []);
   useEffect(() => {
     const next = rbMetal?.purities || [];
     setRbPurities(next);
@@ -193,7 +193,7 @@ export function DenominationsClient({
   });
 
   const addMetal = metals.find((m) => m.id === addForm.metalId);
-  const [addPurities, setAddPurities] = useState(() => addMetal?.purities || []);
+  const [addPurities, setAddPurities] = useState<PurityRow[]>(() => addMetal?.purities || []);
   useEffect(() => {
     const next = addMetal?.purities || [];
     setAddPurities(next);

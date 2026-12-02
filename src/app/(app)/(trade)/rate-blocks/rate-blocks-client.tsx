@@ -24,7 +24,7 @@ import {
   recordPurchaseDeliveryAction,
 } from "@/backend/actions/rate-block-actions";
 import { MetalPurityField } from "@/frontend/components/ui/metal-purity-field";
-import { defaultPurityId } from "@/shared/purity/match";
+import { defaultPurityId, type PurityRow } from "@/shared/purity/match";
 
 interface SerializedBlock {
   id: string;
@@ -137,7 +137,7 @@ export function RateBlocksClient({
   });
 
   const selectedMetal = metals.find((x) => x.id === formData.metalId);
-  const [availablePurities, setAvailablePurities] = useState(
+  const [availablePurities, setAvailablePurities] = useState<PurityRow[]>(
     () => selectedMetal?.purities || [],
   );
 

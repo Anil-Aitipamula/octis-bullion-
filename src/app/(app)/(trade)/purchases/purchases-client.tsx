@@ -48,7 +48,7 @@ import {
 } from "@/shared/utils/purchase-fulfillment";
 import type { PaymentMode, TransactionStatus } from "@/backend/db/types";
 import { MetalPurityField } from "@/frontend/components/ui/metal-purity-field";
-import { defaultPurityId } from "@/shared/purity/match";
+import { defaultPurityId, type PurityRow } from "@/shared/purity/match";
 import { useSuggestedVoucher } from "@/frontend/hooks/use-suggested-voucher";
 import { VOUCHER_PREFIX } from "@/shared/voucher/prefixes";
 
@@ -648,7 +648,7 @@ function NewPurchaseModal({
   // Metal & purity (Gold Shop lists: gold 24/22/18K… · silver 999/92.5 · Custom)
   const [metalId, setMetalId] = useState(metals[0]?.id || "");
   const selectedMetal = metals.find((m) => m.id === metalId) || metals[0];
-  const [metalPurities, setMetalPurities] = useState(
+  const [metalPurities, setMetalPurities] = useState<PurityRow[]>(
     () => selectedMetal?.purities.filter((p) => p.isActive) || [],
   );
   const [purityId, setPurityId] = useState(
@@ -1068,7 +1068,7 @@ function EditPurchaseModal({
   const [supplierContact, setSupplierContact] = useState(purchase.supplierContact || "");
   const [metalId, setMetalId] = useState(purchase.metalId);
   const selectedMetal = metals.find((m) => m.id === metalId) || metals[0];
-  const [metalPurities, setMetalPurities] = useState(
+  const [metalPurities, setMetalPurities] = useState<PurityRow[]>(
     () => selectedMetal?.purities.filter((p) => p.isActive) || [],
   );
   const [purityId, setPurityId] = useState(purchase.purityId);
