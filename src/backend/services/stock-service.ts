@@ -8,17 +8,17 @@
 
 import Decimal from "decimal.js";
 import type { Transaction } from "sequelize";
-import { Op, fn, col } from "sequelize";
+import { Op, QueryTypes, fn, col } from "sequelize";
 import {
   StockMovement,
   Metal,
   Purity,
   Purchase,
   Sale,
-  SaleItem,
   StockAdjustment,
   OpeningStock,
   User,
+  sequelize,
 } from "@/backend/db";
 import type { MovementType } from "@/backend/db/types";
 import { ensureSaleItemSchema } from "@/backend/db/ensure-sale-item";
@@ -399,26 +399,26 @@ export async function getDetailedStockPositions(): Promise<DetailedStockPosition
       group: ["metalId", "purityId"],
       raw: true,
     }),
-    SaleItem.findAll({
-      attributes: [
-        "metalId",
-        "purityId",
-        [fn("SUM", col("SaleItem.totalAmount")), "totalAmount"],
-        [fn("SUM", col("SaleItem.weightGrams")), "weightGrams"],
-      ],
-      include: [
-        {
-          model: Sale,
-          as: "sale",
-          attributes: [],
-          where: { status: "POSTED" },
-          required: true,
-        },
-      ],
-      group: ["SaleItem.metalId", "SaleItem.purityId"],
-      raw: true,
-      subQuery: false,
-    }),
+    // Raw group-by: Sequelize's SaleItem + include + GROUP BY breaks on Postgres
+    // ("missing FROM-clause entry for table SaleItem").
+    sequelize.query(
+      sequelize.getDialect() === "postgres"
+        ? `SELECT si."metalId" AS "metalId", si."purityId" AS "purityId",
+                  SUM(si."totalAmount") AS "totalAmount",
+                  SUM(si."weightGrams") AS "weightGrams"
+           FROM sale_item si
+           INNER JOIN sale s ON s.id = si."saleId"
+           WHERE s.status = 'POSTED'
+           GROUP BY si."metalId", si."purityId"`
+        : `SELECT si.metalId AS metalId, si.purityId AS purityId,
+                  SUM(si.totalAmount) AS totalAmount,
+                  SUM(si.weightGrams) AS weightGrams
+           FROM sale_item si
+           INNER JOIN sale s ON s.id = si.saleId
+           WHERE s.status = 'POSTED'
+           GROUP BY si.metalId, si.purityId`,
+      { type: QueryTypes.SELECT },
+    ),
     OpeningStock.findAll({
       attributes: ["metalId", "purityId"],
       raw: true,
