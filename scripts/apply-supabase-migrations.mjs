@@ -26,6 +26,9 @@ const files = [
   "20261201130000_exchange_item_charges.sql",
   "20260301120000_exchange_settlement_bank.sql",
   "20261202120000_counterparty_extra_fields.sql",
+  "20261202130000_refine_source.sql",
+  "20261202140000_purchase_sale_fulfillment.sql",
+  "20261202150000_schema_drift_fix.sql",
 ];
 
 const client = new Client({
