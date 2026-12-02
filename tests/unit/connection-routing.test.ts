@@ -6,9 +6,9 @@ const sessionUrl = "postgresql://postgres.project:secret@aws-0-region.pooler.sup
 afterEach(() => vi.unstubAllEnvs());
 
 describe("production database routing", () => {
-  it("uses the transaction pooler for Vercel serverless connections", () => {
+  it("keeps the session pooler URL on Vercel (Sequelize needs prepared statements)", () => {
     vi.stubEnv("VERCEL", "1");
-    expect(runtimeDatabaseUrl(sessionUrl)).toBe(sessionUrl.replace(":5432/", ":6543/"));
+    expect(runtimeDatabaseUrl(sessionUrl)).toBe(sessionUrl);
   });
 
   it("preserves local and non-Supabase database URLs", () => {

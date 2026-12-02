@@ -4,19 +4,10 @@ export function databaseUrl() {
   return process.env.DATABASE_URL || "";
 }
 
-// Vercel creates many short-lived instances. Supabase's session pooler reserves
-// a database connection per instance; transaction mode shares them per query.
+// Keep the configured DATABASE_URL as-is.
+// Sequelize uses prepared statements; Supabase transaction-mode (6543) breaks
+// report/dashboard queries. Use the session pooler (5432) on Vercel.
 export function runtimeDatabaseUrl(url = databaseUrl()) {
-  if (!process.env.VERCEL || !isPostgresUrl(url)) return url;
-  try {
-    const parsed = new URL(url);
-    if (parsed.hostname.endsWith(".pooler.supabase.com") && parsed.port === "5432") {
-      parsed.port = "6543";
-      return parsed.toString();
-    }
-  } catch {
-    // Let the database driver report an invalid connection string.
-  }
   return url;
 }
 
@@ -34,8 +25,9 @@ export function isPostgresUrl(url = databaseUrl()) {
 }
 
 export function poolMax() {
-  if (process.env.VERCEL && isPostgresUrl()) return 1;
   if (process.env.DB_POOL_MAX) return Number(process.env.DB_POOL_MAX);
+  // Session pooler can hold a few concurrent report queries per instance.
+  if (process.env.VERCEL && isPostgresUrl()) return 4;
   // Keep local pools small: Sequelize + Better Auth each open a pool.
   return process.env.VERCEL ? 4 : 3;
 }
@@ -43,7 +35,7 @@ export function poolMax() {
 /** Auth adapter pool — separate from Sequelize; keep tiny on local MySQL. */
 export function authPoolMax() {
   if (process.env.DB_AUTH_POOL_MAX) return Number(process.env.DB_AUTH_POOL_MAX);
-  if (process.env.VERCEL && isPostgresUrl()) return 1;
+  if (process.env.VERCEL && isPostgresUrl()) return 2;
   return Math.min(2, poolMax());
 }
 

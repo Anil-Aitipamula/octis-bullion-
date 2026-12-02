@@ -353,88 +353,111 @@ export async function getStockBalancesInOneRead(): Promise<StockPosition[]> {
 
 /**
  * Get detailed stock positions with financial valuation for the /stock page.
+ * Uses a few grouped queries (not one connection per purity) so Vercel/Supabase stays healthy.
  */
 export async function getDetailedStockPositions(): Promise<DetailedStockPosition[]> {
   await ensureSaleItemSchema();
-  const basePositions = await getAllStockPositions();
+  const [basePositions, purchaseAgg, saleAgg, openings] = await Promise.all([
+    getStockBalancesInOneRead(),
+    Purchase.findAll({
+      attributes: [
+        "metalId",
+        "purityId",
+        [fn("SUM", col("totalAmount")), "totalAmount"],
+        [fn("SUM", col("weightGrams")), "weightGrams"],
+      ],
+      where: { status: "POSTED" },
+      group: ["metalId", "purityId"],
+      raw: true,
+    }),
+    SaleItem.findAll({
+      attributes: [
+        "metalId",
+        "purityId",
+        [fn("SUM", col("SaleItem.totalAmount")), "totalAmount"],
+        [fn("SUM", col("SaleItem.weightGrams")), "weightGrams"],
+      ],
+      include: [
+        {
+          model: Sale,
+          as: "sale",
+          attributes: [],
+          where: { status: "POSTED" },
+          required: true,
+        },
+      ],
+      group: ["SaleItem.metalId", "SaleItem.purityId"],
+      raw: true,
+      subQuery: false,
+    }),
+    OpeningStock.findAll({
+      attributes: ["metalId", "purityId"],
+      raw: true,
+    }),
+  ]);
 
-  return Promise.all(
-    basePositions.map(async (pos) => {
-      const [purchaseAgg, saleAgg, opening] = await Promise.all([
-        Purchase.findAll({
-          attributes: [
-            [fn("SUM", col("totalAmount")), "totalAmount"],
-            [fn("SUM", col("weightGrams")), "weightGrams"],
-          ],
-          where: {
-            metalId: pos.metalId,
-            purityId: pos.purityId,
-            status: "POSTED",
-          },
-          raw: true,
-        }),
-        SaleItem.findAll({
-          attributes: [
-            [fn("SUM", col("SaleItem.totalAmount")), "totalAmount"],
-            [fn("SUM", col("SaleItem.weightGrams")), "weightGrams"],
-          ],
-          where: {
-            metalId: pos.metalId,
-            purityId: pos.purityId,
-          },
-          include: [{
-            model: Sale,
-            as: "sale",
-            attributes: [],
-            where: { status: "POSTED" },
-            required: true,
-          }],
-          raw: true,
-          subQuery: false,
-        }),
-        OpeningStock.findOne({
-          where: {
-            metalId: pos.metalId,
-            purityId: pos.purityId,
-          },
-        }),
-      ]);
+  const purchaseByBucket = new Map<
+    string,
+    { totalAmount?: string | null; weightGrams?: string | null }
+  >();
+  for (const row of purchaseAgg as unknown as Array<{
+    metalId: string;
+    purityId: string;
+    totalAmount: string | null;
+    weightGrams: string | null;
+  }>) {
+    purchaseByBucket.set(`${row.metalId}_${row.purityId}`, row);
+  }
 
-      const pRow = (purchaseAgg?.[0] as any) || {};
-      const sRow = (saleAgg?.[0] as any) || {};
+  const saleByBucket = new Map<
+    string,
+    { totalAmount?: string | null; weightGrams?: string | null }
+  >();
+  for (const row of saleAgg as unknown as Array<{
+    metalId: string;
+    purityId: string;
+    totalAmount: string | null;
+    weightGrams: string | null;
+  }>) {
+    saleByBucket.set(`${row.metalId}_${row.purityId}`, row);
+  }
 
-      const totalPurchaseValue = pRow.totalAmount != null
-        ? new Decimal(pRow.totalAmount.toString())
-        : new Decimal(0);
-      const totalPurchasedWeight = pRow.weightGrams != null
-        ? new Decimal(pRow.weightGrams.toString())
-        : new Decimal(0);
-
-      const totalSalesValue = sRow.totalAmount != null
-        ? new Decimal(sRow.totalAmount.toString())
-        : new Decimal(0);
-      const totalSoldWeight = sRow.weightGrams != null
-        ? new Decimal(sRow.weightGrams.toString())
-        : new Decimal(0);
-
-      const avgPurchaseRate = totalPurchasedWeight.greaterThan(0)
-        ? totalPurchaseValue.dividedBy(totalPurchasedWeight).toDecimalPlaces(2)
-        : new Decimal(0);
-
-      const avgSellingRate = totalSoldWeight.greaterThan(0)
-        ? totalSalesValue.dividedBy(totalSoldWeight).toDecimalPlaces(2)
-        : new Decimal(0);
-
-      return {
-        ...pos,
-        averagePurchaseRate: avgPurchaseRate,
-        totalPurchaseValue,
-        averageSellingRate: avgSellingRate,
-        totalSalesValue,
-        hasOpeningStock: !!opening,
-      };
-    })
+  const openingBuckets = new Set(
+    (openings as unknown as Array<{ metalId: string; purityId: string }>).map(
+      (row) => `${row.metalId}_${row.purityId}`,
+    ),
   );
+
+  return basePositions.map((pos) => {
+    const key = `${pos.metalId}_${pos.purityId}`;
+    const pRow = purchaseByBucket.get(key) || {};
+    const sRow = saleByBucket.get(key) || {};
+
+    const totalPurchaseValue =
+      pRow.totalAmount != null ? new Decimal(String(pRow.totalAmount)) : new Decimal(0);
+    const totalPurchasedWeight =
+      pRow.weightGrams != null ? new Decimal(String(pRow.weightGrams)) : new Decimal(0);
+    const totalSalesValue =
+      sRow.totalAmount != null ? new Decimal(String(sRow.totalAmount)) : new Decimal(0);
+    const totalSoldWeight =
+      sRow.weightGrams != null ? new Decimal(String(sRow.weightGrams)) : new Decimal(0);
+
+    const avgPurchaseRate = totalPurchasedWeight.greaterThan(0)
+      ? totalPurchaseValue.dividedBy(totalPurchasedWeight).toDecimalPlaces(2)
+      : new Decimal(0);
+    const avgSellingRate = totalSoldWeight.greaterThan(0)
+      ? totalSalesValue.dividedBy(totalSoldWeight).toDecimalPlaces(2)
+      : new Decimal(0);
+
+    return {
+      ...pos,
+      averagePurchaseRate: avgPurchaseRate,
+      totalPurchaseValue,
+      averageSellingRate: avgSellingRate,
+      totalSalesValue,
+      hasOpeningStock: openingBuckets.has(key),
+    };
+  });
 }
 
 /**
