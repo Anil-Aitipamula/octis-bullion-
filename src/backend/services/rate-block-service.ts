@@ -29,30 +29,33 @@ export interface CreateRateBlockServiceInput {
 
 async function columnExists(table: string, column: string) {
   const postgres = sequelize.getDialect() === "postgres";
-  const [rows] = await sequelize.query(
+  const result = await sequelize.query(
     postgres
       ? `SELECT 1 AS ok FROM information_schema.columns WHERE table_schema = 'public' AND LOWER(table_name) = LOWER(:table) AND LOWER(column_name) = LOWER(:column)`
       : `SELECT 1 AS ok FROM information_schema.columns WHERE table_schema = DATABASE() AND LOWER(table_name) = LOWER(:table) AND LOWER(column_name) = LOWER(:column)`,
     { replacements: { table, column } }
   );
-  return (rows as unknown[]).length > 0;
+  const rows = Array.isArray(result) ? result[0] : result;
+  return Array.isArray(rows) && rows.length > 0;
 }
 
 export async function ensureRateBlockSchema() {
-  if (sequelize.getDialect() !== "postgres") {
-    await sequelize.query(`
-      CREATE TABLE IF NOT EXISTS rate_block_fulfillment (
-        id VARCHAR(191) NOT NULL PRIMARY KEY,
-        rate_block_id VARCHAR(191) NOT NULL,
-        sale_id VARCHAR(191) NOT NULL,
-        fulfilled_weight_grams DECIMAL(14,4) NOT NULL,
-        status ENUM('ACTIVE','REVERSED') NOT NULL DEFAULT 'ACTIVE',
-        reversed_at DATETIME NULL,
-        created_at DATETIME NOT NULL,
-        UNIQUE KEY rate_block_sale (rate_block_id, sale_id)
-      )
-    `);
+  if (sequelize.getDialect() === "postgres") {
+    // Columns/tables come from supabase/migrations — no request-time DDL/asserts.
+    return;
   }
+  await sequelize.query(`
+    CREATE TABLE IF NOT EXISTS rate_block_fulfillment (
+      id VARCHAR(191) NOT NULL PRIMARY KEY,
+      rate_block_id VARCHAR(191) NOT NULL,
+      sale_id VARCHAR(191) NOT NULL,
+      fulfilled_weight_grams DECIMAL(14,4) NOT NULL,
+      status ENUM('ACTIVE','REVERSED') NOT NULL DEFAULT 'ACTIVE',
+      reversed_at DATETIME NULL,
+      created_at DATETIME NOT NULL,
+      UNIQUE KEY rate_block_sale (rate_block_id, sale_id)
+    )
+  `);
   const columns = [
     { name: "fulfilledWeightGrams", ddl: "DECIMAL(14,4) NOT NULL DEFAULT 0" },
     { name: "origin", ddl: "VARCHAR(191) NULL" },
@@ -61,9 +64,6 @@ export async function ensureRateBlockSchema() {
   ];
   for (const column of columns) {
     if (await columnExists("rate_block", column.name)) continue;
-    if (sequelize.getDialect() === "postgres") {
-      throw new Error(`rate_block.${column.name} is missing. Apply the operational migration before using PostgreSQL.`);
-    }
     await sequelize.query(`ALTER TABLE rate_block ADD COLUMN ${column.name} ${column.ddl}`);
   }
 }

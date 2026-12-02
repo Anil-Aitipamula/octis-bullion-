@@ -1,5 +1,4 @@
 import { sequelize } from "./sequelize";
-import { assertPostgresTables } from "./postgres-schema";
 
 let exchangeSchemaReady: Promise<void> | null = null;
 
@@ -14,7 +13,8 @@ const MOVEMENT_ENUM = `
 export function ensureExchangeSchema() {
   if (!exchangeSchemaReady) {
     if (sequelize.getDialect() === "postgres") {
-      exchangeSchemaReady = assertPostgresTables(["exchange_entry", "exchange_item", "stock_movement"]);
+      // Schema comes from supabase/migrations — skip request-time asserts on Vercel.
+      exchangeSchemaReady = Promise.resolve();
       return exchangeSchemaReady;
     }
     exchangeSchemaReady = (async () => {

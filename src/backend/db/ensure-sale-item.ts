@@ -1,5 +1,4 @@
 import { sequelize } from "./sequelize";
-import { assertPostgresTables } from "./postgres-schema";
 
 let saleItemSchemaReady: Promise<void> | null = null;
 
@@ -46,7 +45,6 @@ async function ensureSaleCommercialSchema() {
     }
   }
   if (postgres) {
-    await assertPostgresTables(["sale_rate_history"]);
     return;
   }
   await sequelize.query(`
@@ -72,16 +70,9 @@ async function ensureSaleCommercialSchema() {
 export function ensureSaleItemSchema() {
   if (!saleItemSchemaReady) {
     if (sequelize.getDialect() === "postgres") {
-      saleItemSchemaReady = (async () => {
-        await assertPostgresTables(["sale_item", "sale"]);
-        await ensureSaleCommercialSchema();
-        // PostgreSQL schema and legacy-line backfills are applied by Supabase
-        // migrations. Request handlers must be DML-only: the session-pooler
-        // application role is deliberately not a schema owner.
-      })().catch((error) => {
-        saleItemSchemaReady = null;
-        throw error;
-      });
+      // Schema comes from supabase/migrations — never DDL / information_schema
+      // storms on the Vercel request path.
+      saleItemSchemaReady = Promise.resolve();
       return saleItemSchemaReady;
     }
     saleItemSchemaReady = (async () => {
