@@ -9,11 +9,18 @@ import {
   Counterparty,
   AppSetting,
 } from "../src/backend/db";
+import { isPostgresUrl } from "../src/backend/db/connection";
 import { hashPassword } from "better-auth/crypto";
 
 async function main() {
-  console.log("🌱 Syncing Bullion MySQL database schema...");
-  await syncDatabase();
+  if (isPostgresUrl()) {
+    // Schema comes from supabase/migrations — do not Sequelize.alter on Postgres.
+    console.log("🌱 Connecting to Postgres (migrations already applied)...");
+    await sequelize.authenticate();
+  } else {
+    console.log("🌱 Syncing Bullion MySQL database schema...");
+    await syncDatabase();
+  }
 
   console.log("🌱 Seeding App Settings...");
   const settings = [
