@@ -1,6 +1,6 @@
 import "dotenv/config";
-import { Payment } from "../src/lib/db/models/Payment";
-import { sequelize } from "../src/lib/db/sequelize";
+import { Payment } from "../src/backend/db/models/Payment";
+import { sequelize } from "../src/backend/db/sequelize";
 
 async function main() {
   console.log("Checking and syncing Payment table...");

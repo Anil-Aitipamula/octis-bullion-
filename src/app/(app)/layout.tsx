@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
-import { getCurrentUser } from "@/lib/auth/session";
-import { Sidebar } from "@/components/sidebar";
+import { getCurrentUser } from "@/backend/auth/session";
+import { Sidebar } from "@/frontend/components/layout/sidebar";
 
 export default async function AppLayout({
   children,
@@ -20,9 +20,9 @@ export default async function AppLayout({
   };
 
   return (
-    <div className="flex h-screen overflow-hidden">
+    <div className="flex h-screen overflow-hidden" style={{ background: "var(--cream)" }}>
       <Sidebar user={user} />
-      <main className="flex-1 overflow-y-auto p-6 lg:p-8">
+      <main className="flex-1 overflow-y-auto p-6 lg:p-8 main-content-bg">
         <div className="max-w-7xl mx-auto animate-fadeIn">{children}</div>
       </main>
     </div>

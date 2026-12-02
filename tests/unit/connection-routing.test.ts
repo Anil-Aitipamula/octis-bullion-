@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { runtimeDatabaseUrl } from "@/lib/db/connection";
+import { runtimeDatabaseUrl } from "@/backend/db/connection";
 
 const sessionUrl = "postgresql://postgres.project:secret@aws-0-region.pooler.supabase.com:5432/postgres";
 

@@ -22,8 +22,8 @@
 
 import { describe, it, expect } from "vitest";
 import Decimal from "decimal.js";
-import { parseDateRange } from "../../src/lib/services/report-service";
-import { generateCsv, type CsvColumn } from "../../src/lib/utils/export-csv";
+import { parseDateRange } from "../../src/backend/services/report-service";
+import { generateCsv, type CsvColumn } from "../../src/shared/utils/export-csv";
 
 // ---------------------------------------------------------------------------
 // In-Memory Authoritative Reporting Engine & Ledger Simulator

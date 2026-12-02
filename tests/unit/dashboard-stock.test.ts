@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import Decimal from "decimal.js";
-import { sumStockByMetal } from "../../src/lib/services/dashboard-service";
+import { sumStockByMetal } from "../../src/backend/services/dashboard-service";
 
 describe("Dashboard stock totals", () => {
   it("sums gold and silver with decimal weights and ignores other metals", () => {

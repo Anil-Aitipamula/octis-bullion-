@@ -6,50 +6,53 @@ No keyboard shortcuts were found. No CSV or file export was found. Print exists 
 
 Nothing in the pending client list has been added yet. "New functionality" below is the pending request, not a change already made. "Proposed behaviour change" is empty until the client approves one.
 
-Shared shell, keep on every page: sidebar routes and labels, mobile menu, light/dark theme, profile link, role badge, sign out. Admin-only controls stay admin-only.
+Shared shell: original Bullion sidebar (flat dark brown, MENU list, brand + user pills). Footer: compact Settings + Sign out icons. Cream main content. Gold Shop–style icon/chip tabs stay on Settings and Reports. No light/dark theme toggle. Admin-only controls stay admin-only.
+
+Settings page uses icon tabs for Masters, Rates Desk, Bank Accounts, and Coins & Bars (`?tab=`). Routes `/masters`, `/rates`, `/bank-accounts`, and `/denominations` stay reachable with the same labels via those tabs and direct URLs; they are not separate sidebar items.
+
+Shared date filter (Gold Shop calendar): `PeriodFilter` / `DateRangeCalendarPicker` in `src/frontend/components/ui/` with `useUrlDateRange` (`dateFrom` / `dateTo` / `period` query params). Reuse on Dashboard, Reports, and any register that needs a date window. Pills: Today, This month, Date range (click-click calendar, Clear, 6 months).
 
 ## Dashboard
 
-- Inventory: gold and silver totals, receipts, payments, outstanding, pending invoices, purity stock, recent movements, purchases, sales, payments, bookings, exchanges, and refine. Each card or panel links to its module. Shortcuts: Purchases, Sales, Payments, Outstanding, Stock Master, Bookings, Debit Credit, Ledger.
+- Inventory: Gold Shop–style cream/gold metric cards, shortcuts, panels, and Get balance. Gold and silver totals, receipts, payments, outstanding, pending invoices, purity stock, recent movements, purchases, sales, payments, bookings, exchanges, and refine. Each card or panel links to its module. Shortcuts: Purchases, Sales, Payments, Outstanding, Stock Master, Bookings, Ledger.
 - Workflow: open dashboard, read the figure, follow the link into the register already filtered by the dashboard date where the link carries a date.
 - Preserve: every shortcut and recent-activity link. Gold uses `#8A6230` when the metal code is `GOLD`.
 - Shop cash, shop bank, and their total are separate cards. They are not party outstanding.
 - Proposed behaviour change: none.
 - Verify: every shortcut still opens the same route, and gold/silver figures still come from stock movements.
 
-## Party Master (`/counterparties`)
+## Parties (`/counterparties`) — aligned with Gold Shop main tool
 
-- Inventory: search by name, serial, or phone. Select a party from the list. Admin actions: New, Save, Update, Delete. Sections: identity (individual/organisation, customer/supplier/both, name parts, alias, serial assigned when blank), contact (two phones, reference, Verify Contact), address (state, district, taluka, village, PIN, email), personal (PAN, Aadhaar, GSTIN, occupation, dates, reference by, communication), financial (credit limit, opening date, opening debit, opening credit, bank name, IFSC, account, branch), extra (VIP, event, udhari). Ledger, Capture Photo, and Capture Thumb buttons. PAN, GSTIN, and IFSC are uppercased as typed.
-- Workflow: search, select, edit, save. Verify Contact checks the number already on the form. Photo and thumb show a notice because no camera or scanner is connected. They must remain visible.
-- Preserve: every field, the blank-serial default, and the three extra buttons.
-- New, not built: using reference person on a report. Opening debit and credit are stored and are not posted into outstanding.
-- Proposed behaviour change: none.
-- Verify: a staff user still cannot save or delete. An admin still can. Photo and thumb still explain that nothing was stored.
+- Inventory: directory with Active/Deleted and All / Customers / Parties filters. Admin buttons: **Add Customer** and **Add Party** (separate modals). Customer form: name*, mobile*, Individual/Organisation, email, city, address, Aadhaar, PAN, DOB, anniversary, notes — saved as trade role `CUSTOMER`. Party form: name*, Individual/Organisation*, mobile, email, supplier code/WhatsApp/tags, tax/address/bank, notes — saved as trade role `SUPPLIER`. Soft delete/restore. Serial auto-assigned (`P-00001`).
+- Workflow: Add Customer and Add Party create separate records. Edit opens the matching form. Staff view-only.
+- Preserve: party kind chips are legacy Bullion **Individual / Organisation** only (not Gold Shop vendor subtypes). Customers stay separate from parties.
+- Deferred: Groups, Sync, Outstanding tab, party detail page, BOTH trade role UI.
+- Verify: Add Customer creates CUSTOMER; Add Party creates SUPPLIER with chosen Individual/Organisation; sale picks customers; purchase picks parties.
 
 ## Purchase (`/purchases`)
 
-- Inventory: search invoice or supplier. Filters: All/Draft/Posted/Cancelled, all metals. Summary cards: amount, weight, cash count, bank count, link to Pending Invoices. Table: date, invoice, supplier, metal and purity, weight, rate, total, payment label, invoice flag, status. Row actions: view, mark or clear pending (bank mode only), Fix Rate (unfixed and not cancelled), Post (draft), Cancel (admin, posted). New Purchase form: supplier, contact, metal, purity, weight, fixed or unfixed rate, payment mode, notes. Fix Rate modal. Cancel asks for a reason.
-- Workflow: save a draft, post it to stock, or cancel a posted invoice. Payment mode on the invoice does not post money.
-- Preserve: draft then post, unfixed then fix, pending-invoice flag, cash and bank summary cards, and the pending-invoices link.
+- Inventory: Gold Shop–style KPI tiles (Items, Total inward wt, Total value, Avg value/g, Cash/Bank with Pending invoices link), filter card (search, status, metal), cream/gold register table. Summary still covers amount, weight, cash count, bank count. Table: date, invoice, vendor, metal and purity, weight, rate, total, payment label, invoice flag, ledger (DRAFT/POSTED/CANCELLED), fulfillment status. Fulfillment statuses: Open; Paid · undelivered; Delivered · unpaid; Complete — editable from the register and edit modal. Row actions: edit (opens full edit), mark or clear pending (bank mode only), Fix Rate (unfixed and not cancelled; once fixed rate cannot change), Post (draft), Cancel (admin, posted). Clicking a row opens full edit. New Purchase modal: vendor dropdown (name only), metal, purity, weight, fixed/unfixed rate toggle, payment mode, notes; outstanding cards sit below the total. Fix Rate modal. Cancel asks for a reason.
+- Workflow: save a draft, post it to stock (marks delivery received), or cancel a posted invoice. Payment mode on the invoice does not post money — real money is `/payments`. Mark paid requires a linked posted Payment. Posted delivery stays locked until cancel. Cancel (admin) reverses stock only if vault still has the weight, and cancels linked Payments (with bank ledger reverse).
+- Preserve: draft then post, unfixed then fix (immutable after fix), pending-invoice flag, cash and bank summary cards, and the pending-invoices link.
 - New, not built: none on this screen beyond keeping the current invoice.
 - Proposed behaviour change: none.
 - Verify: a draft still does not move stock. Post and cancel still do. Staff still cannot cancel.
 
 ## Sell (`/sales`)
 
-- Inventory: same register pattern as Purchase, plus a Making column. New Sale supports more than one line, stored making charge, booking rate stored beside the selling rate, fixed or unfixed, payment mode, notes. Line table shows a discount column that is explicitly not stored. Booking picker can open `/sales` with party, weight, and rate filled from a rate block, then mark that block fulfilled after the sale exists. Links to Making Changes and Pending Invoices. Actions match Purchase: view, pending, Fix Rate, Post, Cancel.
-- Workflow: create draft or post, optionally from a booking. Making is stored and is not part of the invoice total (`weight × rate` in `prepareLines`).
-- Preserve: multi-line entry, making display, booking prefill, fulfill-after-save, unfixed fix, pending flag, and the two report links. Keep the discount placeholder until a real discount is approved. Do not remove it and do not start calculating it without approval.
-- New, not built: origin, discount that changes the total, previous/current/resulting outstanding, and a receipt posted from the sale.
+- Inventory: Gold Shop–style register matching Purchase (KPI tiles, compact filters, cream/gold table). Plus Making column. Register columns: date, invoice, customer, metal, weight, rate/g, making, total, pay (Cash/Bank · Pending), ledger (Draft/Posted/Cancelled), fulfillment status, actions. Fulfillment statuses match Purchase: Open; Paid · undelivered; Delivered · unpaid; Complete — editable from the register and detail modal. Posting sets deliveryDone (stock out). Pending invoice flag shows on Pay (bank only). New Sale: customer dropdown (name only — no buyer name/phone fields), metal/purity (no item code/name fields; defaults from metal), multi-line, stored making charge, booking rate beside selling rate, fixed or unfixed, payment mode, notes. Line table shows a discount column that is explicitly not stored. Booking picker can open `/sales` with party, weight, and rate filled from a rate block, then mark that block fulfilled after the sale exists. Links to Making Changes and Pending Invoices. Actions match Purchase: edit/view (pencil), Pend/Clear (bank), Fix, Post, Cancel (admin).
+- Workflow: create draft or post, optionally from a booking. Making is stored and is not part of the invoice total (`weight × rate` in `prepareLines`). Invoice payment mode stays descriptive; Mark paid requires a linked posted Payment. Posted delivery stays locked until cancel. Cancel (admin) reverses stock and cancels linked Payments (with bank ledger reverse).
+- Preserve: multi-line entry, making display, booking prefill, fulfill-after-save, unfixed fix, pending flag, fulfillment statuses, and the two report links. Keep the discount placeholder until a real discount is approved. Do not remove it and do not start calculating it without approval.
+- New, not built: origin, discount that changes the total, previous/current/resulting outstanding, and a receipt posted from the sale form itself.
 - Proposed behaviour change: none.
 - Verify: posting still writes one sale movement. Making still does not change `totalAmount` until the client approves a formula.
 
 ## Payment / Receipt (`/payments`)
 
-- Inventory: totals for received, paid, and count. Tabs: All, Receipts, Payments, and All/Posted/Cancelled. Date from and to. Mode filter: cash, bank transfer, UPI, cheque, RTGS/NEFT, other. Search payment number, party, or reference. Buttons: Receive Money, Pay Money, Drawer Closing. Table: number and date, type, party, mode and reference, linked invoice, amount, status. Actions: party ledger, print slip, reverse (admin). Create form: party, amount, mode, reference, optional linked purchase or sale, cash denomination count when mode is cash, notes. Reverse asks for a reason.
-- Workflow: post a receipt or a payment for any amount. Cash mode requires the denomination sheet to match. Reverse marks the row cancelled.
+- Inventory: totals for received, paid, and count. Tabs: All, Receipts, Payments, and All/Posted/Cancelled. Date from and to. Mode filter: cash, bank transfer, UPI, RTGS/NEFT, other. Search payment number, party, or reference. Buttons: Receive Money, Pay Money, Drawer Closing. Table: number and date, type, party, mode and reference, linked invoice, amount, status. Actions: party ledger, print slip, reverse (admin). Create form: party, amount, mode, reference, optional linked purchase or sale, cash denomination count when mode is cash, notes. Reverse asks for a reason.
+- Workflow: post a receipt or a payment for any amount. Cash mode requires the denomination sheet to match. Bank / UPI / RTGS require a bank account (writes `BankLedger` for the dashboard bank tile). Linking a payment to a Purchase/Sale sets that invoice’s paymentDone; reversing the last linked payment clears it. Reverse marks the row cancelled.
 - Preserve: both create buttons, denomination match, optional invoice link, print, and the jump to Drawer Closing.
-- New, not built: separate bank-account balances.
+- New, not built: none.
 - Proposed behaviour change: none.
 - Verify: a receipt smaller than an invoice still posts. Cash still refuses a denomination total that does not match. Staff still cannot reverse.
 
@@ -63,7 +66,8 @@ Shared shell, keep on every page: sidebar routes and labels, mobile menu, light/
 
 ## Stock Master (`/stock`) and Stock Wise Inventory (`/stock-inventory`)
 
-- Inventory: both use `StockClient`. Cards for gold, silver, inventory value, and bucket count. Search metal or purity. Metal filter. Formula line: Available = Opening + Purchased − Sold + Exchange in − Exchange out + Adjustment in − Adjustment out. Columns for each of those buckets. Row action: view the bucket ledger. Stock Master, admin only: Set Opening Stock, including from a bucket that has none. Inventory hides opening-stock editing and says opening is set on Stock Master.
+- Stock Wise Inventory is not in the sidebar; route `/stock-inventory` may still exist. Stock Master stays in the menu.
+- Inventory: both use `StockClient`. Cards for gold, silver, inventory value, and bucket count. Search metal or purity. Metal filter. Formula line: Available = Opening + Purchased − Sold + Exchange in − Exchange out + Refine in − Refine out + Adjustment in − Adjustment out. Columns for each of those buckets. Row action: view the bucket ledger. Stock Master, admin only: Set Opening Stock, including from a bucket that has none. Inventory hides opening-stock editing and says opening is set on Stock Master.
 - Workflow: find a bucket, open its movements, set opening once on Stock Master. Later quantity changes go to Adjustments.
 - Preserve: both routes, the shared columns, and the inventory page's refusal to edit opening stock.
 - New, not built: none.
@@ -72,21 +76,19 @@ Shared shell, keep on every page: sidebar routes and labels, mobile menu, light/
 
 ## Exchange (`/exchanges`)
 
-- Inventory: list with Open, post, cancel, and delete. Form: party, dates, mode, ledger action stored as typed, item gross weight, touch, point, actual touch, fine weight, rates, discounts, charges, making type stored as typed. Item Edit and Remove. Buttons: Save, Save & Post. Purchase and Sell modes are labelled on the form. Cancel and delete ask for a reason.
-- Workflow: enter items, save a draft, or save and post. Post moves gross grams only for purchase and sell modes. Exchange mode posts no stock. Figures are stored as entered and are not calculated.
-- Preserve: draft, post, cancel, delete, item edit and remove, and the "stored as entered" fields.
-- New, not built: derived fine weight, metal value, and party outstanding from the voucher.
+- Inventory: Gold Shop–style register matching Purchase/Sales (KPI tiles, compact filters, cream/gold table). List with Open, post, cancel, and delete. Transaction UI is a full-page workspace (not a scrolling modal): compact header (date, voucher), then party balance tiles above the body (Gold, Metal/silver, Cash receivable, Bank payable — filled on customer/vendor select), left ~60% metal toggle + party + incoming items (name, metal, gross, purity %, point, actual purity %, fine — metal only; no item rate) + outgoing Ex. fine, then a separate Charges block (making / wastage / additional — not part of received metal), right ~40% mode / exchange target / automatic settlement (Cash/Bank mode + bank account when bank), fixed footer Cancel · Save Draft · Post Exchange. No catalogue purity dropdown on items and no header purity beside Gold/Silver; stock still posts to the metal default purity bucket. No contact field on the form (contact still filled from party master on select). Balance tiles: Gold + Metal grams, Cash = customer receivable, Bank = supplier payable (Receivable / Payable / Settled). Settlement panel shows only the relevant Purchase or Sell fields for the gap. No stock preview panel on the form. Actual purity auto-fills as Purity + Point (point may be negative). Fine auto-fills as gross × actual purity ÷ 100 and can be overridden. Gap logic on Exchange: items fine &lt; Ex. Fine → Sell panel (shortfall); items fine &gt; Ex. Fine → Purchase panel (excess); equal → metal swap only. Purchase/Sell modes keep their own cash panels. Cancel and delete ask for a reason.
+- Workflow: enter assayed items → set Ex. Fine Weight on Exchange → rate fills receipt for the gap → Save Draft / Post Exchange. Gap on Exchange mode only: items fine &lt; Ex. fine → Sell settlement; items fine &gt; Ex. fine → Purchase settlement; equal → neither opens. Post: Purchase receives item fine; Sell issues item fine; Exchange receives item fine and issues Ex. Fine Weight; settlement legs post as Payment rows (Cash or Bank with account → BankLedger). Party is required when receipt amount &gt; 0. Cancel reverses stock and cancels those Payments (with bank ledger reverse).
+- Preserve: draft, post, cancel, delete, item edit/remove, three modes, party Gold/Metal/Cash/Bank tiles on select, gap Sell/Purchase under Exchange, voucher-level making/wastage/additional charges (outside Incoming items).
+- New, not built: party metal dual balance updated from Exchange (dual balance still Sale/Purchase/Settlement).
 - Proposed behaviour change: none.
-- Verify: exchange mode still writes no stock movement. Purchase and sell modes still move gross grams.
+- Verify: shortfall opens Sell; excess opens Purchase; equal has no cash leg; post moves fine grams as above. Equal EXCHANGE stock check nets same-bucket receipts against Ex. fine issue (vault only needs the shortfall gap).
 
 ## Refine (`/refines`)
 
-- Inventory: date from and to, search party, item, or voucher, clear filters, new entry, Open, Close, Save. Fields for input and output weight and fine, touch, actual touch, actual fine, and optional loss. Loss placeholder: enter only if known.
-- Workflow: record the voucher. Saving does not move stock.
-- Preserve: optional loss left blank, date filter, and clear.
-- New, not built: refining charge, stock movement, and a profit-and-loss transfer with history.
-- Proposed behaviour change: none.
-- Verify: save still creates no stock movement and no payment.
+- Inventory: date from/to, search, View all, New Refine, Open, Post (draft). Compact cream/gold form. Metal Gold/Silver autofills available **unrefined** stock from posted Exchange items (modes Purchase/Exchange) not yet reserved/consumed. Fields: Item code/name, Out Wt, Out Fine, Touch, A. Fine, A. Touch (weighted), In Fine (primary entry), Output purity (default 24K / 999), optional loss/charge. Profit/Loss = In Fine − Out Fine (green/red). Recovery Diff = In Fine − A. Fine. Status DRAFT / POSTED / CANCELLED.
+- Workflow: Save Draft reserves source lots (no stock). Save & Post: `REFINE_OUT` deducts **stock-backed** fine by source purity (PURCHASE lines fully; EXCHANGE lines only net receipt after same-purity Ex.fine issue — equal swap needs no vault OUT); `REFINE_IN` adds In Fine only to refined purity. Profit grams are not posted to stock. Not a Purchase/Sale. Admin cancel reverses movements and frees lots. Optional cash P/L transfer remains a non-posting memo.
+- Preserve: date filter, clear, Open, optional loss blank, non-posting cash P/L memo history.
+- Verify: draft creates no stock movement; post writes REFINE_OUT/IN; consumed Exchange lines leave the unrefined pool; cancel restores availability; Exchange Report still lists all posted lines.
 
 ## Bookings (`/rate-blocks`)
 
@@ -99,6 +101,7 @@ Shared shell, keep on every page: sidebar routes and labels, mobile menu, light/
 
 ## Dual Settlement (`/settlements`)
 
+- Not in the sidebar (P2 / deferred from day-to-day menu). Route `/settlements` may still exist.
 - Inventory: search by settlement number, party, or reference. Status All, Posted, Cancelled. Party filter. New settlement: metal grams and direction, cash amount, reference, notes. Cancel with a reason. History list.
 - Workflow: one save posts a payment when cash is above zero and an adjustment movement when metal is above zero. Cancel reverses both.
 - Preserve: combined metal and cash on one form, and the history row.
@@ -117,6 +120,8 @@ Shared shell, keep on every page: sidebar routes and labels, mobile menu, light/
 
 ## Debit Credit (`/reports/debit-credit`)
 
+- Not in the sidebar and not as a hub directory card. Reachable from Reports Accounting icon-tab group and direct route `/reports/debit-credit`.
+
 - Inventory: same outstanding source as Outstanding Master, with debit, credit, and balance columns. Date range and search. Print.
 - Workflow: filter, read, print.
 - Preserve: print and the shared balance with Outstanding.
@@ -133,21 +138,42 @@ Shared shell, keep on every page: sidebar routes and labels, mobile menu, light/
 - Proposed behaviour change: none.
 - Verify: an unchanged making charge still does not appear.
 
+## Voucher numbers (Gold Shop style)
+
+- Shared helper `generateVoucherNumber` / `resolveVoucherNumber` (`src/shared/voucher/`).
+- Format `PREFIX-YY-NNNN` starting at **1001** for each prefix and year (same as Gold Shop).
+- Prefixes: Purchase `PUR`, Sale `SALE`, Exchange `EXC`, Payment made `PAY`, Payment received `REC`.
+- Used on create for purchases, sales, exchanges, and payments (including exchange cash legs). Forms prefill via `suggestVoucherNumberAction`.
+- Preserve: uniqueness across purchase invoice, sale invoice, exchange voucher, and payment number fields.
+- Verify: first purchase of the year is `PUR-26-1001`; next sale is `SALE-26-1001`; a receipt is `REC-26-1001`.
+
+## Cash / Bank / Metal ledgers
+
+- Cash Ledger (`/reports/cash-ledger`): Gold Shop Cash Flow Ledger template — date, status, fund, description, Cash In (+), Cash Out (−), running balance. Source = posted `Payment` rows with mode `CASH`. Cancelled rows shown flagged without moving balance. Description links to Payments. Date range + Generate + Excel/PDF.
+- Bank Ledger (`/reports/bank-ledger`): Gold Shop Bank Transaction Ledger template with multi-bank switch (All | each shop bank | Not assigned). Source = `BankLedger` + bank-mode payments without a tagged account. Shows Bank In/Out, running balance, bank chip when All is selected. Linked to Payments; reversals flagged. Uses bank accounts from Settings → Bank Accounts.
+- Metal Ledger (`/reports/metal-ledger`): Gold Shop Metal Weight Ledger template — date, movement status, description, Metal In (+), Metal Out (−), running grams. Source = append-only `StockMovement`. Metal filter. Rows link to Purchases / Sales / Exchanges / Adjustments / Stock Ledger as applicable.
+- Preserve: payment posting and bank ledger write path; stock movement signs; existing bank account master.
+- Verify: one cash receipt raises Cash In and running balance. A bank receipt on SBI appears under SBI and All. A sale movement raises Metal Out and lowers running grams.
+
 ## Reports directory (`/reports`)
 
-- Inventory: summary cards and these reports: Purchase Register, Pending Invoices, Sales Register, Making Changes, Current Stock, Supplier-wise Purchase, Buyer-wise Sales, Purchase vs Sales, Bullion Profit (admin only), Debit Credit, Transaction History. Staff see Profit as restricted.
-- Preserve: every report card and the admin lock on profit.
-- New, not built: Repeat Customer Report.
+- Inventory: Gold Shop Financials–style chrome — breadcrumb `Reports / {report}`, desktop icon module tabs with hover/click related-report menus, mobile module chips + report chips (`ReportsChrome` + `ReportsNav`). Groups: Overview; Sales (Register, Buyer-wise, Profit, Repeat Customers); Purchases (Register, Supplier-wise, Pending Invoices, Purchase vs Sales); Inventory (Current Stock, Exchange Report, Making Changes, Making History, Transaction History, Stock Ledger); Accounting (Daybook, Cash Ledger, Bank Ledger, Metal Ledger, Debit Credit). Shared view chrome: `GsKpi` cards, cream `card` / `table-gold` panels, brown **Generate Report**, Excel/PDF export icons, gold empty-state copy. Hub directory cards list Daybook, Cash/Bank/Metal ledgers, Exchange Report, and the other registers (Debit Credit stays off the hub cards). Staff see Profit as restricted. Daybook and Stock Ledger are not separate sidebar items. Sidebar Reports stays active on `/daybook` and `/transactions`.
+- Exchange Report (`/reports/exchange`): legacy Gold Shop EXCHANGE REPORT layout with OCTIS fields — Sr., Date, Party, Gross wt., Purity % (was Tounch), Fine wt., Actual purity % (was AT), Actual fine wt.; Opening Balance + Total; date/metal filters; Excel/PDF. Source = posted `Exchange` items.
+- Preserve: every remaining report card and the admin lock on profit; report data columns and calculations; Settings icon tabs remain separate and unchanged.
 - Proposed behaviour change: none.
-- Verify: a staff user still cannot open profit. Every other card still opens.
+- Verify: a staff user still cannot open profit. Every other card still opens. Icon tabs group related reports. Excel/PDF icons export from each register panel.
 
 ## Also keep, even though they were not in the pending list
 
-- Rates Desk (`/rates`): buy and sell rate entry, margin, landed-cost display, edit an existing rate.
-- Coins & Bars (`/denominations`): Breakdown and Budget Taker, live rate board, catalogue search, metal and type filters, admin add and edit of a denomination and its premium.
-- Adjustments (`/adjustments`): search, create an increase or decrease with reason, admin cancel with reason. This is the path for stock corrections after opening stock.
-- Transactions (`/transactions`): search reference, invoice, or user, and inspect a movement.
-- Masters (`/masters`): metal and purity tabs, search, admin create, edit, and sort order.
+- Rates Desk (`/rates`, via Settings tab): buy and sell rate entry, margin, landed-cost display, edit an existing rate. Not in the main sidebar menu.
+- Settings (`/settings`): Gold Shop–style System Settings — opened from the sidebar footer Settings icon; icon tabs for Masters, Rates Desk, Bank Accounts, and Coins & Bars (`?tab=`), centered section headers, modules embedded in muted cards.
+- Coins & Bars (`/denominations`, via Settings tab): Breakdown and Budget Taker, live rate board, catalogue search, metal and type filters, admin add and edit of a denomination and its premium.
+- Bank Accounts (`/bank-accounts`, via Settings tab): named shop bank accounts for non-cash payment modes.
+- Adjustments (`/adjustments`): not in the sidebar; route may still exist. Search, create an increase or decrease with reason, admin cancel with reason. This is the path for stock corrections after opening stock.
+- Loans (`/loans`): not in the sidebar; route may still exist.
+- Transactions / Stock Ledger (`/transactions`, under Reports): search reference, invoice, or user, and inspect a movement.
+- Daybook (`/daybook`, under Reports): posted purchases, sales, receipts, payments, and exchanges for a date window.
+- Masters (`/masters`, via Settings tab): metal and purity tabs, search, admin create, edit, and sort order. Purities follow Gold Shop lists globally: gold `24K`/`22K`/`18K`… (plus Custom), silver `999`/`92.5` (plus Custom). Standard rows are ensured on metal load and via Sync GS lists. Transaction forms (Purchases, Sales, Bookings, Stock, Adjustments, Coins & Bars, Settlements, Counter, Exchanges, Refines) use the shared `MetalPurityField` — same choices and custom purity commit as Gold Shop.
 - Profile (`/profile`): the signed-in user.
 
 ## Permissions that stay

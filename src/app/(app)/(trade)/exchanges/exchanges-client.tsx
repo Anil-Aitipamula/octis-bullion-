@@ -1,0 +1,1664 @@
+"use client";
+
+import { useEffect, useMemo, useState, useTransition } from "react";
+import Decimal from "decimal.js";
+import {
+  ArrowLeft,
+  ArrowLeftRight,
+  Plus,
+  Search,
+  Scale,
+  FileText,
+  CheckCircle,
+  Clock,
+} from "lucide-react";
+import { formatCurrency, formatGrams, formatDate } from "@/shared/utils/helpers";
+import { getPartyDualBalanceAction } from "@/backend/actions/settlement-actions";
+import {
+  saveExchangeAction,
+  postExchangeAction,
+  deleteExchangeDraftAction,
+  cancelExchangeAction,
+} from "@/backend/actions/exchange-actions";
+import { GsKpiCard, GsKpiGrid } from "@/frontend/components/ui/gs-kpi";
+import { DateFilterBar, useUrlDateRange } from "@/frontend/components/ui/date-filter-bar";
+import { inDateRange } from "@/shared/utils/dates";
+import { useRouter } from "next/navigation";
+import { TxnDatePicker } from "@/frontend/components/ui/txn-date-picker";
+import { defaultPurityId, type PurityRow } from "@/shared/purity/match";
+import { suggestVoucherNumberAction } from "@/backend/actions/voucher-actions";
+import { VOUCHER_PREFIX } from "@/shared/voucher/prefixes";
+
+type Mode = "EXCHANGE" | "PURCHASE" | "SELL";
+
+interface Party {
+  id: string;
+  name: string;
+  phone?: string | null;
+  serialNumber?: string | null;
+}
+
+interface PurityOption {
+  id: string;
+  label: string;
+  fineness: string;
+}
+
+interface MetalOption {
+  id: string;
+  name: string;
+  code: string;
+  purities: PurityOption[];
+}
+
+interface ItemRow {
+  itemCode: string;
+  itemName: string;
+  metalId: string;
+  purityId: string;
+  grossWeight: string;
+  touch: string;
+  point: string;
+  actualTouch: string;
+  fineWeight: string;
+  applicableRate: string;
+  metalValue: string;
+  makingCharges: string;
+  wastage: string;
+  additionalCharges: string;
+}
+
+interface ExchangeRow {
+  id: string;
+  voucherNumber: string;
+  date: string;
+  metalId: string;
+  metalName: string;
+  metalCode: string;
+  purityId: string;
+  purityLabel: string;
+  counterpartyId: string;
+  partyName: string;
+  contactNumber: string;
+  ledgerAction: string;
+  mode: Mode;
+  makingType: string;
+  makingAmount: string;
+  grossWeight: string;
+  fineWeight: string;
+  targetFineWeight: string;
+  purchaseRate: string;
+  purchaseDiscount: string;
+  purchaseReceipt: string;
+  sellRate: string;
+  sellDiscount: string;
+  sellCharges: string;
+  sellReceipt: string;
+  paymentMode: "CASH" | "BANK_TRANSFER" | "UPI" | "RTGS_NEFT";
+  bankAccountId: string;
+  status: "DRAFT" | "POSTED" | "CANCELLED";
+  cancelReason: string;
+  items: ItemRow[];
+}
+
+type BankAccountOption = {
+  id: string;
+  accountName: string;
+  bankName: string;
+  accountReference: string;
+};
+
+/** Parse decimal-safe; ignore partial/invalid typing (e.g. "1-", ".", "-"). */
+function safeDecimal(value: string | number | null | undefined): Decimal | null {
+  if (value == null) return null;
+  const raw = String(value).trim();
+  if (raw === "" || raw === "-" || raw === "." || raw === "-.") return null;
+  if (!/^-?\d*\.?\d*$/.test(raw)) return null;
+  try {
+    const n = new Decimal(raw);
+    return n.isFinite() ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Actual purity = Purity + Point (point is a commercial adjustment; may be negative).
+ * If point is blank, actual purity equals purity.
+ */
+function calcActualTouch(touch: string, point: string) {
+  const t = safeDecimal(touch);
+  if (!t) return "";
+  const p = safeDecimal(point) || new Decimal(0);
+  return t.plus(p).toDecimalPlaces(4).toFixed(4);
+}
+
+/** Fine = gross × actual purity ÷ 100. Falls back to purity when actual is empty. */
+function calcFineFromTouch(gross: string, touch: string, actualTouch: string) {
+  const g = safeDecimal(gross);
+  const t = safeDecimal(actualTouch) || safeDecimal(touch);
+  if (!g || !t || g.lte(0) || t.lte(0)) return "";
+  return g.times(t).div(100).toDecimalPlaces(4).toFixed(4);
+}
+
+function moneyFromFine(fineGrams: Decimal, rate: string, discount: string, charges = "") {
+  if (fineGrams.lte(0)) return "0.00";
+  const r = safeDecimal(rate);
+  if (!r || r.lte(0)) return "";
+  const d = safeDecimal(discount) || new Decimal(0);
+  const c = safeDecimal(charges) || new Decimal(0);
+  return fineGrams.times(r).minus(d).plus(c).toDecimalPlaces(2).toFixed(2);
+}
+
+const emptyItem = (): ItemRow => ({
+  itemCode: "",
+  itemName: "",
+  metalId: "",
+  purityId: "",
+  grossWeight: "",
+  touch: "",
+  point: "",
+  actualTouch: "",
+  fineWeight: "",
+  applicableRate: "",
+  metalValue: "",
+  makingCharges: "",
+  wastage: "",
+  additionalCharges: "",
+});
+
+function sumField(rows: ItemRow[], field: "grossWeight" | "fineWeight") {
+  return rows.reduce((sum, row) => {
+    if (!row[field].trim()) return sum;
+    const value = Number(row[field]);
+    if (!Number.isFinite(value)) return sum;
+    return sum.plus(value);
+  }, new Decimal(0));
+}
+
+export function ExchangesClient({
+  role,
+  parties,
+  metals,
+  bankAccounts,
+  entries,
+}: {
+  role: string;
+  parties: Party[];
+  metals: MetalOption[];
+  bankAccounts: BankAccountOption[];
+  entries: ExchangeRow[];
+}) {
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  const [error, setError] = useState("");
+  const [open, setOpen] = useState(false);
+  const [editingId, setEditingId] = useState("");
+  const [status, setStatus] = useState<"DRAFT" | "POSTED" | "CANCELLED" | "">("");
+  const [voucherNumber, setVoucherNumber] = useState("");
+  const [date, setDate] = useState("");
+  const [metalId, setMetalId] = useState(metals[0]?.id || "");
+  const [purityId, setPurityId] = useState(
+    () => defaultPurityId(metals[0]?.purities || [], metals[0]?.code),
+  );
+  const [counterpartyId, setCounterpartyId] = useState("");
+  const [partyName, setPartyName] = useState("");
+  const [contactNumber, setContactNumber] = useState("");
+  const [ledgerAction, setLedgerAction] = useState("");
+  const [mode, setMode] = useState<Mode>("EXCHANGE");
+  const [makingType, setMakingType] = useState("");
+  const [makingAmount, setMakingAmount] = useState("");
+  const [wastage, setWastage] = useState("");
+  const [additionalCharges, setAdditionalCharges] = useState("");
+  const [items, setItems] = useState<ItemRow[]>([]);
+  const [draft, setDraft] = useState<ItemRow>(emptyItem());
+  const [editIndex, setEditIndex] = useState<number | null>(null);
+  const [targetFineWeight, setTargetFineWeight] = useState("");
+  const [purchaseRate, setPurchaseRate] = useState("");
+  const [purchaseDiscount, setPurchaseDiscount] = useState("");
+  const [purchaseReceipt, setPurchaseReceipt] = useState("");
+  const [sellRate, setSellRate] = useState("");
+  const [sellDiscount, setSellDiscount] = useState("");
+  const [sellCharges, setSellCharges] = useState("");
+  const [sellReceipt, setSellReceipt] = useState("");
+  const [paymentMode, setPaymentMode] = useState<"CASH" | "BANK_TRANSFER" | "UPI" | "RTGS_NEFT">("CASH");
+  const [bankAccountId, setBankAccountId] = useState("");
+  const [position, setPosition] = useState<{
+    gold: string;
+    metal: string;
+    cash: string;
+    bank: string;
+    cashLabel: "Receivable" | "Settled";
+    bankLabel: "Payable" | "Settled";
+  } | null>(null);
+  const [cancelId, setCancelId] = useState("");
+  const [cancelReason, setCancelReason] = useState("");
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("ACTIVE");
+  const [modeFilter, setModeFilter] = useState("ALL");
+
+  const metal = metals.find((row) => row.id === metalId);
+  const [purities, setPurities] = useState<PurityRow[]>(() => metal?.purities || []);
+
+  useEffect(() => {
+    const next = metal?.purities || [];
+    setPurities(next);
+    // Header purity is hidden; keep the metal default so stock can still post by bucket.
+    setPurityId((prev) =>
+      !prev || next.some((p) => p.id === prev)
+        ? prev || defaultPurityId(next, metal?.code)
+        : defaultPurityId(next, metal?.code),
+    );
+  }, [metalId, metal]);
+
+  const locked = status === "POSTED" || status === "CANCELLED";
+  const grossTotal = useMemo(() => sumField(items, "grossWeight"), [items]);
+  const fineTotal = useMemo(() => sumField(items, "fineWeight"), [items]);
+  const fineEntered = items.some((row) => row.fineWeight.trim() !== "");
+
+  /**
+   * EXCHANGE gap (items fine vs Ex. fine weight):
+   *   items fine < Ex. fine → shortfall → Sell only
+   *   items fine > Ex. fine → excess → Purchase only
+   *   equal (or Ex. fine blank) → nothing opens
+   */
+  const exchangeGap = useMemo(() => {
+    if (mode !== "EXCHANGE") {
+      return { kind: "none" as const, grams: new Decimal(0), baki: "0.000" };
+    }
+    const itemsFine = fineTotal;
+    const target = safeDecimal(targetFineWeight);
+    if (!fineEntered || !target || target.lt(0)) {
+      return { kind: "none" as const, grams: new Decimal(0), baki: "0.000" };
+    }
+    const diff = itemsFine.minus(target);
+    if (diff.abs().lt(0.00005)) {
+      return { kind: "equal" as const, grams: new Decimal(0), baki: "0.000" };
+    }
+    if (itemsFine.lt(target)) {
+      return { kind: "shortfall" as const, grams: target.minus(itemsFine), baki: "0.000" };
+    }
+    return { kind: "excess" as const, grams: itemsFine.minus(target), baki: "0.000" };
+  }, [mode, fineTotal, fineEntered, targetFineWeight]);
+
+  useEffect(() => {
+    if (locked || mode !== "EXCHANGE") return;
+    if (exchangeGap.kind === "shortfall") {
+      const next = moneyFromFine(exchangeGap.grams, sellRate, sellDiscount, sellCharges);
+      if (next !== "" && next !== sellReceipt) setSellReceipt(next);
+      if (purchaseReceipt !== "" && purchaseReceipt !== "0.00") setPurchaseReceipt("");
+    } else if (exchangeGap.kind === "excess") {
+      const next = moneyFromFine(exchangeGap.grams, purchaseRate, purchaseDiscount);
+      if (next !== "" && next !== purchaseReceipt) setPurchaseReceipt(next);
+      if (sellReceipt !== "" && sellReceipt !== "0.00") setSellReceipt("");
+    } else {
+      // equal / none — no Sell or Purchase settlement
+      if (sellReceipt !== "" && sellReceipt !== "0.00") setSellReceipt("");
+      if (purchaseReceipt !== "" && purchaseReceipt !== "0.00") setPurchaseReceipt("");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- sync cash from gap × rate only
+  }, [exchangeGap.kind, exchangeGap.grams.toString(), sellRate, sellDiscount, sellCharges, purchaseRate, purchaseDiscount, mode, locked]);
+
+  function resetForm() {
+    const today = new Date().toISOString().slice(0, 10);
+    setEditingId("");
+    setStatus("");
+    setVoucherNumber("");
+    setDate(today);
+    void suggestVoucherNumberAction(VOUCHER_PREFIX.EXCHANGE, today).then((res) => {
+      if (res.success) setVoucherNumber(res.data);
+    });
+    setMetalId(metals[0]?.id || "");
+    setPurityId("");
+    setCounterpartyId("");
+    setPartyName("");
+    setContactNumber("");
+    setLedgerAction("");
+    setMode("EXCHANGE");
+    setMakingType("");
+    setMakingAmount("");
+    setWastage("");
+    setAdditionalCharges("");
+    setItems([]);
+    setDraft(emptyItem());
+    setEditIndex(null);
+    setTargetFineWeight("");
+    setPurchaseRate("");
+    setPurchaseDiscount("");
+    setPurchaseReceipt("");
+    setSellRate("");
+    setSellDiscount("");
+    setSellCharges("");
+    setSellReceipt("");
+    setPaymentMode("CASH");
+    setBankAccountId("");
+    setPosition(null);
+    setError("");
+    setOpen(true);
+  }
+
+  function loadEntry(entry: ExchangeRow) {
+    setEditingId(entry.id);
+    setStatus(entry.status);
+    setVoucherNumber(entry.voucherNumber);
+    setDate(entry.date.slice(0, 10));
+    setMetalId(entry.metalId);
+    setPurityId(entry.purityId);
+    setCounterpartyId(entry.counterpartyId);
+    setPartyName(entry.partyName);
+    setContactNumber(entry.contactNumber);
+    setLedgerAction(entry.ledgerAction);
+    setMode(entry.mode);
+    setMakingType(entry.makingType);
+    const itemMaking = entry.items.reduce((sum, row) => {
+      const value = safeDecimal(row.makingCharges);
+      return value ? sum.plus(value) : sum;
+    }, new Decimal(0));
+    const itemWastage = entry.items.reduce((sum, row) => {
+      const value = safeDecimal(row.wastage);
+      return value ? sum.plus(value) : sum;
+    }, new Decimal(0));
+    const itemAdditional = entry.items.reduce((sum, row) => {
+      const value = safeDecimal(row.additionalCharges);
+      return value ? sum.plus(value) : sum;
+    }, new Decimal(0));
+    setMakingAmount(
+      entry.makingAmount.trim()
+        ? entry.makingAmount
+        : itemMaking.gt(0)
+          ? itemMaking.toFixed(2)
+          : "",
+    );
+    setWastage(itemWastage.gt(0) ? itemWastage.toFixed(4) : "");
+    setAdditionalCharges(itemAdditional.gt(0) ? itemAdditional.toFixed(2) : "");
+    setItems(
+      entry.items.map((row) => ({
+        ...row,
+        makingCharges: "",
+        wastage: "",
+        additionalCharges: "",
+      })),
+    );
+    setDraft(emptyItem());
+    setEditIndex(null);
+    setTargetFineWeight(entry.targetFineWeight || "");
+    setPurchaseRate(entry.purchaseRate);
+    setPurchaseDiscount(entry.purchaseDiscount);
+    setPurchaseReceipt(entry.purchaseReceipt);
+    setSellRate(entry.sellRate);
+    setSellDiscount(entry.sellDiscount);
+    setSellCharges(entry.sellCharges);
+    setSellReceipt(entry.sellReceipt);
+    setPaymentMode(entry.paymentMode || "CASH");
+    setBankAccountId(entry.bankAccountId || "");
+    setError("");
+    setOpen(true);
+    if (entry.counterpartyId) void loadBalance(entry.counterpartyId);
+  }
+
+  async function loadBalance(partyId: string) {
+    const res = await getPartyDualBalanceAction(partyId);
+    if (!res.success || !res.data) {
+      setPosition(null);
+      return;
+    }
+    const balances = res.data.metalBalances || [];
+    const sumFor = (code: string) =>
+      balances
+        .filter((row) => String(row.metalCode || "").toUpperCase() === code)
+        .reduce((sum, row) => sum.plus(row.netWeightGrams || 0), new Decimal(0));
+    const receivable = new Decimal(res.data.cashOutstanding?.customerReceivable || 0);
+    const payable = new Decimal(res.data.cashOutstanding?.supplierPayable || 0);
+    setPosition({
+      gold: sumFor("GOLD").toFixed(4),
+      metal: sumFor("SILVER").toFixed(4),
+      cash: receivable.toFixed(2),
+      bank: payable.toFixed(2),
+      cashLabel: receivable.gt(0) ? "Receivable" : "Settled",
+      bankLabel: payable.gt(0) ? "Payable" : "Settled",
+    });
+  }
+
+  function addOrUpdateItem() {
+    if (!draft.grossWeight.trim() || Number(draft.grossWeight) <= 0) {
+      setError("Gross weight must be positive.");
+      return;
+    }
+    const fine =
+      draft.fineWeight.trim() ||
+      calcFineFromTouch(draft.grossWeight, draft.touch, draft.actualTouch);
+    const rowMetalId = draft.metalId || metalId;
+    const rowMetal = metals.find((option) => option.id === rowMetalId);
+    const rowPurityId =
+      draft.purityId ||
+      purityId ||
+      defaultPurityId(rowMetal?.purities || [], rowMetal?.code);
+    const row = {
+      ...draft,
+      metalId: rowMetalId,
+      purityId: rowPurityId,
+      fineWeight: fine,
+    };
+    if (!row.fineWeight.trim() || Number(row.fineWeight) <= 0) {
+      setError("Enter purity (or fine weight) so fine grams can be calculated.");
+      return;
+    }
+    setError("");
+    setItems((current) => {
+      if (editIndex == null) return [...current, row];
+      return current.map((entry, index) => (index === editIndex ? row : entry));
+    });
+    setDraft(emptyItem());
+    setEditIndex(null);
+  }
+
+  function updateDraftField(key: keyof ItemRow, value: string) {
+    setDraft((current) => {
+      const next = { ...current, [key]: value };
+      if (key === "touch" || key === "point") {
+        const actual = calcActualTouch(next.touch, next.point);
+        if (actual) next.actualTouch = actual;
+      }
+      if (
+        key === "grossWeight" ||
+        key === "touch" ||
+        key === "point" ||
+        key === "actualTouch"
+      ) {
+        const auto = calcFineFromTouch(next.grossWeight, next.touch, next.actualTouch);
+        if (auto) next.fineWeight = auto;
+      }
+      return next;
+    });
+  }
+
+  function payload(rows: ItemRow[]) {
+    const resolvedPurityId =
+      purityId ||
+      rows.find((row) => row.purityId)?.purityId ||
+      defaultPurityId(purities, metal?.code) ||
+      undefined;
+    return {
+      id: editingId || undefined,
+      voucherNumber,
+      date,
+      metalId,
+      purityId: resolvedPurityId,
+      counterpartyId: counterpartyId || undefined,
+      partyName,
+      contactNumber,
+      ledgerAction,
+      mode,
+      makingType,
+      makingAmount,
+      targetFineWeight: mode === "EXCHANGE" ? targetFineWeight || fineTotal.toFixed(4) : undefined,
+      purchaseRate,
+      purchaseDiscount,
+      purchaseReceipt: mode === "SELL" ? "" : purchaseReceipt,
+      sellRate,
+      sellDiscount,
+      sellCharges,
+      sellReceipt: mode === "PURCHASE" ? "" : sellReceipt,
+      paymentMode,
+      bankAccountId: paymentMode === "CASH" ? null : bankAccountId || null,
+      items: rows.map((row, index) => {
+        const rowMetalId = row.metalId || metalId;
+        const rowMetal = metals.find((option) => option.id === rowMetalId);
+        const rowPurityId =
+          row.purityId ||
+          resolvedPurityId ||
+          defaultPurityId(rowMetal?.purities || [], rowMetal?.code);
+        return {
+          itemCode: row.itemCode,
+          itemName: row.itemName,
+          metalId: rowMetalId,
+          purityId: rowPurityId,
+          grossWeight: row.grossWeight,
+          touch: row.touch,
+          point: row.point,
+          actualTouch: row.actualTouch,
+          fineWeight: row.fineWeight,
+          applicableRate: "",
+          metalValue: row.metalValue,
+          // Charges are voucher-level (not incoming metal). Persist on first item only.
+          makingCharges: index === 0 ? makingAmount : "",
+          wastage: index === 0 ? wastage : "",
+          additionalCharges: index === 0 ? additionalCharges : "",
+        };
+      }),
+    };
+  }
+
+  function save(postAfter: boolean) {
+    const rows = items.length > 0 ? items : (draft.grossWeight.trim() ? [draft] : []);
+    if (rows.length === 0) {
+      setError("Add at least one item.");
+      return;
+    }
+    startTransition(async () => {
+      const saved = await saveExchangeAction(payload(rows));
+      if (!saved.success || !saved.data) {
+        setError(saved.error || "Save failed");
+        return;
+      }
+      if (!postAfter) {
+        setError("");
+        setOpen(false);
+        router.refresh();
+        return;
+      }
+      const posted = await postExchangeAction(saved.data.id);
+      if (!posted.success) {
+        setError(posted.error || "Saved as draft, but posting failed");
+        router.refresh();
+        return;
+      }
+      setError("");
+      setOpen(false);
+      router.refresh();
+    });
+  }
+
+  const fieldSm = "input-gold input-gold-sm";
+  const fieldXs = "input-gold input-gold-xs";
+  const labelClass = "mb-1 block text-xs font-bold uppercase";
+  const labelStyle = { color: "#8b4513" } as const;
+
+  const { dateFrom, dateTo } = useUrlDateRange();
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return entries.filter((entry) => {
+      if (statusFilter === "ACTIVE" && entry.status === "CANCELLED") return false;
+      if (statusFilter !== "ALL" && statusFilter !== "ACTIVE" && entry.status !== statusFilter) return false;
+      if (modeFilter !== "ALL" && entry.mode !== modeFilter) return false;
+      if (!inDateRange(entry.date, dateFrom, dateTo)) return false;
+      if (!q) return true;
+      return (
+        entry.voucherNumber.toLowerCase().includes(q) ||
+        entry.partyName.toLowerCase().includes(q) ||
+        entry.metalName.toLowerCase().includes(q) ||
+        entry.mode.toLowerCase().includes(q)
+      );
+    });
+  }, [entries, search, statusFilter, modeFilter, dateFrom, dateTo]);
+
+  const summary = useMemo(() => {
+    const active = entries.filter((entry) => entry.status !== "CANCELLED");
+    const drafts = active.filter((entry) => entry.status === "DRAFT").length;
+    const posted = active.filter((entry) => entry.status === "POSTED").length;
+    const gross = active.reduce((sum, entry) => sum.plus(entry.grossWeight || 0), new Decimal(0));
+    const fine = active.reduce((sum, entry) => {
+      if (!entry.fineWeight) return sum;
+      return sum.plus(entry.fineWeight);
+    }, new Decimal(0));
+    return { active: active.length, drafts, posted, gross, fine };
+  }, [entries]);
+
+  if (open) {
+    const showPurchase =
+      mode === "PURCHASE" || (mode === "EXCHANGE" && exchangeGap.kind === "excess");
+    const showSell =
+      mode === "SELL" || (mode === "EXCHANGE" && exchangeGap.kind === "shortfall");
+
+    return (
+      <div className="-mx-1 flex min-h-[calc(100dvh-7rem)] flex-col rounded-2xl border border-[var(--gs-border)] bg-[#fefdfb]">
+        <form
+          className="flex min-h-0 flex-1 flex-col"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!locked) save(false);
+          }}
+        >
+          {/* Compact header */}
+          <header className="flex flex-shrink-0 flex-wrap items-center gap-3 border-b border-[var(--gs-border)] bg-[var(--cream-dark)]/25 px-4 py-3">
+            <button
+              type="button"
+              onClick={() => {
+                setError("");
+                setOpen(false);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] px-2.5 py-1.5 text-xs font-bold text-[var(--brown)] hover:bg-white/70"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Register
+            </button>
+            <div className="min-w-0">
+              <h2 className="text-sm font-bold text-[var(--text-primary)]">
+                {editingId ? "Open Exchange" : "New Exchange"}
+                {status ? (
+                  <span
+                    className={`ml-2 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      status === "POSTED"
+                        ? "bg-green-500/10 text-green-700"
+                        : status === "DRAFT"
+                          ? "bg-amber-500/10 text-amber-700"
+                          : "bg-red-500/10 text-red-700"
+                    }`}
+                  >
+                    {status}
+                  </span>
+                ) : null}
+              </h2>
+              <p className="text-[10px] text-[var(--text-tertiary)]">
+                Actual purity = Purity + Point · Fine = Gross × Actual purity ÷ 100
+              </p>
+            </div>
+            <div className="ml-auto flex flex-wrap items-end gap-2">
+              <TxnDatePicker
+                value={date}
+                onChange={setDate}
+                disabled={locked}
+                label="Date"
+                labelClassName="mb-1 block text-[10px] font-bold uppercase tracking-wider"
+                labelStyle={{ color: "#8b4513" }}
+                className="w-[9.5rem]"
+                inputClassName="input-gold input-gold-sm w-full"
+                showClear={false}
+              />
+              <label className="w-36">
+                <span className="mb-1 block text-[10px] font-bold uppercase text-[var(--brown-light)]">
+                  Voucher
+                </span>
+                <input
+                  disabled={locked}
+                  value={voucherNumber}
+                  onChange={(event) => setVoucherNumber(event.target.value)}
+                  className={`${fieldSm} font-mono`}
+                />
+              </label>
+            </div>
+          </header>
+
+          <div className="grid flex-shrink-0 grid-cols-2 gap-2 border-b border-[var(--gs-border)] bg-white/70 px-4 py-2.5 sm:grid-cols-4">
+            <Balance
+              label="Gold"
+              value={position ? formatGrams(position.gold) : "—"}
+              sub={position ? "Party metal" : "Select party"}
+            />
+            <Balance
+              label="Metal"
+              value={position ? formatGrams(position.metal) : "—"}
+              sub={position ? "Silver fine" : "Select party"}
+            />
+            <Balance
+              label="Cash"
+              value={position ? formatCurrency(position.cash) : "—"}
+              sub={position ? position.cashLabel : "Receivable"}
+            />
+            <Balance
+              label="Bank"
+              value={position ? formatCurrency(position.bank) : "—"}
+              sub={position ? position.bankLabel : "Payable"}
+            />
+          </div>
+
+          {/* 60 / 40 body */}
+          <div className="grid min-h-0 flex-1 gap-0 lg:grid-cols-[minmax(0,3fr)_minmax(280px,2fr)]">
+            {/* Left: party + items + outgoing */}
+            <section className="min-h-0 space-y-3 overflow-y-auto border-b border-[var(--gs-border)] p-4 lg:border-b-0 lg:border-r">
+              <div
+                className="space-y-2 rounded-xl border p-3"
+                style={{ background: "#fdf8f0", borderColor: "#e8c990" }}
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  {metals.map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      disabled={locked}
+                      onClick={() => {
+                        setMetalId(option.id);
+                        setPurityId("");
+                      }}
+                      className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold ${
+                        metalId === option.id
+                          ? "border-[var(--gs-primary)] bg-[var(--gs-primary)] text-white"
+                          : "border-[var(--gs-border)] text-[var(--brown)]"
+                      }`}
+                    >
+                      {option.name}
+                    </button>
+                  ))}
+                </div>
+                <label>
+                  <span className={labelClass} style={labelStyle}>
+                    Party
+                  </span>
+                  <select
+                    disabled={locked}
+                    value={counterpartyId}
+                    onChange={(event) => {
+                      const id = event.target.value;
+                      setCounterpartyId(id);
+                      const party = parties.find((row) => row.id === id);
+                      if (party) {
+                        setPartyName(party.name);
+                        setContactNumber(party.phone || "");
+                        void loadBalance(id);
+                      } else {
+                        setPartyName("");
+                        setContactNumber("");
+                        setPosition(null);
+                      }
+                    }}
+                    className={fieldSm}
+                  >
+                    <option value="">Select a party...</option>
+                    {parties.map((party) => (
+                      <option key={party.id} value={party.id}>
+                        {party.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div
+                className="space-y-2 rounded-xl border p-3"
+                style={{ background: "#fdf8f0", borderColor: "#e8c990" }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold uppercase" style={{ color: "#9a7209" }}>
+                    Incoming items
+                  </h3>
+                  <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                    Gross {grossTotal.toFixed(4)} g · Fine{" "}
+                    {fineEntered ? `${fineTotal.toFixed(4)} g` : "—"}
+                  </span>
+                </div>
+
+                <div className="space-y-2">
+                  {items.map((row, index) => {
+                    const rowMetal = metals.find(
+                      (option) => option.id === (row.metalId || metalId),
+                    );
+                    return (
+                      <div
+                        key={`${row.itemCode}-${index}`}
+                        className="space-y-1.5 rounded-xl border border-[var(--gs-border)] bg-white/80 p-2.5 text-[11px]"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-[10px] font-bold uppercase text-[var(--brown-light)]">
+                            Item {index + 1}
+                          </p>
+                          {!locked && (
+                            <div className="shrink-0 whitespace-nowrap text-[11px]">
+                              <button
+                                type="button"
+                                className="mr-2 font-semibold text-[var(--gs-primary)]"
+                                onClick={() => {
+                                  setDraft(row);
+                                  setEditIndex(index);
+                                }}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="font-semibold text-red-500"
+                                onClick={() =>
+                                  setItems(items.filter((_, itemIndex) => itemIndex !== index))
+                                }
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                          <ItemFact label="Item name" value={row.itemName || "—"} />
+                          <ItemFact label="Metal type" value={rowMetal?.name || "—"} />
+                          <ItemFact label="Gross weight" value={row.grossWeight ? `${row.grossWeight} g` : "—"} />
+                          <ItemFact label="Purity %" value={row.touch ? `${row.touch}%` : "—"} />
+                          <ItemFact label="Point" value={row.point || "—"} />
+                          <ItemFact label="Actual purity %" value={row.actualTouch ? `${row.actualTouch}%` : "—"} />
+                          <ItemFact label="Fine weight" value={row.fineWeight ? `${row.fineWeight} g` : "—"} />
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {items.length === 0 && locked && (
+                    <p className="rounded-xl border border-[var(--gs-border)] bg-white/70 px-3 py-6 text-center text-[var(--text-muted)]">
+                      No items
+                    </p>
+                  )}
+
+                  {!locked && (
+                    <div
+                      className="space-y-2 rounded-xl border p-3"
+                      style={{ background: "#fffdf8", borderColor: "#e8c990" }}
+                    >
+                      <p className="text-[10px] font-bold uppercase text-[var(--brown-light)]">
+                        {editIndex == null ? "Add item" : `Edit item ${editIndex + 1}`}
+                      </p>
+
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        <label className="min-w-0">
+                          <span className={labelClass} style={labelStyle}>
+                            Item name
+                          </span>
+                          <input
+                            value={draft.itemName}
+                            onChange={(event) => updateDraftField("itemName", event.target.value)}
+                            placeholder="e.g. Chain, Ring"
+                            className={fieldSm}
+                          />
+                        </label>
+                        <label className="min-w-0">
+                          <span className={labelClass} style={labelStyle}>
+                            Metal type
+                          </span>
+                          <select
+                            value={draft.metalId || metalId}
+                            onChange={(event) =>
+                              setDraft({
+                                ...draft,
+                                metalId: event.target.value,
+                                purityId: "",
+                              })
+                            }
+                            className={fieldSm}
+                          >
+                            {metals.map((option) => (
+                              <option key={option.id} value={option.id}>
+                                {option.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="min-w-0">
+                          <span className={labelClass} style={labelStyle}>
+                            Gross weight
+                          </span>
+                          <input
+                            value={draft.grossWeight}
+                            onChange={(event) => updateDraftField("grossWeight", event.target.value)}
+                            placeholder="0.000"
+                            className={`${fieldSm} font-mono`}
+                          />
+                        </label>
+                        <label className="min-w-0">
+                          <span className={labelClass} style={labelStyle}>
+                            Purity %
+                          </span>
+                          <input
+                            value={draft.touch}
+                            onChange={(event) => updateDraftField("touch", event.target.value)}
+                            placeholder="%"
+                            className={`${fieldSm} font-mono`}
+                          />
+                        </label>
+                        <label className="min-w-0">
+                          <span className={labelClass} style={labelStyle}>
+                            Point
+                          </span>
+                          <input
+                            value={draft.point}
+                            onChange={(event) => updateDraftField("point", event.target.value)}
+                            placeholder="+/- adj"
+                            title="Purity adjustment added to Purity (use negative to deduct)"
+                            className={`${fieldSm} font-mono`}
+                          />
+                        </label>
+                        <label className="min-w-0">
+                          <span className={labelClass} style={labelStyle}>
+                            Actual purity %
+                          </span>
+                          <input
+                            value={draft.actualTouch}
+                            onChange={(event) => updateDraftField("actualTouch", event.target.value)}
+                            placeholder="%"
+                            className={`${fieldSm} font-mono`}
+                          />
+                        </label>
+                        <label className="min-w-0">
+                          <span className={labelClass} style={labelStyle}>
+                            Fine weight
+                          </span>
+                          <input
+                            value={draft.fineWeight}
+                            onChange={(event) => updateDraftField("fineWeight", event.target.value)}
+                            placeholder="auto"
+                            className={`${fieldSm} font-mono`}
+                          />
+                        </label>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3">
+                        <p className="text-[10px] text-[var(--text-muted)]">
+                          Actual purity = Purity + Point. Fine = Gross × Actual purity ÷ 100.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={addOrUpdateItem}
+                          className="shrink-0 rounded-lg border border-[var(--gs-primary)] px-4 py-2 text-xs font-bold text-[var(--gs-primary)] hover:bg-[var(--gs-primary)]/10"
+                        >
+                          {editIndex == null ? "Add item" : "Update item"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {mode === "EXCHANGE" && (
+                  <div className="grid grid-cols-1 gap-2 border-t border-[var(--gs-border)] pt-2 sm:grid-cols-2">
+                    <div>
+                      <p className="text-[10px] font-bold uppercase text-[var(--brown-light)]">
+                        Outgoing metal
+                      </p>
+                      <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                        {metal?.name || "Metal"} · Ex. fine issued on post
+                      </p>
+                    </div>
+                    <label>
+                      <span className={labelClass} style={labelStyle}>
+                        Ex. fine weight (g)
+                      </span>
+                      <input
+                        disabled={locked}
+                        value={targetFineWeight}
+                        onChange={(event) => setTargetFineWeight(event.target.value)}
+                        placeholder={fineEntered ? fineTotal.toFixed(4) : "Required fine"}
+                        className={`${fieldSm} font-mono`}
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              <div
+                className="space-y-2 rounded-xl border border-[var(--gs-border)] bg-white/80 p-3"
+              >
+                <h3 className="text-xs font-bold uppercase text-[var(--brown)]">
+                  Charges
+                </h3>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <label className="min-w-0">
+                    <span className={labelClass} style={labelStyle}>
+                      Making charges
+                    </span>
+                    <input
+                      disabled={locked}
+                      value={makingAmount}
+                      onChange={(event) => setMakingAmount(event.target.value)}
+                      placeholder="₹"
+                      className={`${fieldSm} font-mono`}
+                    />
+                  </label>
+                  <label className="min-w-0">
+                    <span className={labelClass} style={labelStyle}>
+                      Wastage
+                    </span>
+                    <input
+                      disabled={locked}
+                      value={wastage}
+                      onChange={(event) => setWastage(event.target.value)}
+                      className={`${fieldSm} font-mono`}
+                    />
+                  </label>
+                  <label className="min-w-0">
+                    <span className={labelClass} style={labelStyle}>
+                      Additional charges
+                    </span>
+                    <input
+                      disabled={locked}
+                      value={additionalCharges}
+                      onChange={(event) => setAdditionalCharges(event.target.value)}
+                      placeholder="₹"
+                      className={`${fieldSm} font-mono`}
+                    />
+                  </label>
+                </div>
+              </div>
+            </section>
+
+            {/* Right: target + settlement + stock */}
+            <aside className="min-h-0 space-y-3 overflow-y-auto bg-[var(--cream)]/30 p-4">
+              <div className="flex gap-1 rounded-xl border border-[var(--gs-border)] bg-white/80 p-1">
+                {(["EXCHANGE", "PURCHASE", "SELL"] as Mode[]).map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    disabled={locked}
+                    onClick={() => setMode(option)}
+                    className={`flex-1 rounded-lg py-2 text-[11px] font-bold transition ${
+                      mode === option
+                        ? "bg-[var(--gs-primary)] text-white"
+                        : "text-[var(--brown)] hover:bg-white"
+                    }`}
+                  >
+                    {option === "EXCHANGE"
+                      ? "Exchange"
+                      : option === "PURCHASE"
+                        ? "Purchase"
+                        : "Sell"}
+                  </button>
+                ))}
+              </div>
+
+              {mode === "EXCHANGE" && (
+                <section
+                  className="space-y-2 rounded-xl border p-3"
+                  style={{ background: "#fdf8f0", borderColor: "#e8c990" }}
+                >
+                  <h3 className="text-xs font-bold uppercase" style={{ color: "#9a7209" }}>
+                    Exchange target
+                  </h3>
+                  <div className="grid grid-cols-2 gap-2 text-[11px]">
+                    <div>
+                      <span className="text-[var(--brown-light)]">Items fine</span>
+                      <p className="font-mono font-bold">
+                        {fineEntered ? formatGrams(fineTotal.toFixed(4)) : "—"}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-[var(--brown-light)]">Ex. fine</span>
+                      <p className="font-mono font-bold">
+                        {targetFineWeight.trim()
+                          ? formatGrams(
+                              (safeDecimal(targetFineWeight) || fineTotal).toFixed(4),
+                            )
+                          : fineEntered
+                            ? formatGrams(fineTotal.toFixed(4))
+                            : "—"}
+                      </p>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-[var(--text-secondary)]">
+                    {exchangeGap.kind === "shortfall" && (
+                      <>Fine &lt; Ex. fine · shortfall {formatGrams(exchangeGap.grams.toFixed(4))} → Sell</>
+                    )}
+                    {exchangeGap.kind === "excess" && (
+                      <>Fine &gt; Ex. fine · excess {formatGrams(exchangeGap.grams.toFixed(4))} → Purchase</>
+                    )}
+                    {exchangeGap.kind === "equal" && <>Fine = Ex. fine · no Sell or Purchase</>}
+                    {exchangeGap.kind === "none" && "Enter items fine and Ex. fine weight"}
+                  </p>
+                </section>
+              )}
+
+              {showPurchase && (
+                <CalcPanel
+                  title="Purchase settlement"
+                  resultLabel="Payable"
+                  locked={locked}
+                  fine={
+                    mode === "EXCHANGE"
+                      ? `${exchangeGap.grams.toFixed(4)} g`
+                      : fineEntered
+                        ? `${fineTotal.toFixed(4)} g`
+                        : "—"
+                  }
+                  amount={purchaseReceipt}
+                  fields={[
+                    ["Rate", purchaseRate, setPurchaseRate],
+                    ["Discount", purchaseDiscount, setPurchaseDiscount],
+                    ["Receipt", purchaseReceipt, setPurchaseReceipt],
+                  ]}
+                />
+              )}
+              {showSell && (
+                <CalcPanel
+                  title="Sell settlement"
+                  resultLabel="Receivable"
+                  locked={locked}
+                  fine={
+                    mode === "EXCHANGE"
+                      ? `${exchangeGap.grams.toFixed(4)} g`
+                      : fineEntered
+                        ? `${fineTotal.toFixed(4)} g`
+                        : "—"
+                  }
+                  amount={sellReceipt}
+                  fields={[
+                    ["Rate", sellRate, setSellRate],
+                    ["Discount", sellDiscount, setSellDiscount],
+                    ["Charges", sellCharges, setSellCharges],
+                    ["Receipt", sellReceipt, setSellReceipt],
+                  ]}
+                />
+              )}
+              {(showPurchase || showSell) && (
+                <section
+                  className="space-y-2 rounded-xl border p-3"
+                  style={{ background: "#fdf8f0", borderColor: "#e8c990" }}
+                >
+                  <h3 className="text-xs font-bold uppercase" style={{ color: "#9a7209" }}>
+                    Settlement money
+                  </h3>
+                  <label>
+                    <span className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
+                      Cash / Bank
+                    </span>
+                    <select
+                      disabled={locked}
+                      value={paymentMode}
+                      onChange={(event) => {
+                        const next = event.target.value as typeof paymentMode;
+                        setPaymentMode(next);
+                        if (next === "CASH") setBankAccountId("");
+                      }}
+                      className="input-gold input-gold-sm"
+                    >
+                      <option value="CASH">Cash</option>
+                      <option value="BANK_TRANSFER">Bank transfer</option>
+                      <option value="UPI">UPI</option>
+                      <option value="RTGS_NEFT">RTGS / NEFT</option>
+                    </select>
+                  </label>
+                  {paymentMode !== "CASH" && (
+                    <label>
+                      <span className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
+                        Bank account *
+                      </span>
+                      <select
+                        disabled={locked}
+                        value={bankAccountId}
+                        onChange={(event) => setBankAccountId(event.target.value)}
+                        className="input-gold input-gold-sm"
+                      >
+                        <option value="">-- Select account --</option>
+                        {bankAccounts.map((account) => (
+                          <option key={account.id} value={account.id}>
+                            {account.accountName} · {account.bankName} ({account.accountReference})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  <p className="text-[10px] text-[var(--text-muted)]">
+                    Settlement posts a real Payment. Party is required when receipt amount is set.
+                  </p>
+                </section>
+              )}
+              {mode !== "EXCHANGE" && (
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Posting moves fine grams by purity. Purchase receives; Sell issues.
+                </p>
+              )}
+
+              {error && <p className="text-sm text-red-600">{error}</p>}
+            </aside>
+          </div>
+
+          {/* Fixed footer */}
+          <footer className="flex flex-shrink-0 flex-col gap-2 border-t border-[var(--gs-border)] bg-[#fefdfb] px-4 py-3 sm:flex-row sm:items-center sm:justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                setError("");
+                setOpen(false);
+              }}
+              className="w-full rounded-xl border py-2.5 text-sm font-bold sm:w-auto sm:px-4"
+              style={{ borderColor: "#c9a96e", color: "#6b3a2a" }}
+            >
+              Cancel
+            </button>
+            {!locked && (
+              <>
+                <button
+                  type="submit"
+                  disabled={pending}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--gs-primary)] px-4 py-2.5 text-sm font-bold text-[var(--gs-primary)] hover:bg-[var(--gs-primary)]/10 disabled:opacity-50 sm:w-auto"
+                >
+                  Save Draft
+                </button>
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={() => save(true)}
+                  className="btn-gold flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold disabled:opacity-50 sm:w-auto"
+                >
+                  Post Exchange
+                </button>
+              </>
+            )}
+            {status === "DRAFT" && editingId && (
+              <button
+                type="button"
+                className="w-full rounded-xl border border-red-300 px-4 py-2.5 text-sm font-bold text-red-600 sm:w-auto"
+                onClick={() =>
+                  startTransition(async () => {
+                    const result = await deleteExchangeDraftAction(editingId);
+                    if (!result.success) setError(result.error || "Delete failed");
+                    else {
+                      setOpen(false);
+                      router.refresh();
+                    }
+                  })
+                }
+              >
+                Delete
+              </button>
+            )}
+            {status === "POSTED" && role === "ADMIN" && (
+              <button
+                type="button"
+                className="w-full rounded-xl border border-red-300 px-4 py-2.5 text-sm font-bold text-red-600 sm:w-auto"
+                onClick={() => {
+                  setCancelId(editingId);
+                  setCancelReason("");
+                }}
+              >
+                Delete
+              </button>
+            )}
+          </footer>
+        </form>
+
+        {cancelId && (
+          <div className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
+            <div className="w-full max-w-md space-y-3 rounded-2xl border border-[var(--gs-border)] bg-[#fefdfb] p-5 shadow-2xl">
+              <p className="text-sm font-bold text-[var(--brown)]">Cancel posted exchange</p>
+              <textarea
+                value={cancelReason}
+                onChange={(event) => setCancelReason(event.target.value)}
+                className="input-gold min-h-24 text-sm"
+                placeholder="Reason"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  className="rounded-xl border px-3 py-2 text-xs font-bold"
+                  style={{ borderColor: "#c9a96e", color: "#6b3a2a" }}
+                  onClick={() => setCancelId("")}
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  className="rounded-xl border border-red-300 px-3 py-2 text-xs font-bold text-red-600"
+                  onClick={() =>
+                    startTransition(async () => {
+                      const result = await cancelExchangeAction({
+                        id: cancelId,
+                        reason: cancelReason,
+                      });
+                      if (!result.success) setError(result.error || "Cancel failed");
+                      else {
+                        setCancelId("");
+                        setOpen(false);
+                        router.refresh();
+                      }
+                    })
+                  }
+                >
+                  Confirm cancellation
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {error && (
+        <div className="flex items-center justify-between rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => setError("")}
+            className="text-xs font-bold uppercase tracking-wider hover:underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-xs" style={{ color: "#8b4513" }}>
+          Draft → post. Exchange: compare item fine to Ex. Fine Weight → Sell shortfall / Purchase excess.
+        </p>
+        <button
+          type="button"
+          onClick={resetForm}
+          className="btn-gold inline-flex shrink-0 items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold"
+        >
+          <Plus className="h-4 w-4" />
+          New Exchange
+        </button>
+      </div>
+
+      <GsKpiGrid cols={5}>
+        <GsKpiCard
+          label="Entries"
+          value={summary.active}
+          sub={`${filtered.length} in filtered list`}
+          icon={ArrowLeftRight}
+          tone="gold"
+        />
+        <GsKpiCard
+          label="Drafts"
+          value={summary.drafts}
+          sub="Awaiting post"
+          icon={Clock}
+          tone="warm"
+        />
+        <GsKpiCard
+          label="Posted"
+          value={summary.posted}
+          sub="Active vouchers"
+          icon={CheckCircle}
+          tone="success"
+        />
+        <GsKpiCard
+          label="Gross weight"
+          value={formatGrams(summary.gross.toFixed(4))}
+          sub="Cancelled excluded"
+          icon={Scale}
+          tone="brown"
+        />
+        <GsKpiCard
+          label="Fine weight"
+          value={summary.fine.gt(0) ? formatGrams(summary.fine.toFixed(4)) : "—"}
+          sub="Where entered"
+          icon={FileText}
+          tone="gold"
+        />
+      </GsKpiGrid>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <DateFilterBar />
+        <div className="relative w-52 shrink-0">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 z-10 h-3.5 w-3.5 -translate-y-1/2 text-[var(--brown-light)]" />
+          <input
+            type="text"
+            placeholder="Search voucher, party..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="input-gold !w-full h-9 text-xs"
+            style={{ paddingLeft: "2rem" }}
+          />
+        </div>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className="input-gold !w-auto h-9 min-w-0 px-2.5 text-xs"
+        >
+          <option value="ACTIVE">Active (hide cancelled)</option>
+          <option value="ALL">All Statuses</option>
+          <option value="DRAFT">Draft</option>
+          <option value="POSTED">Posted</option>
+          <option value="CANCELLED">Cancelled</option>
+        </select>
+        <select
+          value={modeFilter}
+          onChange={(e) => setModeFilter(e.target.value)}
+          className="input-gold !w-auto h-9 min-w-0 px-2.5 text-xs"
+        >
+          <option value="ALL">All Modes</option>
+          <option value="EXCHANGE">Exchange</option>
+          <option value="PURCHASE">Purchase</option>
+          <option value="SELL">Sell</option>
+        </select>
+      </div>
+
+      <div className="overflow-hidden rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)]">
+        <div className="flex items-center justify-between border-b border-[var(--gs-border)] px-4 py-3">
+          <h2 className="text-sm font-bold text-[var(--brown)]">Exchange register</h2>
+          <span className="rounded-full bg-[var(--cream-dark)] px-2 py-0.5 text-[10px] font-bold text-[var(--brown)]">
+            Showing {filtered.length}
+          </span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="table-gold w-full text-left text-xs">
+            <thead>
+              <tr>
+                <th className="px-3 py-2 font-semibold">Date</th>
+                <th className="px-3 py-2 font-semibold">Voucher</th>
+                <th className="px-3 py-2 font-semibold">Party</th>
+                <th className="px-3 py-2 font-semibold">Metal</th>
+                <th className="px-3 py-2 font-semibold">Mode</th>
+                <th className="px-3 py-2 text-right font-semibold">Gross</th>
+                <th className="px-3 py-2 text-right font-semibold">Fine</th>
+                <th className="px-3 py-2 font-semibold">Status</th>
+                <th className="px-3 py-2 text-right font-semibold">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="p-8 text-center text-[var(--text-muted)]">
+                    No exchange vouchers found. Add an exchange to get started.
+                  </td>
+                </tr>
+              ) : (
+                filtered.map((entry) => (
+                  <tr
+                    key={entry.id}
+                    className={`border-t border-[var(--gs-border)] transition-colors hover:bg-[var(--cream)]/60 ${
+                      entry.status === "CANCELLED" ? "bg-red-500/5 opacity-60" : ""
+                    }`}
+                  >
+                    <td className="px-3 py-2 text-[var(--text-secondary)]">
+                      {formatDate(entry.date)}
+                    </td>
+                    <td className="px-3 py-2 font-mono font-bold text-[var(--gs-primary)]">
+                      {entry.voucherNumber}
+                    </td>
+                    <td className="px-3 py-2 font-semibold text-[var(--text-primary)]">
+                      {entry.partyName}
+                    </td>
+                    <td className="px-3 py-2">
+                      <span className="font-semibold text-[var(--text-primary)]">{entry.metalName}</span>
+                      {entry.purityLabel ? (
+                        <span className="text-[var(--text-muted)]"> ({entry.purityLabel})</span>
+                      ) : null}
+                    </td>
+                    <td className="px-3 py-2 text-[var(--text-secondary)]">{entry.mode}</td>
+                    <td className="px-3 py-2 text-right font-mono font-semibold text-amber-800">
+                      {formatGrams(entry.grossWeight)}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono text-[var(--text-secondary)]">
+                      {entry.fineWeight ? formatGrams(entry.fineWeight) : "—"}
+                    </td>
+                    <td className="px-3 py-2">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          entry.status === "POSTED"
+                            ? "bg-green-500/10 text-green-700"
+                            : entry.status === "DRAFT"
+                              ? "bg-amber-500/10 text-amber-700"
+                              : "bg-red-500/10 text-red-700"
+                        }`}
+                      >
+                        {entry.status}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2 text-right whitespace-nowrap space-x-2">
+                      <button
+                        type="button"
+                        className="font-semibold text-[var(--gs-primary)]"
+                        onClick={() => loadEntry(entry)}
+                      >
+                        Open
+                      </button>
+                      {entry.status === "DRAFT" && (
+                        <button
+                          type="button"
+                          className="font-semibold text-[var(--brown)]"
+                          onClick={() =>
+                            startTransition(async () => {
+                              const result = await postExchangeAction(entry.id);
+                              if (!result.success) {
+                                setError(result.error || "Post failed");
+                              } else {
+                                setError("");
+                              }
+                              router.refresh();
+                            })
+                          }
+                        >
+                          Post
+                        </button>
+                      )}
+                      {entry.status === "DRAFT" && (
+                        <button
+                          type="button"
+                          className="font-semibold text-red-500"
+                          onClick={() =>
+                            startTransition(async () => {
+                              const result = await deleteExchangeDraftAction(entry.id);
+                              if (!result.success) {
+                                setError(result.error || "Delete failed");
+                              } else {
+                                setError("");
+                              }
+                              router.refresh();
+                            })
+                          }
+                        >
+                          Delete
+                        </button>
+                      )}
+                      {entry.status === "POSTED" && role === "ADMIN" && (
+                        <button
+                          type="button"
+                          className="font-semibold text-red-500"
+                          onClick={() => {
+                            setCancelId(entry.id);
+                            setCancelReason("");
+                          }}
+                        >
+                          Delete
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {cancelId && (
+        <div className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="w-full max-w-md space-y-3 rounded-2xl border border-[var(--gs-border)] bg-[#fefdfb] p-5 shadow-2xl">
+            <p className="text-sm font-bold text-[var(--brown)]">Cancel posted exchange</p>
+            <textarea
+              value={cancelReason}
+              onChange={(event) => setCancelReason(event.target.value)}
+              className="input-gold min-h-24 text-sm"
+              placeholder="Reason"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                className="rounded-xl border px-3 py-2 text-xs font-bold"
+                style={{ borderColor: "#c9a96e", color: "#6b3a2a" }}
+                onClick={() => setCancelId("")}
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                className="rounded-xl border border-red-300 px-3 py-2 text-xs font-bold text-red-600"
+                onClick={() =>
+                  startTransition(async () => {
+                    const result = await cancelExchangeAction({
+                      id: cancelId,
+                      reason: cancelReason,
+                    });
+                    if (!result.success) setError(result.error || "Cancel failed");
+                    else {
+                      setCancelId("");
+                      setOpen(false);
+                      router.refresh();
+                    }
+                  })
+                }
+              >
+                Confirm cancellation
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Balance({
+  label,
+  value,
+  sub,
+}: {
+  label: string;
+  value: string;
+  sub?: string;
+}) {
+  return (
+    <div
+      className="rounded-xl border px-3 py-2"
+      style={{ background: "#fdf8f0", borderColor: "#e8c990" }}
+    >
+      <p className="text-[9px] font-bold uppercase leading-none text-[var(--brown-light)]">{label}</p>
+      <p className="mt-1 truncate font-mono text-sm font-bold text-[var(--text-primary)]">{value}</p>
+      {sub ? (
+        <p className="mt-0.5 truncate text-[10px] font-semibold text-[var(--brown)]">{sub}</p>
+      ) : null}
+    </div>
+  );
+}
+
+function ItemFact({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <p className="text-[9px] font-bold uppercase text-[var(--brown-light)]">{label}</p>
+      <p className="font-mono text-[11px] font-semibold text-[var(--text-primary)]">{value}</p>
+    </div>
+  );
+}
+
+function CalcPanel({
+  title,
+  resultLabel,
+  fine,
+  amount,
+  fields,
+  locked,
+}: {
+  title: string;
+  resultLabel: "Receivable" | "Payable";
+  fine: string;
+  amount?: string;
+  fields: [string, string, (value: string) => void][];
+  locked: boolean;
+}) {
+  return (
+    <section
+      className="space-y-2 rounded-xl border p-3"
+      style={{ background: "#fdf8f0", borderColor: "#e8c990" }}
+    >
+      <h3 className="text-xs font-bold uppercase" style={{ color: "#9a7209" }}>
+        {title}
+      </h3>
+      <p className="text-[11px] text-[var(--text-muted)]">Fine weight</p>
+      <p className="font-mono font-bold">{fine}</p>
+      {fields.map(([label, value, setValue]) => (
+        <label key={label}>
+          <span className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
+            {label}
+          </span>
+          <input
+            disabled={locked}
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
+            className="input-gold input-gold-sm font-mono"
+          />
+        </label>
+      ))}
+      <p className="text-[10px] font-bold uppercase text-[var(--brown-light)]">{resultLabel}</p>
+      <p className="font-mono text-xs font-bold text-[var(--text-primary)]">
+        {amount && amount !== "" ? formatCurrency(amount) : "—"}
+      </p>
+      <p className="text-[10px] text-[var(--text-muted)]">Amount = fine × rate (− discount + charges)</p>
+    </section>
+  );
+}

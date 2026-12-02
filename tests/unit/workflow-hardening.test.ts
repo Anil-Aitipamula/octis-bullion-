@@ -1,15 +1,14 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import Decimal from "decimal.js";
-import { sequelize, Counterparty, Metal, Purity, Payment, Sale, StockMovement, BankLedger, User } from "../../src/lib/db";
-import { createPurchase, postPurchase, cancelPurchase } from "../../src/lib/services/purchase-service";
-import { createSale, postSale, cancelSale } from "../../src/lib/services/sale-service";
-import { createLoan, updateLoanStage, listLoanHistory } from "../../src/lib/services/loan-service";
-import { getCurrentStock } from "../../src/lib/services/stock-service";
-import { createPayment, getPartyOutstanding, transitionCheque } from "../../src/lib/services/payment-service";
-import { saveBankAccount, listBankAccounts } from "../../src/lib/services/bank-account-service";
-import { convertEstimate, createOperationalRecord, fulfilOrder, recordHistory, updateOperationalRecord } from "../../src/lib/services/operational-record-service";
-import { LoanStageHistory } from "../../src/lib/db/models/LoanStageHistory";
-import { OperationalRecord } from "../../src/lib/db/models/OperationalRecord";
+import { sequelize, Counterparty, Metal, Purity, Payment, Sale, StockMovement, BankLedger, User } from "../../src/backend/db";
+import { createPurchase, postPurchase, cancelPurchase } from "../../src/backend/services/purchase-service";
+import { createSale, postSale, cancelSale } from "../../src/backend/services/sale-service";
+import { createLoan, updateLoanStage, listLoanHistory } from "../../src/backend/services/loan-service";
+import { getCurrentStock } from "../../src/backend/services/stock-service";
+import { cancelPayment, createPayment, getPartyOutstanding } from "../../src/backend/services/payment-service";
+import { convertEstimate, createOperationalRecord, fulfilOrder, recordHistory, updateOperationalRecord } from "../../src/backend/services/operational-record-service";
+import { LoanStageHistory } from "../../src/backend/db/models/LoanStageHistory";
+import { OperationalRecord } from "../../src/backend/db/models/OperationalRecord";
 
 describe("workflow hardening", () => {
   let admin: User;
@@ -22,7 +21,6 @@ describe("workflow hardening", () => {
   const paymentIds: string[] = [];
   const recordIds: string[] = [];
   let loanId = "";
-  let bankId = "";
 
   beforeAll(async () => {
     await sequelize.authenticate();
@@ -48,7 +46,7 @@ describe("workflow hardening", () => {
     }
     for (const id of paymentIds) {
       const payment = await Payment.findByPk(id);
-      if (payment?.status === "POSTED") await transitionCheque(admin.id, id, "BOUNCED").catch(() => undefined);
+      if (payment?.status === "POSTED") await cancelPayment(id, admin.id, "workflow cleanup").catch(() => undefined);
     }
     if (purchaseId) await cancelPurchase(admin.id, "ADMIN", purchaseId, "workflow cleanup");
     await sequelize.query("DELETE FROM operational_link WHERE recordId IN (:ids)", { replacements: { ids: recordIds.length ? recordIds : ["none"] } });
@@ -59,13 +57,8 @@ describe("workflow hardening", () => {
       await sequelize.query("DELETE FROM loan WHERE id = :id", { replacements: { id: loanId } });
     }
     if (paymentIds.length) {
-      await sequelize.query("DELETE FROM cheque_event WHERE payment_id IN (:ids)", { replacements: { ids: paymentIds } });
       await BankLedger.destroy({ where: { paymentId: paymentIds } });
       await Payment.destroy({ where: { id: paymentIds } });
-    }
-    if (bankId) {
-      await BankLedger.destroy({ where: { bankAccountId: bankId } });
-      await sequelize.query("DELETE FROM bank_account WHERE id = :id", { replacements: { id: bankId } });
     }
     if (saleIds.length) await Sale.destroy({ where: { id: saleIds } });
     await party.destroy();
@@ -156,33 +149,16 @@ describe("workflow hardening", () => {
     expect(new Decimal(order.fulfilledWeight || 0).toFixed(4)).toBe("1.0000");
   });
 
-  it("clears a cheque without a second payment and bounces it once", async () => {
-    const bank = await saveBankAccount({ accountName: "Workflow", bankName: "Test Bank", accountReference: `WF-${Date.now()}`, openingBalance: "100.00", isActive: true });
-    bankId = bank.id;
-    const before = await getPartyOutstanding(party.id);
-    const beforeCount = await Payment.count({ where: { counterpartyId: party.id, paymentMode: "CHEQUE" } });
-    const payment = await createPayment({ type: "PAYMENT_RECEIVED", counterpartyId: party.id, amount: "75.00", paymentMode: "CHEQUE", bankAccountId: bank.id, createdById: admin.id, referenceNumber: `CHQ-${Date.now()}` });
-    paymentIds.push(payment.id);
-    expect(payment.chequeStatus).toBe("RECEIVED");
-    await transitionCheque(admin.id, payment.id, "PENDING_CLEARANCE");
-    await transitionCheque(admin.id, payment.id, "CLEARED");
-    await payment.reload();
-    expect(payment.status).toBe("POSTED");
-    expect(payment.chequeStatus).toBe("CLEARED");
-    expect(await Payment.count({ where: { counterpartyId: party.id, paymentMode: "CHEQUE" } })).toBe(beforeCount + 1);
-    const cleared = (await listBankAccounts(true)).find((account) => account.id === bank.id);
-    expect(cleared?.currentBalance).toBe("175.00");
-    expect((await getPartyOutstanding(party.id)).netOutstanding.minus(before.netOutstanding).toFixed(2)).toBe("-75.00");
-    await expect(transitionCheque(admin.id, payment.id, "CLEARED")).rejects.toThrow(/Cannot move/);
-    await transitionCheque(admin.id, payment.id, "BOUNCED");
-    await payment.reload();
-    expect(payment.status).toBe("CANCELLED");
-    expect(payment.chequeStatus).toBe("BOUNCED");
-    const restored = (await listBankAccounts(true)).find((account) => account.id === bank.id);
-    expect(restored?.currentBalance).toBe("100.00");
-    expect((await getPartyOutstanding(party.id)).netOutstanding.minus(before.netOutstanding).toFixed(2)).toBe("0.00");
-    await expect(transitionCheque(admin.id, payment.id, "BOUNCED")).rejects.toThrow(/Cannot move/);
-    const [events] = await sequelize.query("SELECT new_state FROM cheque_event WHERE payment_id = :id ORDER BY sort_key ASC, created_at ASC", { replacements: { id: payment.id } });
-    expect((events as Array<{ new_state: string }>).map((row) => row.new_state)).toEqual(["RECEIVED", "PENDING_CLEARANCE", "CLEARED", "BOUNCED"]);
+  it("rejects cheque as a payment mode", async () => {
+    await expect(
+      createPayment({
+        type: "PAYMENT_RECEIVED",
+        counterpartyId: party.id,
+        amount: "75.00",
+        paymentMode: "CHEQUE" as "BANK_TRANSFER",
+        createdById: admin.id,
+        referenceNumber: `CHQ-${Date.now()}`,
+      })
+    ).rejects.toThrow(/Cheque payments are not supported/);
   });
 });

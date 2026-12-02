@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import Decimal from "decimal.js";
-import { stockCurrentFromBuckets } from "../../src/lib/stock-balance";
+import { stockCurrentFromBuckets } from "../../src/shared/domain/stock-balance";
 
 // Unit-level tests for StockService logic (pure math, no DB required)
 describe("Stock calculation logic", () => {

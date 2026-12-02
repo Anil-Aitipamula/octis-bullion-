@@ -1,8 +1,8 @@
 import "dotenv/config";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import Decimal from "decimal.js";
-import { sequelize, Counterparty, StockMovement, User, Metal, Purity, ExchangeEntry, ExchangeItem } from "../../src/lib/db";
-import { saveExchange, postExchange, cancelExchange } from "../../src/lib/services/exchange-service";
+import { sequelize, Counterparty, StockMovement, User, Metal, Purity, ExchangeEntry, ExchangeItem } from "../../src/backend/db";
+import { saveExchange, postExchange, cancelExchange } from "../../src/backend/services/exchange-service";
 
 describe("exchange vouchers", () => {
   let testUser: User;

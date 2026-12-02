@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import Decimal from "decimal.js";
-import { BankAccount, BankLedger, Counterparty, Payment, User } from "../../src/lib/db";
-import { createPayment, cancelPayment, getPartyOutstanding } from "../../src/lib/services/payment-service";
-import { bankLedgerForAccount, getTotalBankBalance, listBankAccounts, saveBankAccount } from "../../src/lib/services/bank-account-service";
+import { BankAccount, BankLedger, Counterparty, Payment, User } from "../../src/backend/db";
+import { createPayment, cancelPayment, getPartyOutstanding } from "../../src/backend/services/payment-service";
+import { bankLedgerForAccount, getTotalBankBalance, listBankAccounts, saveBankAccount } from "../../src/backend/services/bank-account-service";
 
 describe("Phase 5 bank accounts", () => {
   let user: User; let party: Counterparty; let account: BankAccount; const paymentIds: string[] = [];
@@ -10,7 +10,7 @@ describe("Phase 5 bank accounts", () => {
   afterAll(async () => { if (paymentIds.length) { await BankLedger.destroy({ where: { paymentId: paymentIds } }); await Payment.destroy({ where: { id: paymentIds } }); } await BankAccount.destroy({ where: { id: account.id } }); await Counterparty.destroy({ where: { id: party.id } }); });
   it("keeps individual opening balance, bank receipt, bank payment and total balance separate", async () => {
     const receipt = await createPayment({ type: "PAYMENT_RECEIVED", counterpartyId: party.id, amount: "250.00", paymentMode: "UPI", bankAccountId: account.id, createdById: user.id });
-    const payment = await createPayment({ type: "PAYMENT_MADE", counterpartyId: party.id, amount: "90.00", paymentMode: "CHEQUE", bankAccountId: account.id, createdById: user.id }); paymentIds.push(receipt.id, payment.id);
+    const payment = await createPayment({ type: "PAYMENT_MADE", counterpartyId: party.id, amount: "90.00", paymentMode: "BANK_TRANSFER", bankAccountId: account.id, createdById: user.id }); paymentIds.push(receipt.id, payment.id);
     const row = (await listBankAccounts(true)).find((item) => item.id === account.id)!; expect(row.currentBalance).toBe("1160.00"); expect(await getTotalBankBalance()).toContain("1160.00");
     const ledger = await bankLedgerForAccount(account.id); expect(ledger.filter((entry) => entry.entryType === "POSTING")).toHaveLength(2);
     const partyBalance = await getPartyOutstanding(party.id); expect(new Decimal(partyBalance.netOutstanding).toString()).toBe("-160");

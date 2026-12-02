@@ -11,15 +11,15 @@ import {
   User,
   Metal,
   Purity,
-} from "../../src/lib/db";
-import { createPurchase, postPurchase, cancelPurchase } from "../../src/lib/services/purchase-service";
+} from "../../src/backend/db";
+import { createPurchase, postPurchase, cancelPurchase } from "../../src/backend/services/purchase-service";
 import {
   createSale,
   postSale,
   cancelSale,
   setSalePendingInvoice,
   listPendingInvoiceSales,
-} from "../../src/lib/services/sale-service";
+} from "../../src/backend/services/sale-service";
 
 describe("multi-item sale invoices", () => {
   let testUser: User;

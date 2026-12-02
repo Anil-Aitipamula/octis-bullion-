@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { cn, formatCurrency, formatGrams, formatDate, formatPartyLabel } from "@/lib/utils/helpers";
+import { cn, formatCurrency, formatGrams, formatDate, formatPartyLabel } from "@/shared/utils/helpers";
 
 describe("cn (class merger)", () => {
   it("merges classes correctly", () => {
@@ -60,7 +60,7 @@ describe("formatDate", () => {
 
 describe("serializeForClient", () => {
   it("converts Decimal instances to strings", async () => {
-    const { serializeForClient } = await import("@/lib/utils/serialize");
+    const { serializeForClient } = await import("@/shared/utils/serialize");
     const Decimal = (await import("decimal.js")).default;
     const input = {
       id: "123",
@@ -76,7 +76,7 @@ describe("serializeForClient", () => {
   });
 
   it("handles null and undefined gracefully", async () => {
-    const { serializeForClient } = await import("@/lib/utils/serialize");
+    const { serializeForClient } = await import("@/shared/utils/serialize");
     expect(serializeForClient(null)).toBeNull();
     expect(serializeForClient(undefined)).toBeUndefined();
   });

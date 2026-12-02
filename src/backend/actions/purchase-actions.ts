@@ -1,0 +1,185 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { requireUser } from "@/backend/auth/session";
+import {
+  createPurchase,
+  postPurchase,
+  cancelPurchase,
+  setPurchasePendingInvoice,
+  updatePurchase,
+} from "@/backend/services/purchase-service";
+import {
+  CreatePurchaseSchema,
+  CancelTransactionSchema,
+  UpdatePurchaseSchema,
+} from "@/backend/validations/purchase";
+import { flagsFromFulfillmentKey } from "@/shared/utils/purchase-fulfillment";
+import { sanitizeErrorMessage } from "@/shared/utils/errors";
+import { serializeForClient } from "@/shared/utils/serialize";
+
+export async function createPurchaseDraftAction(formData: unknown) {
+  try {
+    const user = await requireUser();
+    const parsed = CreatePurchaseSchema.parse(formData);
+
+    const purchase = await createPurchase(user.id, user.role, {
+      invoiceNumber: parsed.invoiceNumber,
+      date: parsed.date,
+      supplierName: parsed.supplierName,
+      supplierContact: parsed.supplierContact,
+      counterpartyId: parsed.counterpartyId || undefined,
+      metalId: parsed.metalId,
+      purityId: parsed.purityId,
+      weightGrams: parsed.weightGrams,
+      ratePerGram: parsed.ratePerGram || "0",
+      paymentMode: parsed.paymentMode,
+      notes: parsed.notes,
+      rateType: parsed.rateType,
+    });
+
+    revalidatePath("/purchases");
+    revalidatePath("/stock");
+    revalidatePath("/dashboard");
+    revalidatePath("/payments");
+    return { success: true, data: serializeForClient(purchase) };
+  } catch (err: unknown) {
+    return { success: false, error: sanitizeErrorMessage(err, "Failed to create purchase draft") };
+  }
+}
+
+export async function postPurchaseAction(purchaseId: string) {
+  try {
+    const user = await requireUser();
+    const purchase = await postPurchase(user.id, user.role, purchaseId);
+
+    revalidatePath("/purchases");
+    revalidatePath("/stock");
+    revalidatePath("/transactions");
+    revalidatePath("/dashboard");
+    revalidatePath("/payments");
+    return { success: true, data: serializeForClient(purchase) };
+  } catch (err: unknown) {
+    return { success: false, error: sanitizeErrorMessage(err, "Failed to post purchase") };
+  }
+}
+
+export async function createAndPostPurchaseAction(formData: unknown) {
+  try {
+    const user = await requireUser();
+    const parsed = CreatePurchaseSchema.parse(formData);
+
+    // 1. Create draft
+    const draft = await createPurchase(user.id, user.role, {
+      invoiceNumber: parsed.invoiceNumber,
+      date: parsed.date,
+      supplierName: parsed.supplierName,
+      supplierContact: parsed.supplierContact,
+      counterpartyId: parsed.counterpartyId || undefined,
+      metalId: parsed.metalId,
+      purityId: parsed.purityId,
+      weightGrams: parsed.weightGrams,
+      ratePerGram: parsed.ratePerGram || "0",
+      paymentMode: parsed.paymentMode,
+      notes: parsed.notes,
+      rateType: parsed.rateType,
+    });
+
+    // 2. Post immediately
+    const posted = await postPurchase(user.id, user.role, draft.id);
+
+    revalidatePath("/purchases");
+    revalidatePath("/stock");
+    revalidatePath("/transactions");
+    revalidatePath("/dashboard");
+    revalidatePath("/payments");
+    return { success: true, data: serializeForClient(posted) };
+  } catch (err: unknown) {
+    return { success: false, error: sanitizeErrorMessage(err, "Failed to record purchase") };
+  }
+}
+
+export async function fixPurchaseRateAction(formData: unknown) {
+  try {
+    const user = await requireUser();
+    const { FixRateSchema } = await import("@/backend/validations/purchase");
+    const { fixPurchaseRate } = await import("@/backend/services/purchase-service");
+    const parsed = FixRateSchema.parse(formData);
+
+    const fixed = await fixPurchaseRate(
+      user.id,
+      user.role,
+      parsed.id,
+      parsed.fixedRatePerGram,
+      parsed.fixingNotes
+    );
+
+    revalidatePath("/purchases");
+    revalidatePath("/stock");
+    revalidatePath("/transactions");
+    revalidatePath("/dashboard");
+    revalidatePath("/payments");
+    return { success: true, data: serializeForClient(fixed) };
+  } catch (err: unknown) {
+    return { success: false, error: sanitizeErrorMessage(err, "Failed to fix purchase rate") };
+  }
+}
+
+export async function setPurchasePendingInvoiceAction(purchaseId: string, pendingInvoice: boolean) {
+  try {
+    const user = await requireUser();
+    const purchase = await setPurchasePendingInvoice(user.id, user.role, purchaseId, pendingInvoice);
+
+    revalidatePath("/purchases");
+    revalidatePath("/reports/pending-invoices");
+    return { success: true, data: serializeForClient(purchase) };
+  } catch (err: unknown) {
+    return { success: false, error: sanitizeErrorMessage(err, "Failed to update pending invoice") };
+  }
+}
+
+export async function updatePurchaseAction(formData: unknown) {
+  try {
+    const user = await requireUser();
+    const parsed = UpdatePurchaseSchema.parse(formData);
+    const { id, fulfillmentKey, ...rest } = parsed;
+    const fulfillment =
+      fulfillmentKey != null ? flagsFromFulfillmentKey(fulfillmentKey) : {};
+
+    const purchase = await updatePurchase(user.id, user.role, id, {
+      ...rest,
+      ...fulfillment,
+    });
+
+    revalidatePath("/purchases");
+    revalidatePath("/stock");
+    revalidatePath("/dashboard");
+    revalidatePath("/reports/pending-invoices");
+    return { success: true, data: serializeForClient(purchase) };
+  } catch (err: unknown) {
+    return { success: false, error: sanitizeErrorMessage(err, "Failed to update purchase") };
+  }
+}
+
+export async function cancelPurchaseAction(formData: unknown) {
+  try {
+    const user = await requireUser();
+    const parsed = CancelTransactionSchema.parse(formData);
+
+    const cancelled = await cancelPurchase(
+      user.id,
+      user.role,
+      parsed.id,
+      parsed.reason,
+    );
+
+    revalidatePath("/purchases");
+    revalidatePath("/stock");
+    revalidatePath("/transactions");
+    revalidatePath("/dashboard");
+    revalidatePath("/payments");
+    return { success: true, data: serializeForClient(cancelled) };
+  } catch (err: unknown) {
+    return { success: false, error: sanitizeErrorMessage(err, "Failed to cancel purchase") };
+  }
+}

@@ -12,11 +12,11 @@ import {
   SaleRateHistory,
   StockMovement,
   User,
-} from "../../src/lib/db";
-import { saleOutstandingTrail } from "../../src/lib/sale-outstanding";
-import { createPayment, cancelPayment, getPartyOutstanding } from "../../src/lib/services/payment-service";
-import { createPurchase, postPurchase, cancelPurchase } from "../../src/lib/services/purchase-service";
-import { createSale, postSale, cancelSale, fixSaleRate } from "../../src/lib/services/sale-service";
+} from "../../src/backend/db";
+import { saleOutstandingTrail } from "../../src/shared/domain/sale-outstanding";
+import { createPayment, cancelPayment, getPartyOutstanding } from "../../src/backend/services/payment-service";
+import { createPurchase, postPurchase, cancelPurchase } from "../../src/backend/services/purchase-service";
+import { createSale, postSale, cancelSale, fixSaleRate } from "../../src/backend/services/sale-service";
 
 describe("sale outstanding trail", () => {
   it("adds a draft and removes a posted invoice from the current party balance", () => {
@@ -153,11 +153,21 @@ describe("phase 2 sale fields", () => {
     const afterSale = await getPartyOutstanding(customer.id);
     expect(afterSale.netOutstanding.minus(before.netOutstanding).toFixed(2)).toBe("1500.00");
 
+    const { saveBankAccount } = await import("../../src/backend/services/bank-account-service");
+    const { BankAccount, BankLedger } = await import("../../src/backend/db");
+    const account = await saveBankAccount({
+      accountName: `P2 Bank ${Date.now()}`,
+      bankName: "Test Bank",
+      accountReference: `••••${Date.now().toString().slice(-4)}`,
+      openingBalance: "0.00",
+      isActive: true,
+    });
     const receipt = await createPayment({
       type: "PAYMENT_RECEIVED",
       counterpartyId: customer.id,
       amount: "400.00",
       paymentMode: "BANK_TRANSFER",
+      bankAccountId: account.id,
       linkedSaleId: sale.id,
       referenceNumber: `P2-${Date.now()}`,
       createdById: user.id,
@@ -168,11 +178,16 @@ describe("phase 2 sale fields", () => {
     const kept = await Sale.findByPk(sale.id);
     expect(new Decimal(kept!.totalAmount).toFixed(2)).toBe("1500.00");
     expect(kept!.status).toBe("POSTED");
+    expect(kept!.paymentDone).toBe(true);
 
     await cancelSale(user.id, "ADMIN", sale.id, "Phase 2 reversal check");
     const reversal = await StockMovement.findAll({ where: { saleId: sale.id, movementType: "SALE_CANCEL" } });
     const restored = reversal.reduce((sum, row) => sum.plus(row.weightGrams), new Decimal(0));
     expect(restored.toFixed(4)).toBe("1.5000");
+    const cancelledPayment = await Payment.findByPk(receipt.id);
+    expect(cancelledPayment?.status).toBe("CANCELLED");
+    await BankLedger.destroy({ where: { bankAccountId: account.id } });
+    await BankAccount.destroy({ where: { id: account.id } });
   });
 
   it("keeps the previous unfixed rate when the shop rate is fixed", async () => {

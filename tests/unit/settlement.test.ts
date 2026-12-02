@@ -11,13 +11,13 @@ import {
   Payment,
   PartySettlement,
   Op,
-} from "../../src/lib/db";
+} from "../../src/backend/db";
 import {
   recordPartySettlement,
   cancelPartySettlement,
   getPartyDualBalance,
-} from "../../src/lib/services/settlement-service";
-import { getCurrentStock } from "../../src/lib/services/stock-service";
+} from "../../src/backend/services/settlement-service";
+import { getCurrentStock } from "../../src/backend/services/stock-service";
 
 describe("Bullion — Metal + Cash Dual Settlement Module", () => {
   let testUser: User;
@@ -149,7 +149,7 @@ describe("Bullion — Metal + Cash Dual Settlement Module", () => {
       metalDirection: "DELIVER_TO_PARTY",
       cashSettledAmount: 10000,
       cashDirection: "RECEIVE_FROM_PARTY",
-      paymentMode: "BANK_TRANSFER",
+      paymentMode: "CASH",
       currentMetalBalanceGrams: 20,
       currentCashBalance: 20000,
       notes: "Settlement to be reversed",

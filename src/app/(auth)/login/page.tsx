@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Gem, Eye, EyeOff, Loader2 } from "lucide-react";
-import { authClient } from "@/lib/auth/auth-client";
+import { authClient } from "@/backend/auth/auth-client";
 
 export default function LoginPage() {
   const router = useRouter();

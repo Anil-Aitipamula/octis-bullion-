@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findMakingChanges, makingChargeChanged, type MakingHistoryRow } from "@/lib/utils/making-compare";
+import { findMakingChanges, makingChargeChanged, type MakingHistoryRow } from "@/shared/utils/making-compare";
 
 function row(overrides: Partial<MakingHistoryRow>): MakingHistoryRow {
   return {

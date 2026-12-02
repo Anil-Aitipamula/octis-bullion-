@@ -11,7 +11,7 @@ Before changing a screen, action, or service:
 2. List every control already there: buttons, filters, search, defaults, validations, status chips, print, and links to other modules.
 3. Keep each one on the same path unless the client has approved its removal in writing.
 4. Add new fields inside the current form or register. Do not replace a short path with a longer one.
-5. Keep the routes and labels in `src/components/sidebar.tsx`, including Dashboard shortcuts.
+5. Keep the routes and labels in `src/frontend/components/layout/sidebar.tsx`, including Dashboard shortcuts.
 6. Keep `requireUser` and `requireAdmin` on the same actions. Staff must not gain admin actions, and admins must not lose them.
 7. A module is unfinished if one existing useful control is missing, hidden, or harder to reach.
 

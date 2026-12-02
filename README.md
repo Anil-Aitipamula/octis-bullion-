@@ -45,11 +45,21 @@ npm run db:push    # Push schema to database
 npm run db:seed    # Seed initial data (metals, purities, admin user)
 ```
 
-### 5. Run Dev Server
+### 5. Run Dev Server (frontend + backend together)
+
+From the **repo root** only — one process serves both:
 
 ```bash
-npm run dev        # Runs on http://localhost:3001
+npm run dev        # http://localhost:3001
 ```
+
+| Part | Folder | How it runs |
+|------|--------|-------------|
+| Frontend | `src/app`, `src/frontend` | React pages / UI in the browser |
+| Backend | `src/backend` | Server Actions + DB/services on the same Next server |
+| Shared | `src/shared` | Imported by both |
+
+You do **not** need a second terminal or a separate API port. `npm run dev` starts Next.js, which loads UI and `src/backend` together.
 
 ### 6. Default Credentials (after seed)
 
@@ -64,7 +74,7 @@ Password: bullion@admin123
 
 | Script | Description |
 |--------|-------------|
-| `npm run dev` | Start development server (port 3001) |
+| `npm run dev` | Start app (frontend + backend) on port 3001 |
 | `npm run build` | Production build |
 | `npm run test` | Run unit tests |
 | `npm run typecheck` | TypeScript type check |
@@ -77,16 +87,17 @@ Password: bullion@admin123
 
 | Module | Path | Status |
 |--------|------|--------|
-| Auth | `src/lib/auth/` | ✅ Foundation |
-| Database | `src/lib/db/` | ✅ Foundation |
-| Stock Service | `src/lib/services/stock-service.ts` | ✅ Foundation |
-| Validations | `src/lib/validations/` | ✅ Schemas defined |
-| Dashboard | `src/app/(app)/dashboard/` | ✅ Foundation |
-| Purchases | TBD (Step 2) | ⏳ |
-| Sales | TBD (Step 2) | ⏳ |
-| Stock | TBD (Step 2) | ⏳ |
-| Adjustments | TBD (Step 3) | ⏳ |
-| Reports | TBD (Step 4) | ⏳ |
+| Auth | `src/backend/auth/` | ✅ |
+| Database | `src/backend/db/` | ✅ |
+| Services | `src/backend/services/` | ✅ |
+| Validations | `src/backend/validations/` | ✅ |
+| UI shell | `src/frontend/components/` | ✅ |
+| Shared helpers | `src/shared/` | ✅ |
+| Dashboard | `src/app/(app)/(core)/dashboard/` | ✅ |
+| Purchases | `src/app/(app)/(trade)/purchases/` | ✅ |
+| Sales | `src/app/(app)/(trade)/sales/` | ✅ |
+| Stock | `src/app/(app)/(inventory)/stock/` | ✅ |
+| Reports | `src/app/(app)/(analytics)/reports/` | ✅ |
 
 ## Independence from Pawnify
 

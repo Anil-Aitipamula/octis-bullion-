@@ -1,0 +1,15 @@
+/** Gold Shop–style voucher prefixes used across Bullion documents. */
+export const VOUCHER_PREFIX = {
+  PURCHASE: "PUR",
+  SALE: "SALE",
+  EXCHANGE: "EXC",
+  PAYMENT_MADE: "PAY",
+  PAYMENT_RECEIVED: "REC",
+  SETTLEMENT: "SET",
+  RATE_BLOCK: "RB",
+} as const;
+
+export type VoucherPrefix = (typeof VOUCHER_PREFIX)[keyof typeof VOUCHER_PREFIX];
+
+/** First sequence for a new PREFIX-YY series (matches Gold Shop). */
+export const VOUCHER_SEQUENCE_START = 1001;

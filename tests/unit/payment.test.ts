@@ -10,13 +10,13 @@ import {
   User,
   Metal,
   Purity,
-} from "../../src/lib/db";
+} from "../../src/backend/db";
 import {
   createPayment,
   cancelPayment,
   getPartyOutstanding,
   calculateCashDenominationsTotal,
-} from "../../src/lib/services/payment-service";
+} from "../../src/backend/services/payment-service";
 
 describe("Bullion — Payment & Party Outstanding Engine (P0)", () => {
   let testUser: User;
@@ -119,6 +119,16 @@ describe("Bullion — Payment & Party Outstanding Engine (P0)", () => {
   });
 
   it("4. Supports partial supplier payments against a ₹10,00,000 purchase until outstanding is ₹0", async () => {
+    const { saveBankAccount } = await import("../../src/backend/services/bank-account-service");
+    const { BankAccount, BankLedger } = await import("../../src/backend/db");
+    const account = await saveBankAccount({
+      accountName: `Pay Test ${Date.now()}`,
+      bankName: "Test Bank",
+      accountReference: `••••${Date.now().toString().slice(-4)}`,
+      openingBalance: "0.00",
+      isActive: true,
+    });
+
     // Step 1: Create a purchase of ₹10,00,000
     const purchase = await Purchase.create({
       invoiceNumber: `INV-PUR-${Date.now()}`,
@@ -145,6 +155,7 @@ describe("Bullion — Payment & Party Outstanding Engine (P0)", () => {
       counterpartyId: supplier.id,
       amount: "300000.00",
       paymentMode: "BANK_TRANSFER",
+      bankAccountId: account.id,
       referenceNumber: "UTR-PART-1",
       linkedPurchaseId: purchase.id,
       createdById: testUser.id,
@@ -159,6 +170,7 @@ describe("Bullion — Payment & Party Outstanding Engine (P0)", () => {
       counterpartyId: supplier.id,
       amount: "200000.00",
       paymentMode: "BANK_TRANSFER",
+      bankAccountId: account.id,
       referenceNumber: "UTR-PART-2",
       linkedPurchaseId: purchase.id,
       createdById: testUser.id,
@@ -173,6 +185,7 @@ describe("Bullion — Payment & Party Outstanding Engine (P0)", () => {
       counterpartyId: supplier.id,
       amount: "500000.00",
       paymentMode: "BANK_TRANSFER",
+      bankAccountId: account.id,
       referenceNumber: "UTR-PART-3",
       linkedPurchaseId: purchase.id,
       createdById: testUser.id,
@@ -190,14 +203,40 @@ describe("Bullion — Payment & Party Outstanding Engine (P0)", () => {
     // Reversal immediately restores the outstanding balance back to ₹5,00,000
     balance = await getPartyOutstanding(supplier.id);
     expect(balance.supplierPayableOutstanding.toString()).toBe("500000");
+
+    await BankLedger.destroy({ where: { bankAccountId: account.id } });
+    await Payment.destroy({ where: { bankAccountId: account.id } });
+    await BankAccount.destroy({ where: { id: account.id } });
+  });
+
+  it("4b. Blocks bank payments without a bank account", async () => {
+    await expect(
+      createPayment({
+        type: "PAYMENT_RECEIVED",
+        counterpartyId: customer.id,
+        amount: "100.00",
+        paymentMode: "BANK_TRANSFER",
+        createdById: testUser.id,
+      }),
+    ).rejects.toThrow(/bank account/i);
   });
 
   it("5. Golden Rule: Reversing payment preserves record for audit and never deletes row", async () => {
+    const { saveBankAccount } = await import("../../src/backend/services/bank-account-service");
+    const { BankAccount, BankLedger } = await import("../../src/backend/db");
+    const account = await saveBankAccount({
+      accountName: `UPI Test ${Date.now()}`,
+      bankName: "Test Bank",
+      accountReference: `••••${Date.now().toString().slice(-4)}`,
+      openingBalance: "0.00",
+      isActive: true,
+    });
     const payment = await createPayment({
       type: "PAYMENT_RECEIVED",
       counterpartyId: customer.id,
       amount: "15000.00",
       paymentMode: "UPI",
+      bankAccountId: account.id,
       referenceNumber: "UPI-TEST-001",
       createdById: testUser.id,
     });
@@ -208,5 +247,9 @@ describe("Bullion — Payment & Party Outstanding Engine (P0)", () => {
     expect(found).not.toBeNull();
     expect(found!.status).toBe("CANCELLED");
     expect(found!.cancelledAt).toBeInstanceOf(Date);
+
+    await BankLedger.destroy({ where: { bankAccountId: account.id } });
+    await Payment.destroy({ where: { id: payment.id } });
+    await BankAccount.destroy({ where: { id: account.id } });
   });
 });

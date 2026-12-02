@@ -19,13 +19,13 @@
 
 import { describe, it, expect } from "vitest";
 import Decimal from "decimal.js";
-import { escapeCsvValue } from "../../src/lib/utils/export-csv";
-import { sanitizeErrorMessage } from "../../src/lib/utils/errors";
+import { escapeCsvValue } from "../../src/shared/utils/export-csv";
+import { sanitizeErrorMessage } from "../../src/shared/utils/errors";
 import {
   InsufficientStockError,
   InactiveEntityError,
   UnauthorizedError,
-} from "../../src/lib/services/stock-service";
+} from "../../src/backend/services/stock-service";
 
 // ---------------------------------------------------------------------------
 // In-Memory Hardened Domain Engine

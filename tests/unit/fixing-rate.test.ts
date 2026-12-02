@@ -10,17 +10,17 @@ import {
   Metal,
   Purity,
   StockMovement,
-} from "../../src/lib/db";
+} from "../../src/backend/db";
 import {
   createPurchase,
   postPurchase,
   fixPurchaseRate,
-} from "../../src/lib/services/purchase-service";
+} from "../../src/backend/services/purchase-service";
 import {
   createSale,
   postSale,
   fixSaleRate,
-} from "../../src/lib/services/sale-service";
+} from "../../src/backend/services/sale-service";
 
 describe("Bullion — Fixed vs Unfixed Rate Engine (P1)", () => {
   let testUser: User;

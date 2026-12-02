@@ -8,7 +8,7 @@ import {
   Purity,
   Counterparty,
   AppSetting,
-} from "../src/lib/db";
+} from "../src/backend/db";
 import { hashPassword } from "better-auth/crypto";
 
 async function main() {
@@ -47,49 +47,9 @@ async function main() {
     });
   }
 
-  console.log("🌱 Seeding Purities...");
-  const goldPurities = [
-    { label: "24K", fineness: "0.9990", displayInfo: "99.9% Pure Gold", sortOrder: 1 },
-    { label: "22K", fineness: "0.9160", displayInfo: "91.6% Standard Gold", sortOrder: 2 },
-    { label: "18K", fineness: "0.7500", displayInfo: "75.0% Jewelry Gold", sortOrder: 3 },
-  ];
-
-  for (const p of goldPurities) {
-    const existing = await Purity.findOne({
-      where: { metalId: gold.id, label: p.label },
-    });
-    if (!existing) {
-      await Purity.create({
-        metalId: gold.id,
-        label: p.label,
-        fineness: p.fineness,
-        displayInfo: p.displayInfo,
-        sortOrder: p.sortOrder,
-        isActive: true,
-      });
-    }
-  }
-
-  const silverPurities = [
-    { label: "999 Fine Silver", fineness: "0.9990", displayInfo: "99.9% Pure Silver", sortOrder: 1 },
-    { label: "925 Sterling Silver", fineness: "0.9250", displayInfo: "92.5% Sterling Silver", sortOrder: 2 },
-  ];
-
-  for (const p of silverPurities) {
-    const existing = await Purity.findOne({
-      where: { metalId: silver.id, label: p.label },
-    });
-    if (!existing) {
-      await Purity.create({
-        metalId: silver.id,
-        label: p.label,
-        fineness: p.fineness,
-        displayInfo: p.displayInfo,
-        sortOrder: p.sortOrder,
-        isActive: true,
-      });
-    }
-  }
+  console.log("🌱 Seeding Purities (Gold Shop standard lists)...");
+  const { ensureStandardPurities } = await import("../src/backend/services/ensure-standard-purities");
+  await ensureStandardPurities();
 
   console.log("🌱 Seeding Users & Auth Accounts...");
   const passwordHash = await hashPassword("password123");

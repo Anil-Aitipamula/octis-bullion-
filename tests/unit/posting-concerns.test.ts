@@ -17,19 +17,19 @@ import {
   RateBlockFulfillment,
   Loan,
   User,
-} from "../../src/lib/db";
-import { saveExchange, postExchange, cancelExchange } from "../../src/lib/services/exchange-service";
-import { createPurchase, postPurchase, cancelPurchase } from "../../src/lib/services/purchase-service";
-import { createSale, postSale, cancelSale } from "../../src/lib/services/sale-service";
-import { createRateBlock, fulfillRateBlock, cancelRateBlock } from "../../src/lib/services/rate-block-service";
-import { createLoan, updateLoanStage } from "../../src/lib/services/loan-service";
-import { recordStockClosing, postStockClosingAdjustment } from "../../src/lib/services/stock-closing-service";
-import { cancelAdjustment } from "../../src/lib/services/adjustment-service";
-import { getCurrentStock } from "../../src/lib/services/stock-service";
-import { createPayment, cancelPayment, getPartyOutstanding } from "../../src/lib/services/payment-service";
-import { listBankAccounts } from "../../src/lib/services/bank-account-service";
-import { listOutstandingMaster } from "../../src/lib/services/outstanding-service";
-import { createOperationalRecord } from "../../src/lib/services/operational-record-service";
+} from "../../src/backend/db";
+import { saveExchange, postExchange, cancelExchange } from "../../src/backend/services/exchange-service";
+import { createPurchase, postPurchase, cancelPurchase } from "../../src/backend/services/purchase-service";
+import { createSale, postSale, cancelSale } from "../../src/backend/services/sale-service";
+import { createRateBlock, fulfillRateBlock, cancelRateBlock } from "../../src/backend/services/rate-block-service";
+import { createLoan, updateLoanStage } from "../../src/backend/services/loan-service";
+import { recordStockClosing, postStockClosingAdjustment } from "../../src/backend/services/stock-closing-service";
+import { cancelAdjustment } from "../../src/backend/services/adjustment-service";
+import { getCurrentStock } from "../../src/backend/services/stock-service";
+import { createPayment, cancelPayment, getPartyOutstanding } from "../../src/backend/services/payment-service";
+import { listBankAccounts } from "../../src/backend/services/bank-account-service";
+import { listOutstandingMaster } from "../../src/backend/services/outstanding-service";
+import { createOperationalRecord } from "../../src/backend/services/operational-record-service";
 
 describe("posting concerns", () => {
   let user: User;
@@ -307,7 +307,7 @@ describe("posting concerns", () => {
     await expect(postStockClosingAdjustment(user.id, "STAFF", closing.id)).rejects.toThrow(/not authorized/);
   });
 
-  it("reverses a bounced cheque in party outstanding and the bank ledger", async () => {
+  it("reverses a cancelled bank receipt in party outstanding and the bank ledger", async () => {
     const [columns] = await sequelize.query(`SELECT 1 AS ok FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'payment' AND column_name = 'bank_account_id'`);
     if ((columns as unknown[]).length === 0) {
       await sequelize.query(`ALTER TABLE payment ADD COLUMN bank_account_id VARCHAR(191) NULL`);
@@ -349,9 +349,9 @@ describe("posting concerns", () => {
       type: "PAYMENT_RECEIVED",
       counterpartyId: party.id,
       amount: "75.00",
-      paymentMode: "CHEQUE",
+      paymentMode: "BANK_TRANSFER",
       bankAccountId: account.id,
-      referenceNumber: `CHQ-${Date.now()}`,
+      referenceNumber: `UTR-${Date.now()}`,
       createdById: user.id,
     });
     paymentIds.push(payment.id);
@@ -360,7 +360,7 @@ describe("posting concerns", () => {
     const during = (await listBankAccounts(true)).find((row) => row.id === account.id);
     expect(during?.currentBalance).toBe("175.00");
 
-    await cancelPayment(payment.id, user.id, "Cheque bounced");
+    await cancelPayment(payment.id, user.id, "Bank receipt reversed");
     const restored = await getPartyOutstanding(party.id);
     expect(restored.netOutstanding.minus(before.netOutstanding).toFixed(2)).toBe("0.00");
     const ledger = await BankLedger.findAll({ where: { paymentId: payment.id }, order: [["entryType", "ASC"]] });
@@ -370,7 +370,7 @@ describe("posting concerns", () => {
     ]);
     const after = (await listBankAccounts(true)).find((row) => row.id === account.id);
     expect(after?.currentBalance).toBe("100.00");
-    await expect(cancelPayment(payment.id, user.id, "Cheque bounced again")).rejects.toThrow(/already cancelled/);
+    await expect(cancelPayment(payment.id, user.id, "Bank receipt reversed again")).rejects.toThrow(/already cancelled/);
   });
 
   it("does not post stock or money from an operational register", async () => {

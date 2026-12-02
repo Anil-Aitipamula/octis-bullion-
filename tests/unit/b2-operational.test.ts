@@ -18,20 +18,20 @@ import Decimal from "decimal.js";
 import {
   CreatePurchaseSchema,
   CancelTransactionSchema,
-} from "../../src/lib/validations/purchase";
-import { CreateSaleSchema } from "../../src/lib/validations/sale";
+} from "../../src/backend/validations/purchase";
+import { CreateSaleSchema } from "../../src/backend/validations/sale";
 import {
   CreateAdjustmentSchema,
   SetOpeningStockSchema,
-} from "../../src/lib/validations/adjustment";
+} from "../../src/backend/validations/adjustment";
 import {
   CreateCounterpartySchema,
   UpdateCounterpartySchema,
-} from "../../src/lib/validations/counterparty";
+} from "../../src/backend/validations/counterparty";
 import {
   CreateMetalSchema,
   CreatePuritySchema,
-} from "../../src/lib/validations/master";
+} from "../../src/backend/validations/master";
 
 // In-memory Ledger Simulator replicating Prisma transaction behavior exactly
 interface SimulatedStockMovement {

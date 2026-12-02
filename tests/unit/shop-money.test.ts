@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shopMoneyFromPayments } from "../../src/lib/shop-money";
+import { shopMoneyFromPayments } from "../../src/shared/domain/shop-money";
 
 describe("shop cash and bank", () => {
   it("keeps cash, bank, and party money apart", () => {

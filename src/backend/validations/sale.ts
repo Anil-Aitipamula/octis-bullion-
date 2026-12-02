@@ -1,0 +1,129 @@
+/**
+ * Sale validation schema — B1
+ *
+ * Weight and rate are validated as STRINGS and passed as strings to the
+ * service layer, which constructs Decimal objects.
+ */
+import { z } from "zod";
+
+const positiveDecimalString = (field: string) =>
+  z
+    .string()
+    .min(1, `${field} is required`)
+    .refine(
+      (v) => {
+        const n = parseFloat(v);
+        return !isNaN(n) && n > 0;
+      },
+      { message: `${field} must be a positive number` },
+    );
+
+const optionalNonNegative = (label: string) =>
+  z
+    .string()
+    .optional()
+    .refine((value) => {
+      if (value == null || value.trim() === "") return true;
+      const n = parseFloat(value);
+      return !isNaN(n) && n >= 0;
+    }, { message: `${label} cannot be negative` });
+
+const optionalMaking = optionalNonNegative("Making charge");
+
+export const SaleItemSchema = z.object({
+  itemCode: z.string().optional(),
+  itemName: z.string().optional(),
+  metalId: z.string().min(1, "Metal is required"),
+  purityId: z.string().min(1, "Purity is required"),
+  weightGrams: positiveDecimalString("Weight"),
+  ratePerGram: z.string().optional(),
+  makingCharge: optionalMaking,
+  bookingRatePerGram: z.string().optional(),
+  origin: z.string().max(191).optional(),
+  discountAmount: optionalNonNegative("Discount"),
+  otherCharges: optionalNonNegative("Other charges"),
+  quantity: optionalNonNegative("Quantity"),
+  unit: z.string().max(40).optional(),
+  calculatedWeight: optionalNonNegative("Calculated weight"),
+  tdsAmount: optionalNonNegative("TDS amount"),
+});
+
+export const CreateSaleSchema = z
+  .object({
+    invoiceNumber: z.string().optional().default(""),
+    date: z.coerce.date(),
+    buyerName: z.string().min(1, "Buyer name is required"),
+    buyerContact: z.string().optional(),
+    counterpartyId: z.string().optional(),
+    metalId: z.string().optional(),
+    purityId: z.string().optional(),
+    weightGrams: z.string().optional(),
+    rateType: z.enum(["FIXED", "UNFIXED"]).default("FIXED").optional(),
+    ratePerGram: z.string().optional(),
+    paymentMode: z
+      .enum(["CASH", "UPI", "BANK_TRANSFER", "CARD", "OTHER"])
+      .default("CASH"),
+    makingCharge: optionalMaking,
+    notes: z.string().optional(),
+    items: z.array(SaleItemSchema).min(1).optional(),
+  })
+  .superRefine((data, ctx) => {
+    const lines = data.items && data.items.length > 0 ? data.items : null;
+    if (data.rateType === "UNFIXED" && lines && lines.length > 1) {
+      ctx.addIssue({
+        code: "custom",
+        message: "An unfixed sale can contain one item.",
+        path: ["items"],
+      });
+    }
+    if (!lines) {
+      if (!data.metalId) ctx.addIssue({ code: "custom", message: "Metal is required", path: ["metalId"] });
+      if (!data.purityId) ctx.addIssue({ code: "custom", message: "Purity is required", path: ["purityId"] });
+      const weight = parseFloat(data.weightGrams || "");
+      if (!data.weightGrams || isNaN(weight) || weight <= 0) {
+        ctx.addIssue({ code: "custom", message: "Weight must be a positive number", path: ["weightGrams"] });
+      }
+      if (data.rateType !== "UNFIXED") {
+        const rate = parseFloat(data.ratePerGram || "");
+        if (isNaN(rate) || rate <= 0) {
+          ctx.addIssue({
+            code: "custom",
+            message: "Rate per gram must be a positive number for fixed sales",
+            path: ["ratePerGram"],
+          });
+        }
+      }
+      return;
+    }
+    lines.forEach((line, index) => {
+      if (data.rateType === "UNFIXED") return;
+      const rate = parseFloat(line.ratePerGram || "");
+      if (isNaN(rate) || rate <= 0) {
+        ctx.addIssue({
+          code: "custom",
+          message: "Rate per gram must be a positive number for fixed sales",
+          path: ["items", index, "ratePerGram"],
+        });
+      }
+    });
+  });
+
+export const FixSaleRateSchema = z.object({
+  id: z.string().min(1, "Transaction ID is required"),
+  fixedRatePerGram: positiveDecimalString("Fixed rate"),
+  fixingNotes: z.string().optional(),
+});
+
+export const UpdateSaleFulfillmentSchema = z.object({
+  id: z.string().min(1),
+  fulfillmentKey: z.enum([
+    "PAY_PEND_DEL_PEND",
+    "PAY_DONE_DEL_PEND",
+    "PAY_PEND_DEL_DONE",
+    "PAY_DONE_DEL_DONE",
+  ]),
+});
+
+export type CreateSaleInput = z.infer<typeof CreateSaleSchema>;
+export type FixSaleRateInput = z.infer<typeof FixSaleRateSchema>;
+export type UpdateSaleFulfillmentInput = z.infer<typeof UpdateSaleFulfillmentSchema>;

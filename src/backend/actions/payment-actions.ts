@@ -1,0 +1,87 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { requireUser, requireAdmin } from "@/backend/auth/session";
+import {
+  createPayment,
+  cancelPayment,
+  getPaymentsList,
+  getPartyOutstanding,
+  type PaymentFilterInput,
+} from "@/backend/services/payment-service";
+import { CreatePaymentSchema, CancelPaymentSchema } from "@/backend/validations/payment";
+import { sanitizeErrorMessage } from "@/shared/utils/errors";
+import { serializeForClient } from "@/shared/utils/serialize";
+import { saveBankAccount, listBankAccounts, bankLedgerForAccount } from "@/backend/services/bank-account-service";
+
+export async function createPaymentAction(formData: unknown) {
+  try {
+    const user = await requireUser();
+    const parsed = CreatePaymentSchema.parse(formData);
+
+    const payment = await createPayment({
+      type: parsed.type,
+      counterpartyId: parsed.counterpartyId,
+      amount: parsed.amount,
+      paymentMode: parsed.paymentMode,
+      bankAccountId: parsed.bankAccountId,
+      date: parsed.date,
+      referenceNumber: parsed.referenceNumber,
+      linkedPurchaseId: parsed.linkedPurchaseId,
+      linkedSaleId: parsed.linkedSaleId,
+      cashDenominations: parsed.cashDenominations,
+      notes: parsed.notes,
+      createdById: user.id,
+    });
+
+    revalidatePath("/payments");
+    revalidatePath("/counterparties");
+    revalidatePath("/dashboard");
+    return { success: true, data: serializeForClient(payment) };
+  } catch (err: unknown) {
+    return { success: false, error: sanitizeErrorMessage(err, "Failed to record payment") };
+  }
+}
+
+export async function saveBankAccountAction(formData: { id?: string; accountName: string; bankName: string; accountReference: string; openingBalance: string; isActive: boolean }) {
+  try { await requireAdmin(); const account = await saveBankAccount(formData); revalidatePath("/payments"); revalidatePath("/dashboard"); return { success: true, data: serializeForClient(account) }; }
+  catch (err) { return { success: false, error: sanitizeErrorMessage(err, "Failed to save bank account") }; }
+}
+export async function listBankAccountsAction() { try { await requireUser(); return { success: true, data: serializeForClient(await listBankAccounts(true)) }; } catch (err) { return { success: false, error: sanitizeErrorMessage(err, "Failed to load bank accounts") }; } }
+export async function getBankLedgerAction(bankAccountId: string) { try { await requireUser(); return { success: true, data: serializeForClient(await bankLedgerForAccount(bankAccountId)) }; } catch (err) { return { success: false, error: sanitizeErrorMessage(err, "Failed to load bank ledger") }; } }
+
+export async function cancelPaymentAction(formData: unknown) {
+  try {
+    const user = await requireAdmin();
+    const parsed = CancelPaymentSchema.parse(formData);
+
+    const payment = await cancelPayment(parsed.paymentId, user.id, parsed.reason);
+
+    revalidatePath("/payments");
+    revalidatePath("/counterparties");
+    revalidatePath("/dashboard");
+    return { success: true, data: serializeForClient(payment) };
+  } catch (err: unknown) {
+    return { success: false, error: sanitizeErrorMessage(err, "Failed to cancel payment") };
+  }
+}
+
+export async function getPaymentsListAction(filters: PaymentFilterInput = {}) {
+  try {
+    await requireUser();
+    const result = await getPaymentsList(filters);
+    return { success: true, data: serializeForClient(result) };
+  } catch (err: unknown) {
+    return { success: false, error: sanitizeErrorMessage(err, "Failed to load payments") };
+  }
+}
+
+export async function getPartyOutstandingAction(counterpartyId: string) {
+  try {
+    await requireUser();
+    const result = await getPartyOutstanding(counterpartyId);
+    return { success: true, data: serializeForClient(result) };
+  } catch (err: unknown) {
+    return { success: false, error: sanitizeErrorMessage(err, "Failed to load party outstanding balance") };
+  }
+}

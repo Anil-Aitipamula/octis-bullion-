@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { postgresSsl } from "../../src/lib/db/connection";
-import { SUPABASE_ROOT_CA } from "../../src/lib/db/supabase-root-ca";
-import { assertProductionEnvironment } from "../../src/lib/env/production";
+import { postgresSsl } from "../../src/backend/db/connection";
+import { SUPABASE_ROOT_CA } from "../../src/backend/db/supabase-root-ca";
+import { assertProductionEnvironment } from "../../src/shared/env/production";
 import { migrationDecision } from "../../scripts/migrate-mysql-to-postgres";
 
 const secret = "production-secret-with-32-characters";

@@ -1,14 +1,14 @@
 import "dotenv/config";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import Decimal from "decimal.js";
-import { sequelize, Counterparty, Payment, User } from "../../src/lib/db";
-import { createPayment, cancelPayment, getPartyOutstanding } from "../../src/lib/services/payment-service";
+import { sequelize, Counterparty, Payment, User } from "../../src/backend/db";
+import { createPayment, cancelPayment, getPartyOutstanding } from "../../src/backend/services/payment-service";
 import {
   buildOutstandingRows,
   listOutstandingMaster,
   type OutstandingSources,
-} from "../../src/lib/services/outstanding-service";
-import { cashDebitCredit, openingInRange, rawCashNet, sumOutstanding } from "../../src/lib/outstanding-sign";
+} from "../../src/backend/services/outstanding-service";
+import { cashDebitCredit, openingInRange, rawCashNet, sumOutstanding } from "../../src/shared/domain/outstanding-sign";
 
 const gold = { id: "gold", type: "GOLD" as const };
 const silver = { id: "silver", type: "SILVER" as const };

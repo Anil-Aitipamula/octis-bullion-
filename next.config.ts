@@ -1,7 +1,7 @@
 import path from "node:path";
 import type { NextConfig } from "next";
 
-const emptyModule = path.resolve(__dirname, "src/lib/empty.js");
+const emptyModule = path.resolve(__dirname, "src/shared/shims/empty.js");
 
 const nextConfig: NextConfig = {
   serverExternalPackages: ["sequelize", "mysql2", "pg", "pg-hstore", "bcryptjs"],

@@ -1,0 +1,54 @@
+import { Suspense } from "react";
+import { PageHeader } from "@/frontend/components/layout/page-header";
+import { DateFilterBar } from "@/frontend/components/ui/date-filter-bar";
+import { requireUser } from "@/backend/auth/session";
+import { Counterparty } from "@/backend/db";
+import { getDashboardSnapshot } from "@/backend/services/dashboard-service";
+import { serializeForClient } from "@/shared/utils/serialize";
+import { DashboardView } from "./dashboard-view";
+
+export const metadata = { title: "Dashboard — Bullion" };
+
+interface PageProps {
+  searchParams: Promise<{ dateFrom?: string; dateTo?: string }>;
+}
+
+export default async function DashboardPage(props: PageProps) {
+  await requireUser();
+  const searchParams = await props.searchParams;
+  const [snapshot, parties] = await Promise.all([
+    getDashboardSnapshot({
+      dateFrom: searchParams.dateFrom,
+      dateTo: searchParams.dateTo,
+    }),
+    Counterparty.findAll({
+      where: { isActive: true },
+      attributes: ["id", "name", "phone"],
+      order: [["name", "ASC"]],
+    }),
+  ]);
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Dashboard"
+        subtitle="Gold and silver posted trade, vault stock, shop money, and party outstanding"
+      />
+      <Suspense
+        fallback={
+          <div className="text-xs text-[var(--text-tertiary)]">Loading date filter…</div>
+        }
+      >
+        <DateFilterBar />
+      </Suspense>
+      <DashboardView
+        snapshot={serializeForClient(snapshot)}
+        parties={parties.map((party) => ({
+          id: party.id,
+          name: party.name,
+          phone: party.phone,
+        }))}
+      />
+    </div>
+  );
+}

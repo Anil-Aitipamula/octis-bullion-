@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { paymentOptionLabel, summarizePurchases } from "@/lib/utils/purchase-summary";
+import { paymentOptionLabel, summarizePurchases } from "@/shared/utils/purchase-summary";
 
 describe("purchase list summary", () => {
   it("totals cash and bank separately and weights the average rate", () => {

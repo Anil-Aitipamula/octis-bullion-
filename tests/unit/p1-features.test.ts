@@ -12,26 +12,26 @@ import {
   RateBlock,
   MetalDenomination,
   CashClosing,
-} from "../../src/lib/db";
+} from "../../src/backend/db";
 import {
   calculateLandedCost,
   setMetalRate,
-} from "../../src/lib/services/rate-service";
+} from "../../src/backend/services/rate-service";
 import {
   createRateBlock,
   fulfillRateBlock,
   cancelRateBlock,
   getRateBlocks,
-} from "../../src/lib/services/rate-block-service";
+} from "../../src/backend/services/rate-block-service";
 import {
   createDenomination,
   calculateDenominationBreakdown,
   getDenominationRateBoard,
-} from "../../src/lib/services/denomination-service";
+} from "../../src/backend/services/denomination-service";
 import {
   calculatePhysicalBalance,
   recordCashClosing,
-} from "../../src/lib/services/cash-closing-service";
+} from "../../src/backend/services/cash-closing-service";
 
 describe("Bullion — P1 Advanced Trading & Operational Modules", () => {
   let testUser: User;

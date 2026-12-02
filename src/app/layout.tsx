@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Poppins } from "next/font/google";
-import { ThemeProvider } from "@/components/theme-provider";
+import { ThemeProvider } from "@/frontend/components/layout/theme-provider";
 import "./globals.css";
 
 const poppins = Poppins({
