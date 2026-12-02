@@ -2,9 +2,12 @@ import Link from "next/link";
 import { ReportsChrome } from "@/frontend/components/reports/reports-chrome";
 import { ReportSummaryCards } from "@/frontend/components/reports/report-summary-cards";
 import { requireUser } from "@/backend/auth/session";
-import { getCurrentStockReport } from "@/backend/services/report-service";
+import { getStockBalancesInOneRead } from "@/backend/services/stock-service";
 import { Purchase, Sale, fn, col } from "@/backend/db";
 import { formatCurrency, formatGrams } from "@/shared/utils/helpers";
+import Decimal from "decimal.js";
+
+export const maxDuration = 60;
 import {
   ShoppingCart,
   TrendingDown,
@@ -31,8 +34,8 @@ export const metadata = { title: "Reports — Bullion" };
 export default async function ReportsHubPage() {
   const user = await requireUser();
 
-  const [stockReport, purchaseRows, saleRows] = await Promise.all([
-    getCurrentStockReport(),
+  const [stockRows, purchaseRows, saleRows] = await Promise.all([
+    getStockBalancesInOneRead(),
     Purchase.findAll({
       attributes: [
         [fn("SUM", col("totalAmount")), "totalAmount"],
@@ -51,20 +54,27 @@ export default async function ReportsHubPage() {
     }),
   ]);
 
+  let goldGrams = new Decimal(0);
+  let silverGrams = new Decimal(0);
+  for (const row of stockRows) {
+    if (row.metalCode === "GOLD") goldGrams = goldGrams.plus(row.currentWeightGrams);
+    if (row.metalCode === "SILVER") silverGrams = silverGrams.plus(row.currentWeightGrams);
+  }
+
   const pRow = (purchaseRows?.[0] as any) || {};
   const sRow = (saleRows?.[0] as any) || {};
 
   const cards = [
     {
       label: "Gold Stock Available",
-      value: formatGrams(String(stockReport.summary.totalGoldGrams ?? 0)),
+      value: formatGrams(String(goldGrams)),
       subtitle: "Authoritative physical gold balance",
       iconKey: "Package",
       tone: "gold" as const,
     },
     {
       label: "Silver Stock Available",
-      value: formatGrams(String(stockReport.summary.totalSilverGrams ?? 0)),
+      value: formatGrams(String(silverGrams)),
       subtitle: "Authoritative physical silver balance",
       iconKey: "Package",
       tone: "warm" as const,

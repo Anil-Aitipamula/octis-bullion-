@@ -195,33 +195,62 @@ export interface DetailedStockPosition extends StockPosition {
 
 /**
  * Get all stock positions across all active (Metal × Purity) pairs.
+ * Built from one movement scan so Vercel does not open one query per purity.
  */
 export async function getAllStockPositions(): Promise<StockPosition[]> {
   await ensureExchangeSchema();
   await ensureRefineSchema();
-  const purities = await Purity.findAll({
-    where: { isActive: true },
-    attributes: ["metalId", "id"],
-    raw: true,
-  });
+  const [moved, purities, metals] = await Promise.all([
+    getStockBalancesInOneRead(),
+    Purity.findAll({
+      where: { isActive: true },
+      attributes: ["id", "metalId", "label", "fineness"],
+      raw: true,
+    }),
+    Metal.findAll({
+      attributes: ["id", "code", "name"],
+      raw: true,
+    }),
+  ]);
 
-  const movementPairs = await StockMovement.findAll({
-    attributes: ["metalId", "purityId"],
-    group: ["metalId", "purityId"],
-    raw: true,
-  });
-
-  const pairMap = new Map<string, { metalId: string; purityId: string }>();
-  for (const p of purities as unknown as { metalId: string; id: string }[]) {
-    pairMap.set(`${p.metalId}_${p.id}`, { metalId: p.metalId, purityId: p.id });
-  }
-  for (const p of movementPairs as unknown as { metalId: string; purityId: string }[]) {
-    pairMap.set(`${p.metalId}_${p.purityId}`, { metalId: p.metalId, purityId: p.purityId });
-  }
-
-  return Promise.all(
-    Array.from(pairMap.values()).map((p) => getStockPosition(p.metalId, p.purityId))
+  const byBucket = new Map(moved.map((row) => [`${row.metalId}_${row.purityId}`, row]));
+  const metalById = new Map(
+    (metals as unknown as Array<{ id: string; code: string; name: string }>).map((row) => [
+      row.id,
+      row,
+    ]),
   );
+
+  for (const purity of purities as unknown as Array<{
+    id: string;
+    metalId: string;
+    label: string;
+    fineness: string;
+  }>) {
+    const key = `${purity.metalId}_${purity.id}`;
+    if (byBucket.has(key)) continue;
+    const metal = metalById.get(purity.metalId);
+    byBucket.set(key, {
+      metalId: purity.metalId,
+      metalCode: metal?.code || "",
+      metalName: metal?.name || "",
+      purityId: purity.id,
+      purityLabel: purity.label,
+      fineness: new Decimal(purity.fineness || 0),
+      openingWeightGrams: new Decimal(0),
+      purchasedWeightGrams: new Decimal(0),
+      soldWeightGrams: new Decimal(0),
+      adjustmentIncreaseGrams: new Decimal(0),
+      adjustmentDecreaseGrams: new Decimal(0),
+      exchangeReceiptGrams: new Decimal(0),
+      exchangeIssueGrams: new Decimal(0),
+      refineInGrams: new Decimal(0),
+      refineOutGrams: new Decimal(0),
+      currentWeightGrams: new Decimal(0),
+    });
+  }
+
+  return Array.from(byBucket.values());
 }
 
 /**
@@ -358,7 +387,7 @@ export async function getStockBalancesInOneRead(): Promise<StockPosition[]> {
 export async function getDetailedStockPositions(): Promise<DetailedStockPosition[]> {
   await ensureSaleItemSchema();
   const [basePositions, purchaseAgg, saleAgg, openings] = await Promise.all([
-    getStockBalancesInOneRead(),
+    getAllStockPositions(),
     Purchase.findAll({
       attributes: [
         "metalId",

@@ -34,14 +34,8 @@ export async function ensureStandardPurities() {
           sortOrder,
           isActive: true,
         });
-      } else {
-        await existing.update({
-          fineness: finenessFraction(option.value),
-          displayInfo: goldPurityLabel(option.value),
-          sortOrder,
-          isActive: true,
-        });
       }
+      // Do not UPDATE every purity on each page load — that storms Vercel/Supabase.
       sortOrder += 1;
     }
   }
@@ -56,13 +50,6 @@ export async function ensureStandardPurities() {
         await Purity.create({
           metalId: silver.id,
           label: option.value,
-          fineness: silverFinenessFraction(option.value),
-          displayInfo: option.label,
-          sortOrder,
-          isActive: true,
-        });
-      } else {
-        await existing.update({
           fineness: silverFinenessFraction(option.value),
           displayInfo: option.label,
           sortOrder,

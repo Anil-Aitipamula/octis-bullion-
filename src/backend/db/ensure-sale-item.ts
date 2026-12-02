@@ -5,13 +5,14 @@ let saleItemSchemaReady: Promise<void> | null = null;
 
 async function columnExists(table: string, column: string): Promise<boolean> {
   const postgres = sequelize.getDialect() === "postgres";
-  const [rows] = await sequelize.query(
+  const result = await sequelize.query(
     postgres
       ? `SELECT 1 AS ok FROM information_schema.columns WHERE table_schema = 'public' AND LOWER(table_name) = LOWER(:table) AND LOWER(column_name) = LOWER(:column)`
       : `SELECT 1 AS ok FROM information_schema.columns WHERE table_schema = DATABASE() AND LOWER(table_name) = LOWER(:table) AND LOWER(column_name) = LOWER(:column)`,
     { replacements: { table, column } }
   );
-  return (rows as unknown[]).length > 0;
+  const rows = Array.isArray(result) ? result[0] : result;
+  return Array.isArray(rows) && rows.length > 0;
 }
 
 async function ensureSaleCommercialSchema() {

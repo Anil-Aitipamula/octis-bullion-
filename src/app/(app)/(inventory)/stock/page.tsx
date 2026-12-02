@@ -8,6 +8,9 @@ export const metadata = {
   title: "Stock Master — Bullion",
 };
 
+/** Hobby/Pro serverless: stock valuation + masters can exceed the default 10s. */
+export const maxDuration = 60;
+
 export default async function StockPage() {
   const user = await requireUser();
 
