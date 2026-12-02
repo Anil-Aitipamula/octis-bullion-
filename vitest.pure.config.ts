@@ -1,12 +1,16 @@
+import path from "node:path";
 import { defineConfig } from "vitest/config";
-import tsconfigPaths from "vite-tsconfig-paths";
 
 /**
  * CI-safe unit tests: no MySQL global setup, no Sequelize teardown.
  * Full DB suites: `npm test` (vitest.config.ts) on a machine with bullion_test_db.
  */
 export default defineConfig({
-  plugins: [tsconfigPaths()],
+  resolve: {
+    alias: {
+      "@": path.resolve(__dirname, "./src"),
+    },
+  },
   test: {
     environment: "node",
     globals: true,
