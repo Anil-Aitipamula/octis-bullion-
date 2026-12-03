@@ -2,8 +2,11 @@ import { Suspense } from "react";
 import { PageHeader } from "@/frontend/components/layout/page-header";
 import { getPaymentsList } from "@/backend/services/payment-service";
 import { listCounterparties } from "@/backend/services/counterparty-service";
-import { listPurchases } from "@/backend/services/purchase-service";
-import { listSales } from "@/backend/services/sale-service";
+import {
+  attachPurchasePaymentSummaries,
+  listPurchases,
+} from "@/backend/services/purchase-service";
+import { attachSalePaymentSummaries, listSales } from "@/backend/services/sale-service";
 import { requireUser } from "@/backend/auth/session";
 import { PaymentsClient } from "./payments-client";
 import { listBankAccounts } from "@/backend/services/bank-account-service";
@@ -60,11 +63,13 @@ export default async function PaymentsPage({
         id: raw.purchase.id,
         invoiceNumber: raw.purchase.invoiceNumber,
         totalAmount: raw.purchase.totalAmount.toString(),
+        weightGrams: raw.purchase.weightGrams != null ? String(raw.purchase.weightGrams) : undefined,
       } : null,
       sale: raw.sale ? {
         id: raw.sale.id,
         invoiceNumber: raw.sale.invoiceNumber,
         totalAmount: raw.sale.totalAmount.toString(),
+        weightGrams: raw.sale.weightGrams != null ? String(raw.sale.weightGrams) : undefined,
       } : null,
       createdBy: raw.createdBy ? {
         id: raw.createdBy.id,
@@ -83,7 +88,7 @@ export default async function PaymentsPage({
     alias: c.alias || null,
   }));
 
-  const openPurchases = purchases
+  const postedPurchases = purchases
     .filter((p) => p.status === "POSTED")
     .map((p) => ({
       id: p.id,
@@ -91,9 +96,10 @@ export default async function PaymentsPage({
       counterpartyId: p.counterpartyId || null,
       supplierName: p.supplierName,
       totalAmount: p.totalAmount.toString(),
+      weightGrams: p.weightGrams != null ? String(p.weightGrams) : undefined,
+      paymentDone: Boolean(p.paymentDone),
     }));
-
-  const openSales = sales
+  const postedSales = sales
     .filter((s) => s.status === "POSTED")
     .map((s) => ({
       id: s.id,
@@ -101,7 +107,14 @@ export default async function PaymentsPage({
       counterpartyId: s.counterpartyId || null,
       buyerName: s.buyerName,
       totalAmount: s.totalAmount.toString(),
+      weightGrams: s.weightGrams != null ? String(s.weightGrams) : undefined,
+      paymentDone: Boolean(s.paymentDone),
     }));
+
+  const [openPurchases, openSales] = await Promise.all([
+    attachPurchasePaymentSummaries(postedPurchases),
+    attachSalePaymentSummaries(postedSales),
+  ]);
 
   return (
     <div className="space-y-6">

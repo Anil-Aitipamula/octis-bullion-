@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { PageHeader } from "@/frontend/components/layout/page-header";
 import { listCounterparties } from "@/backend/services/counterparty-service";
 import { requireUser } from "@/backend/auth/session";
@@ -18,10 +19,12 @@ export default async function CounterpartiesPage() {
         title="Parties"
         subtitle="Add Customer for sales · Add Vendor for purchase — separate records"
       />
-      <CounterpartiesClient
-        initialCounterparties={serializeForClient(counterparties) as never}
-        userRole={user.role}
-      />
+      <Suspense fallback={<div className="p-8 text-center text-xs text-muted-foreground">Loading parties...</div>}>
+        <CounterpartiesClient
+          initialCounterparties={serializeForClient(counterparties) as never}
+          userRole={user.role}
+        />
+      </Suspense>
     </div>
   );
 }

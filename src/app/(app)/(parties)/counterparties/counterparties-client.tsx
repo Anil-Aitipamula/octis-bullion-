@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState, useTransition } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   Plus,
   Search,
@@ -86,6 +86,7 @@ export function CounterpartiesClient({
   userRole: string;
 }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const isAdmin = userRole === "ADMIN";
   const [parties, setParties] = useState(initialCounterparties);
   const [search, setSearch] = useState("");
@@ -98,6 +99,20 @@ export function CounterpartiesClient({
   const [message, setMessage] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+
+  // Sale / Purchase / Exchange "Add new" → /counterparties?add=customer|party
+  useEffect(() => {
+    const add = searchParams.get("add");
+    if (add !== "customer" && add !== "party") return;
+    if (!isAdmin) return;
+    setEditRecord(null);
+    setModalMode(add === "customer" ? "customer" : "party");
+    setFormError(null);
+    setModalOpen(true);
+    setActiveView(add === "customer" ? "CUSTOMER" : "PARTY");
+    // Drop the query so closing/reopening the page does not re-trigger the modal.
+    router.replace("/counterparties", { scroll: false });
+  }, [searchParams, isAdmin, router]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();

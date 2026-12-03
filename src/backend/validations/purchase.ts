@@ -28,13 +28,22 @@ export const CreatePurchaseSchema = z
     counterpartyId: z.string().optional(),
     metalId: z.string().min(1, "Metal is required"),
     purityId: z.string().min(1, "Purity is required"),
+    itemCode: z.string().optional(),
+    itemName: z.string().optional(),
+    denominationId: z.string().optional(),
     weightGrams: positiveDecimalString("Weight"),
     rateType: z.enum(["FIXED", "UNFIXED"]).default("FIXED").optional(),
     ratePerGram: z.string().optional(),
+    makingCharge: z.string().optional(),
     paymentMode: z
       .enum(["CASH", "UPI", "BANK_TRANSFER", "CARD", "OTHER"])
       .default("CASH"),
     notes: z.string().optional(),
+    deliveryDone: z.boolean().optional().default(false),
+    paymentStatus: z.enum(["PENDING", "PARTIAL", "PAID"]).optional().default("PENDING"),
+    cashAmount: z.string().optional(),
+    bankAmount: z.string().optional(),
+    bankAccountId: z.string().optional(),
   })
   .refine(
     (data) => {
@@ -60,9 +69,13 @@ export const UpdatePurchaseSchema = z.object({
   counterpartyId: z.string().optional().nullable(),
   metalId: z.string().min(1).optional(),
   purityId: z.string().min(1).optional(),
+  itemCode: z.string().optional().nullable(),
+  itemName: z.string().optional().nullable(),
+  denominationId: z.string().optional().nullable(),
   weightGrams: z.string().optional(),
   rateType: z.enum(["FIXED", "UNFIXED"]).optional(),
   ratePerGram: z.string().optional(),
+  makingCharge: z.string().optional().nullable(),
   paymentMode: z
     .enum(["CASH", "UPI", "BANK_TRANSFER", "CARD", "OTHER"])
     .optional(),
@@ -70,6 +83,10 @@ export const UpdatePurchaseSchema = z.object({
   paymentDone: z.boolean().optional(),
   deliveryDone: z.boolean().optional(),
   pendingInvoice: z.boolean().optional(),
+  paymentStatus: z.enum(["PENDING", "PARTIAL", "PAID"]).optional(),
+  cashAmount: z.string().optional(),
+  bankAmount: z.string().optional(),
+  bankAccountId: z.string().optional(),
   fulfillmentKey: z
     .enum([
       "PAY_PEND_DEL_PEND",

@@ -28,6 +28,9 @@ import {
 import { DateFilterBar, useUrlDateRange } from "@/frontend/components/ui/date-filter-bar";
 import { GsKpiCard, GsKpiGrid } from "@/frontend/components/ui/gs-kpi";
 import { inDateRange } from "@/shared/utils/dates";
+import { PaymentVoucherSlipDialog } from "@/frontend/components/payments/payment-voucher-slip-dialog";
+import { invoicePrintSettlement } from "@/shared/print/invoice-voucher-print";
+import Decimal from "decimal.js";
 
 interface CounterpartyItem {
   id: string;
@@ -58,16 +61,32 @@ interface PaymentItem {
   cancelledAt: string | null;
   notes: string | null;
   counterparty: CounterpartyItem | null;
-  purchase: { id: string; invoiceNumber: string; totalAmount: string } | null;
-  sale: { id: string; invoiceNumber: string; totalAmount: string } | null;
+  purchase: { id: string; invoiceNumber: string; totalAmount: string; weightGrams?: string } | null;
+  sale: { id: string; invoiceNumber: string; totalAmount: string; weightGrams?: string } | null;
   createdBy: { id: string; name: string; email: string } | null;
 }
 
 interface PaymentsClientProps {
   initialPayments: PaymentItem[];
   counterparties: CounterpartyItem[];
-  purchases: Array<{ id: string; invoiceNumber: string; counterpartyId: string | null; supplierName: string; totalAmount: string }>;
-  sales: Array<{ id: string; invoiceNumber: string; counterpartyId: string | null; buyerName: string; totalAmount: string }>;
+  purchases: Array<{
+    id: string;
+    invoiceNumber: string;
+    counterpartyId: string | null;
+    supplierName: string;
+    totalAmount: string;
+    weightGrams?: string;
+    amountPaid?: string;
+  }>;
+  sales: Array<{
+    id: string;
+    invoiceNumber: string;
+    counterpartyId: string | null;
+    buyerName: string;
+    totalAmount: string;
+    weightGrams?: string;
+    amountPaid?: string;
+  }>;
   currentUser: {
     id: string;
     name: string;
@@ -135,6 +154,7 @@ export function PaymentsClient({
 
   // Slip & Ledger Modals
   const [selectedSlip, setSelectedSlip] = useState<PaymentItem | null>(null);
+  const [autoPrintSlip, setAutoPrintSlip] = useState(false);
   const [cancelModalItem, setCancelModalItem] = useState<PaymentItem | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [partyLedger, setPartyLedger] = useState<any | null>(null);
@@ -265,10 +285,47 @@ export function PaymentsClient({
 
       const res = await createPaymentAction(payload);
       if (res.success && res.data) {
-        setPayments([res.data as any, ...payments]);
+        const linkedSale = linkedSaleId ? sales.find((s) => s.id === linkedSaleId) : null;
+        const linkedPurchase = linkedPurchaseId
+          ? purchases.find((p) => p.id === linkedPurchaseId)
+          : null;
+        const invoiceTotal = linkedSale?.totalAmount || linkedPurchase?.totalAmount || null;
+        const priorPaid = new Decimal(
+          linkedSale?.amountPaid || linkedPurchase?.amountPaid || 0,
+        );
+        const thisPaid = new Decimal((res.data as PaymentItem).amount || amountNum || 0);
+        const printSettlement = invoiceTotal
+          ? invoicePrintSettlement({
+              invoiceTotal,
+              amountPaid: priorPaid.plus(thisPaid).toFixed(2),
+            })
+          : null;
+        const slip = {
+          ...(res.data as PaymentItem),
+          sale: linkedSale
+            ? {
+                id: linkedSale.id,
+                invoiceNumber: linkedSale.invoiceNumber,
+                totalAmount: linkedSale.totalAmount,
+                weightGrams: linkedSale.weightGrams,
+              }
+            : (res.data as PaymentItem).sale,
+          purchase: linkedPurchase
+            ? {
+                id: linkedPurchase.id,
+                invoiceNumber: linkedPurchase.invoiceNumber,
+                totalAmount: linkedPurchase.totalAmount,
+                weightGrams: linkedPurchase.weightGrams,
+              }
+            : (res.data as PaymentItem).purchase,
+          ...(printSettlement || {}),
+        };
+        setPayments([slip, ...payments]);
         setSuccessMsg(`Payment ${res.data.paymentNumber} posted successfully!`);
         setShowCreateModal(false);
         resetForm();
+        setAutoPrintSlip(true);
+        setSelectedSlip(slip as PaymentItem);
         router.refresh();
       } else {
         setErrorMsg(res.error || "Failed to create payment");
@@ -626,7 +683,10 @@ export function PaymentsClient({
                       <div className="flex items-center justify-end gap-1.5">
                         <button
                           type="button"
-                          onClick={() => setSelectedSlip(p)}
+                          onClick={() => {
+                            setAutoPrintSlip(false);
+                            setSelectedSlip(p);
+                          }}
                           title="Print Payment Slip"
                           className="rounded-lg p-1.5 text-[var(--brown-light)] hover:bg-[var(--cream-dark)] hover:text-[var(--brown)] transition cursor-pointer"
                         >
@@ -1133,108 +1193,63 @@ export function PaymentsClient({
         </div>
       )}
 
-      {/* ==================== PRINTABLE COUNTER SLIP MODAL ==================== */}
+      {/* Gold Shop A4 TaxInvoice payment voucher (exact template + size) */}
       {selectedSlip && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-fadeIn">
-          <div className="bg-white text-zinc-900 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl">
-            {/* Header */}
-            <div className="text-center pb-3 border-b border-zinc-200">
-              <div className="text-lg font-black tracking-tight text-zinc-900">OCTIS BULLION TRADE</div>
-              <div className="text-[11px] text-zinc-500 uppercase tracking-widest font-semibold">
-                Official {selectedSlip.type === "PAYMENT_RECEIVED" ? "Money Receipt" : "Payment Voucher"}
-              </div>
-            </div>
-
-            {/* Slip Meta */}
-            <div className="space-y-1.5 text-xs">
-              <div className="flex justify-between">
-                <span className="text-zinc-500">Voucher No:</span>
-                <span className="font-mono font-bold text-zinc-900">{selectedSlip.paymentNumber}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-zinc-500">Date:</span>
-                <span className="font-medium text-zinc-900">{formatDate(selectedSlip.date)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-zinc-500">Party Name:</span>
-                <span className="font-bold text-zinc-900">{selectedSlip.partyName}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-zinc-500">Payment Mode:</span>
-                <span className="font-semibold text-zinc-900 font-mono">{selectedSlip.paymentMode}</span>
-              </div>
-              {selectedSlip.referenceNumber && (
-                <div className="flex justify-between">
-                  <span className="text-zinc-500">Ref / UTR:</span>
-                  <span className="font-mono text-zinc-900">{selectedSlip.referenceNumber}</span>
-                </div>
-              )}
-              {(selectedSlip.purchase || selectedSlip.sale) && (
-                <div className="flex justify-between">
-                  <span className="text-zinc-500">Linked invoice:</span>
-                  <span className="font-mono text-zinc-900">
-                    {selectedSlip.purchase?.invoiceNumber || selectedSlip.sale?.invoiceNumber}
-                  </span>
-                </div>
-              )}
-              {selectedSlip.cashDenominations && (
-                <div className="text-[11px] text-zinc-600">
-                  Cash count: {Object.entries(selectedSlip.cashDenominations).filter(([, count]) => Number(count) > 0).map(([note, count]) => `${note} × ${count}`).join(", ")}
-                </div>
-              )}
-              {selectedSlip.status === "CANCELLED" && selectedSlip.cancelReason && (
-                <div className="text-[11px] text-red-700">Reason: {selectedSlip.cancelReason}</div>
-              )}
-            </div>
-
-            {/* Amount Box */}
-            <div className="p-3.5 rounded-xl bg-zinc-100 border border-zinc-200 text-center space-y-0.5">
-              <div className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">
-                Total Amount {selectedSlip.type === "PAYMENT_RECEIVED" ? "Received" : "Paid"}
-              </div>
-              <div className="text-2xl font-black font-mono text-zinc-900">
-                ₹{parseFloat(selectedSlip.amount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-              </div>
-            </div>
-
-            {/* Notes */}
-            {selectedSlip.notes && (
-              <div className="text-[11px] text-zinc-600 italic bg-zinc-50 p-2 rounded-lg border border-zinc-200">
-                "{selectedSlip.notes}"
-              </div>
-            )}
-
-            {/* Watermark for Cancelled */}
-            {selectedSlip.status === "CANCELLED" && (
-              <div className="p-2 rounded-lg bg-red-100 border border-red-300 text-red-700 text-center text-xs font-bold uppercase tracking-widest">
-                CANCELLED / REVERSED
-              </div>
-            )}
-
-            {/* Signatures */}
-            <div className="pt-6 grid grid-cols-2 gap-4 text-center text-[11px] text-zinc-500">
-              <div className="border-t border-zinc-300 pt-1">Party Signature</div>
-              <div className="border-t border-zinc-300 pt-1">Authorized Cashier</div>
-            </div>
-
-            {/* Dialog Footer */}
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-200">
-              <button
-                onClick={() => setSelectedSlip(null)}
-                className="px-3.5 py-1.5 rounded-xl border border-zinc-300 text-xs text-zinc-600 hover:bg-zinc-100"
-              >
-                Close
-              </button>
-              <button
-                onClick={() => window.print()}
-                className="px-4 py-1.5 rounded-xl bg-zinc-900 text-white font-bold text-xs flex items-center gap-1.5 hover:bg-zinc-800"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>Print Slip</span>
-              </button>
-            </div>
-          </div>
-        </div>
+        <PaymentVoucherSlipDialog
+          open
+          vouchers={[
+            (() => {
+              const linkedSale =
+                (selectedSlip.linkedSaleId &&
+                  sales.find((s) => s.id === selectedSlip.linkedSaleId)) ||
+                null;
+              const linkedPurchase =
+                (selectedSlip.linkedPurchaseId &&
+                  purchases.find((p) => p.id === selectedSlip.linkedPurchaseId)) ||
+                null;
+              const invoiceTotal =
+                selectedSlip.sale?.totalAmount ||
+                selectedSlip.purchase?.totalAmount ||
+                linkedSale?.totalAmount ||
+                linkedPurchase?.totalAmount ||
+                null;
+              const amountPaid =
+                linkedSale?.amountPaid || linkedPurchase?.amountPaid || null;
+              const settlement =
+                invoiceTotal != null
+                  ? invoicePrintSettlement({
+                      invoiceTotal,
+                      amountPaid: amountPaid ?? selectedSlip.amount,
+                    })
+                  : {};
+              const fromCreate = selectedSlip as PaymentItem & {
+                invoiceTotalAmount?: string;
+                invoiceAmountPaid?: string;
+                invoiceBalanceDue?: string;
+              };
+              return {
+                ...selectedSlip,
+                metalWeightGrams:
+                  selectedSlip.sale?.weightGrams ||
+                  selectedSlip.purchase?.weightGrams ||
+                  linkedSale?.weightGrams ||
+                  linkedPurchase?.weightGrams ||
+                  null,
+                invoiceTotalAmount:
+                  fromCreate.invoiceTotalAmount ?? settlement.invoiceTotalAmount ?? null,
+                invoiceAmountPaid:
+                  fromCreate.invoiceAmountPaid ?? settlement.invoiceAmountPaid ?? null,
+                invoiceBalanceDue:
+                  fromCreate.invoiceBalanceDue ?? settlement.invoiceBalanceDue ?? null,
+              };
+            })(),
+          ]}
+          autoPrint={autoPrintSlip}
+          onClose={() => {
+            setSelectedSlip(null);
+            setAutoPrintSlip(false);
+          }}
+        />
       )}
     </div>
   );

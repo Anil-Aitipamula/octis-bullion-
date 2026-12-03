@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { requireUser } from "@/backend/auth/session";
 import {
   createPurchase,
+  createAndPostPurchase,
   postPurchase,
   cancelPurchase,
   setPurchasePendingInvoice,
@@ -18,24 +19,43 @@ import { flagsFromFulfillmentKey } from "@/shared/utils/purchase-fulfillment";
 import { sanitizeErrorMessage } from "@/shared/utils/errors";
 import { serializeForClient } from "@/shared/utils/serialize";
 
+function mapCreateInput(parsed: ReturnType<typeof CreatePurchaseSchema.parse>) {
+  return {
+    invoiceNumber: parsed.invoiceNumber,
+    date: parsed.date,
+    supplierName: parsed.supplierName,
+    supplierContact: parsed.supplierContact,
+    counterpartyId: parsed.counterpartyId || undefined,
+    metalId: parsed.metalId,
+    purityId: parsed.purityId,
+    itemCode: parsed.itemCode,
+    itemName: parsed.itemName,
+    denominationId: parsed.denominationId,
+    weightGrams: parsed.weightGrams,
+    ratePerGram: parsed.ratePerGram || "0",
+    makingCharge: parsed.makingCharge || undefined,
+    paymentMode: parsed.paymentMode,
+    notes: parsed.notes,
+    rateType: parsed.rateType,
+    deliveryDone: parsed.deliveryDone,
+    paymentStatus: parsed.paymentStatus,
+    cashAmount: parsed.cashAmount,
+    bankAmount: parsed.bankAmount,
+    bankAccountId: parsed.bankAccountId,
+  };
+}
+
 export async function createPurchaseDraftAction(formData: unknown) {
   try {
     const user = await requireUser();
     const parsed = CreatePurchaseSchema.parse(formData);
 
     const purchase = await createPurchase(user.id, user.role, {
-      invoiceNumber: parsed.invoiceNumber,
-      date: parsed.date,
-      supplierName: parsed.supplierName,
-      supplierContact: parsed.supplierContact,
-      counterpartyId: parsed.counterpartyId || undefined,
-      metalId: parsed.metalId,
-      purityId: parsed.purityId,
-      weightGrams: parsed.weightGrams,
-      ratePerGram: parsed.ratePerGram || "0",
-      paymentMode: parsed.paymentMode,
-      notes: parsed.notes,
-      rateType: parsed.rateType,
+      ...mapCreateInput(parsed),
+      paymentStatus: "PENDING",
+      cashAmount: undefined,
+      bankAmount: undefined,
+      bankAccountId: undefined,
     });
 
     revalidatePath("/purchases");
@@ -69,31 +89,19 @@ export async function createAndPostPurchaseAction(formData: unknown) {
     const user = await requireUser();
     const parsed = CreatePurchaseSchema.parse(formData);
 
-    // 1. Create draft
-    const draft = await createPurchase(user.id, user.role, {
-      invoiceNumber: parsed.invoiceNumber,
-      date: parsed.date,
-      supplierName: parsed.supplierName,
-      supplierContact: parsed.supplierContact,
-      counterpartyId: parsed.counterpartyId || undefined,
-      metalId: parsed.metalId,
-      purityId: parsed.purityId,
-      weightGrams: parsed.weightGrams,
-      ratePerGram: parsed.ratePerGram || "0",
-      paymentMode: parsed.paymentMode,
-      notes: parsed.notes,
-      rateType: parsed.rateType,
-    });
-
-    // 2. Post immediately
-    const posted = await postPurchase(user.id, user.role, draft.id);
+    const posted = await createAndPostPurchase(user.id, user.role, mapCreateInput(parsed));
 
     revalidatePath("/purchases");
     revalidatePath("/stock");
     revalidatePath("/transactions");
     revalidatePath("/dashboard");
     revalidatePath("/payments");
-    return { success: true, data: serializeForClient(posted) };
+    return {
+      success: true,
+      data: serializeForClient(posted.purchase),
+      paymentVouchers: serializeForClient(posted.paymentVouchers),
+      paymentStatus: posted.paymentStatus,
+    };
   } catch (err: unknown) {
     return { success: false, error: sanitizeErrorMessage(err, "Failed to record purchase") };
   }
@@ -146,7 +154,7 @@ export async function updatePurchaseAction(formData: unknown) {
     const fulfillment =
       fulfillmentKey != null ? flagsFromFulfillmentKey(fulfillmentKey) : {};
 
-    const purchase = await updatePurchase(user.id, user.role, id, {
+    const updated = await updatePurchase(user.id, user.role, id, {
       ...rest,
       ...fulfillment,
     });
@@ -154,8 +162,13 @@ export async function updatePurchaseAction(formData: unknown) {
     revalidatePath("/purchases");
     revalidatePath("/stock");
     revalidatePath("/dashboard");
+    revalidatePath("/payments");
     revalidatePath("/reports/pending-invoices");
-    return { success: true, data: serializeForClient(purchase) };
+    return {
+      success: true,
+      data: serializeForClient(updated.purchase),
+      paymentVouchers: serializeForClient(updated.paymentVouchers),
+    };
   } catch (err: unknown) {
     return { success: false, error: sanitizeErrorMessage(err, "Failed to update purchase") };
   }

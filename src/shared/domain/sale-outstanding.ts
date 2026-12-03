@@ -4,7 +4,7 @@ import Decimal from "decimal.js";
  * Previous, current, and resulting party cash for one sale.
  * A posted sale is already inside the Phase 1 party balance, so previous is that balance minus this invoice.
  * A draft is not inside the balance yet, so resulting adds the invoice.
- * The invoice amount is the stored weight × shop rate. Making, discount, and other charges are not applied.
+ * invoiceAmount is the sale grand total (metal + making + other − discount + tax).
  */
 export function saleOutstandingTrail(input: {
   partyBalance: Decimal;

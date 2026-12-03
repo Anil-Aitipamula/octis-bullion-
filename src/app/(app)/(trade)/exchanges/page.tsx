@@ -27,12 +27,24 @@ export default async function ExchangesPage() {
       <Suspense fallback={<div className="p-8 text-center text-xs text-muted-foreground">Loading exchanges...</div>}>
         <ExchangesClient
           role={user.role}
-          parties={parties.map((party) => ({
-            id: party.id,
-            name: party.name,
-            phone: party.phone,
-            serialNumber: party.serialNumber,
-          }))}
+          customers={parties
+            .filter((party) => party.type === "CUSTOMER" || party.type === "BOTH")
+            .map((party) => ({
+              id: party.id,
+              name: party.name,
+              phone: party.phone,
+              serialNumber: party.serialNumber,
+              alias: party.alias,
+            }))}
+          parties={parties
+            .filter((party) => party.type === "SUPPLIER" || party.type === "BOTH")
+            .map((party) => ({
+              id: party.id,
+              name: party.name,
+              phone: party.phone,
+              serialNumber: party.serialNumber,
+              alias: party.alias,
+            }))}
           metals={metals.map((metal) => ({
             id: metal.id,
             name: metal.name,

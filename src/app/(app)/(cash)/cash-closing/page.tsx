@@ -56,19 +56,30 @@ export default async function CashClosingPage() {
   }));
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Cashier Drawer Closing & Day Reconciliation"
-        subtitle="End-of-day cash drawer balancing: tally physical notes (₹500, ₹200, ₹100...) against system inflows/outflows with automated variance reporting."
-      />
-      <Suspense fallback={<div className="p-8 text-center text-xs text-muted-foreground">Loading cash closing...</div>}>
-        <CashClosingClient
-          initialSummary={serializedSummary}
-          initialClosings={serializedClosings}
-          userRole={user.role}
-          userName={user.name || "Cashier"}
+    /* Fill the scrollport under app layout padding (p-6 / lg:p-8), same idea as Stock Master density */
+    <div className="flex min-h-[calc(100vh-3rem)] flex-col gap-4 lg:min-h-[calc(100vh-4rem)]">
+      <div className="shrink-0 [&>div]:mb-0">
+        <PageHeader
+          title="Cashier Drawer Closing & Day Reconciliation"
+          subtitle="End-of-day cash drawer balancing: tally physical notes (₹500, ₹200, ₹100...) against system inflows/outflows with automated variance reporting."
         />
-      </Suspense>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col">
+        <Suspense
+          fallback={
+            <div className="flex flex-1 items-center justify-center p-8 text-center text-xs text-muted-foreground">
+              Loading cash closing...
+            </div>
+          }
+        >
+          <CashClosingClient
+            initialSummary={serializedSummary}
+            initialClosings={serializedClosings}
+            userRole={user.role}
+            userName={user.name || "Cashier"}
+          />
+        </Suspense>
+      </div>
     </div>
   );
 }

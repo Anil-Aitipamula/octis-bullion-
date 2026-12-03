@@ -1,8 +1,8 @@
+import "dotenv/config";
 import mysql from "mysql2/promise";
+import { buildTestDatabaseUrl, TEST_DATABASE } from "./test-database-url";
 
-const TEST_DATABASE = "bullion_test_db";
-process.env.DATABASE_URL =
-  "mysql://root:password@127.0.0.1:3306/bullion_test_db";
+process.env.DATABASE_URL = buildTestDatabaseUrl();
 process.env.MYSQL_DATABASE = TEST_DATABASE;
 
 function databaseName(url: string | undefined): string {

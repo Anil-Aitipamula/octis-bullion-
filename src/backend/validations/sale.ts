@@ -33,6 +33,7 @@ const optionalMaking = optionalNonNegative("Making charge");
 export const SaleItemSchema = z.object({
   itemCode: z.string().optional(),
   itemName: z.string().optional(),
+  denominationId: z.string().optional(),
   metalId: z.string().min(1, "Metal is required"),
   purityId: z.string().min(1, "Purity is required"),
   weightGrams: positiveDecimalString("Weight"),
@@ -66,6 +67,11 @@ export const CreateSaleSchema = z
     makingCharge: optionalMaking,
     notes: z.string().optional(),
     items: z.array(SaleItemSchema).min(1).optional(),
+    deliveryDone: z.boolean().optional().default(false),
+    paymentStatus: z.enum(["PENDING", "PARTIAL", "PAID"]).optional().default("PENDING"),
+    cashAmount: z.string().optional(),
+    bankAmount: z.string().optional(),
+    bankAccountId: z.string().optional(),
   })
   .superRefine((data, ctx) => {
     const lines = data.items && data.items.length > 0 ? data.items : null;
@@ -114,16 +120,59 @@ export const FixSaleRateSchema = z.object({
   fixingNotes: z.string().optional(),
 });
 
-export const UpdateSaleFulfillmentSchema = z.object({
+export const UpdateSaleFulfillmentSchema = z
+  .object({
+    id: z.string().min(1),
+    paymentDone: z.boolean().optional(),
+    deliveryDone: z.boolean().optional(),
+    fulfillmentKey: z
+      .enum([
+        "PAY_PEND_DEL_PEND",
+        "PAY_DONE_DEL_PEND",
+        "PAY_PEND_DEL_DONE",
+        "PAY_DONE_DEL_DONE",
+      ])
+      .optional(),
+  })
+  .refine((d) => d.fulfillmentKey != null || d.paymentDone != null || d.deliveryDone != null, {
+    message: "Provide paymentDone/deliveryDone or fulfillmentKey",
+  });
+
+export const UpdateSaleSchema = z.object({
   id: z.string().min(1),
-  fulfillmentKey: z.enum([
-    "PAY_PEND_DEL_PEND",
-    "PAY_DONE_DEL_PEND",
-    "PAY_PEND_DEL_DONE",
-    "PAY_DONE_DEL_DONE",
-  ]),
+  invoiceNumber: z.string().min(1).optional(),
+  date: z.coerce.date().optional(),
+  buyerName: z.string().min(1).optional(),
+  buyerContact: z.string().optional().nullable(),
+  counterpartyId: z.string().optional().nullable(),
+  metalId: z.string().min(1).optional(),
+  purityId: z.string().min(1).optional(),
+  weightGrams: z.string().optional(),
+  rateType: z.enum(["FIXED", "UNFIXED"]).optional(),
+  ratePerGram: z.string().optional(),
+  makingCharge: z.string().optional().nullable(),
+  paymentMode: z
+    .enum(["CASH", "UPI", "BANK_TRANSFER", "CARD", "OTHER"])
+    .optional(),
+  notes: z.string().optional().nullable(),
+  paymentDone: z.boolean().optional(),
+  deliveryDone: z.boolean().optional(),
+  pendingInvoice: z.boolean().optional(),
+  paymentStatus: z.enum(["PENDING", "PARTIAL", "PAID"]).optional(),
+  cashAmount: z.string().optional(),
+  bankAmount: z.string().optional(),
+  bankAccountId: z.string().optional(),
+  fulfillmentKey: z
+    .enum([
+      "PAY_PEND_DEL_PEND",
+      "PAY_DONE_DEL_PEND",
+      "PAY_PEND_DEL_DONE",
+      "PAY_DONE_DEL_DONE",
+    ])
+    .optional(),
 });
 
 export type CreateSaleInput = z.infer<typeof CreateSaleSchema>;
 export type FixSaleRateInput = z.infer<typeof FixSaleRateSchema>;
 export type UpdateSaleFulfillmentInput = z.infer<typeof UpdateSaleFulfillmentSchema>;
+export type UpdateSaleInput = z.infer<typeof UpdateSaleSchema>;

@@ -1,8 +1,16 @@
 import { Suspense } from "react";
 import { PageHeader } from "@/frontend/components/layout/page-header";
-import { listPurchases } from "@/backend/services/purchase-service";
+import {
+  attachPurchasePaymentSummaries,
+  listPurchases,
+} from "@/backend/services/purchase-service";
 import { getAllMetals } from "@/backend/services/master-service";
 import { listCounterparties } from "@/backend/services/counterparty-service";
+import { listBankAccounts } from "@/backend/services/bank-account-service";
+import {
+  listDenominations,
+  seedStandardDenominations,
+} from "@/backend/services/denomination-service";
 import { requireUser } from "@/backend/auth/session";
 import { ensurePurchaseSchema } from "@/backend/db/ensure-purchase";
 import { PurchasesClient } from "./purchases-client";
@@ -15,22 +23,31 @@ export default async function PurchasesPage() {
   const user = await requireUser();
   await ensurePurchaseSchema();
 
-  const [purchases, metals, counterparties] = await Promise.all([
+  await seedStandardDenominations(user.id);
+
+  const [purchasesRaw, metals, counterparties, bankAccounts, denominations] = await Promise.all([
     listPurchases(),
     getAllMetals(true),
     listCounterparties({ isActive: true }),
+    listBankAccounts(false),
+    listDenominations({ isActive: true }),
   ]);
+  const purchases = await attachPurchasePaymentSummaries(purchasesRaw);
 
-  // Suppliers are counterparties with type SUPPLIER or BOTH
+  const mapParty = (c: (typeof counterparties)[number]) => ({
+    id: c.id,
+    name: c.name,
+    phone: c.phone,
+    serialNumber: c.serialNumber,
+    alias: c.alias,
+  });
+  // Parties/vendors: SUPPLIER or BOTH · Customers: CUSTOMER or BOTH
   const suppliers = counterparties
     .filter((c) => c.type === "SUPPLIER" || c.type === "BOTH")
-    .map((c) => ({
-      id: c.id,
-      name: c.name,
-      phone: c.phone,
-      serialNumber: c.serialNumber,
-      alias: c.alias,
-    }));
+    .map(mapParty);
+  const customers = counterparties
+    .filter((c) => c.type === "CUSTOMER" || c.type === "BOTH")
+    .map(mapParty);
 
   const serializedMetals = metals.map((m) => ({
     id: m.id,
@@ -53,9 +70,15 @@ export default async function PurchasesPage() {
     counterpartyId: p.counterpartyId,
     metalId: p.metalId,
     purityId: p.purityId,
+    itemCode: (p as { itemCode?: string | null }).itemCode || null,
+    itemName: (p as { itemName?: string | null }).itemName || null,
+    denominationId: (p as { denominationId?: string | null }).denominationId || null,
     weightGrams: p.weightGrams.toString(),
     ratePerGram: p.ratePerGram.toString(),
+    makingCharge: p.makingCharge != null ? String(p.makingCharge) : null,
     totalAmount: p.totalAmount.toString(),
+    amountPaid: p.amountPaid,
+    paymentStatus: p.paymentStatus,
     paymentMode: p.paymentMode,
     pendingInvoice: Boolean(p.pendingInvoice),
     paymentDone: Boolean((p as { paymentDone?: boolean }).paymentDone),
@@ -88,6 +111,22 @@ export default async function PurchasesPage() {
           initialPurchases={serializedPurchases}
           metals={serializedMetals}
           suppliers={suppliers}
+          customers={customers}
+          bankAccounts={bankAccounts.map((a) => ({
+            id: a.id,
+            accountName: a.accountName,
+            bankName: a.bankName,
+            accountReference: a.accountReference,
+          }))}
+          denominations={denominations.map((d) => ({
+            id: d.id,
+            metalId: d.metalId,
+            purityId: d.purityId,
+            type: d.type,
+            name: d.name,
+            weightGrams: String(d.weightGrams),
+            premiumAmount: String(d.premiumAmount ?? "0"),
+          }))}
           userRole={user.role}
         />
       </Suspense>

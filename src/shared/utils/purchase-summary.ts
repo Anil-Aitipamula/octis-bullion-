@@ -30,6 +30,7 @@ export function isBankPurchase(paymentMode: string) {
 export function paymentOptionLabel(paymentMode: string) {
   if (paymentMode === "CASH") return "Cash";
   if (paymentMode === "BANK_TRANSFER") return "Bank";
+  if (paymentMode === "OTHER") return "Cash + Bank";
   return paymentMode.replace(/_/g, " ");
 }
 

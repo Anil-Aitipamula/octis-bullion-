@@ -69,6 +69,7 @@ describe("phase 2 sale fields", () => {
       weightGrams: "5.0000",
       ratePerGram: "7000",
       paymentMode: "CASH",
+      deliveryDone: true,
     });
     await postPurchase(user.id, "ADMIN", stock.id);
     purchaseIds.push(stock.id);
@@ -101,7 +102,7 @@ describe("phase 2 sale fields", () => {
     await Counterparty.destroy({ where: { id: [customer.id, supplier.id] } });
   });
 
-  it("stores booking rate, origin, discount, and charges without changing weight × shop rate", async () => {
+  it("stores booking rate, origin, discount, and charges and includes them in the bill total", async () => {
     const before = await getPartyOutstanding(customer.id);
     const sale = await createSale(user.id, "ADMIN", {
       invoiceNumber: `SAL-P2-${Date.now()}`,
@@ -109,6 +110,7 @@ describe("phase 2 sale fields", () => {
       buyerName: customer.name,
       counterpartyId: customer.id,
       paymentMode: "CASH",
+      deliveryDone: true,
       items: [
         {
           itemCode: "GD",
@@ -142,7 +144,8 @@ describe("phase 2 sale fields", () => {
     expect(new Decimal(items[0].ratePerGram).toFixed(4)).toBe("1000.0000");
     expect(new Decimal(items[0].discountAmount || 0).toFixed(2)).toBe("10.00");
     expect(new Decimal(items[0].otherCharges || 0).toFixed(2)).toBe("5.00");
-    expect(new Decimal(sale.totalAmount).toFixed(2)).toBe("1500.00");
+    // Line1: 1000 + 55 making + 5 other − 10 discount = 1050; Line2: 500; grand = 1550
+    expect(new Decimal(sale.totalAmount).toFixed(2)).toBe("1550.00");
     expect(await Payment.count({ where: { linkedSaleId: sale.id } })).toBe(0);
 
     await postSale(user.id, "ADMIN", sale.id);
@@ -151,7 +154,7 @@ describe("phase 2 sale fields", () => {
     expect(sold.toFixed(4)).toBe("-1.5000");
 
     const afterSale = await getPartyOutstanding(customer.id);
-    expect(afterSale.netOutstanding.minus(before.netOutstanding).toFixed(2)).toBe("1500.00");
+    expect(afterSale.netOutstanding.minus(before.netOutstanding).toFixed(2)).toBe("1550.00");
 
     const { saveBankAccount } = await import("../../src/backend/services/bank-account-service");
     const { BankAccount, BankLedger } = await import("../../src/backend/db");
@@ -176,9 +179,10 @@ describe("phase 2 sale fields", () => {
     const afterReceipt = await getPartyOutstanding(customer.id);
     expect(afterSale.netOutstanding.minus(afterReceipt.netOutstanding).toFixed(2)).toBe("400.00");
     const kept = await Sale.findByPk(sale.id);
-    expect(new Decimal(kept!.totalAmount).toFixed(2)).toBe("1500.00");
+    expect(new Decimal(kept!.totalAmount).toFixed(2)).toBe("1550.00");
     expect(kept!.status).toBe("POSTED");
-    expect(kept!.paymentDone).toBe(true);
+    // Partial receipt (400 of 1550) must not mark the invoice fully paid.
+    expect(kept!.paymentDone).toBe(false);
 
     await cancelSale(user.id, "ADMIN", sale.id, "Phase 2 reversal check");
     const reversal = await StockMovement.findAll({ where: { saleId: sale.id, movementType: "SALE_CANCEL" } });
@@ -198,6 +202,7 @@ describe("phase 2 sale fields", () => {
       counterpartyId: customer.id,
       paymentMode: "BANK_TRANSFER",
       rateType: "UNFIXED",
+      deliveryDone: true,
       items: [{
         metalId: gold.id,
         purityId: purity.id,

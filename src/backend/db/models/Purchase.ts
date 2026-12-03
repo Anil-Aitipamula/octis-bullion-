@@ -10,14 +10,19 @@ export interface PurchaseAttributes {
   supplierContact?: string | null;
   metalId: string;
   purityId: string;
+  itemCode?: string | null;
+  itemName?: string | null;
+  denominationId?: string | null;
   weightGrams: number | string;
   ratePerGram: number | string;
   totalAmount: number | string;
+  /** Making / minting charge (₹), added to metal value for totalAmount */
+  makingCharge?: number | string | null;
   paymentMode: "CASH" | "UPI" | "BANK_TRANSFER" | "CARD" | "CHEQUE" | "OTHER";
   pendingInvoice: boolean;
-  /** Shop tracking: money settled for this purchase */
+  /** Shop tracking: money fully settled for this purchase */
   paymentDone: boolean;
-  /** Shop tracking: metal delivered / received */
+  /** Shop tracking: metal delivered / received (stock in) */
   deliveryDone: boolean;
   notes?: string | null;
   status: "DRAFT" | "POSTED" | "CANCELLED";
@@ -45,6 +50,10 @@ export type PurchaseCreationAttributes = Optional<
   | "counterpartyId"
   | "supplierContact"
   | "paymentMode"
+  | "makingCharge"
+  | "itemCode"
+  | "itemName"
+  | "denominationId"
   | "pendingInvoice"
   | "paymentDone"
   | "deliveryDone"
@@ -71,9 +80,13 @@ export class Purchase extends Model<PurchaseAttributes, PurchaseCreationAttribut
   declare supplierContact: string | null;
   declare metalId: string;
   declare purityId: string;
+  declare itemCode: string | null;
+  declare itemName: string | null;
+  declare denominationId: string | null;
   declare weightGrams: number | string;
   declare ratePerGram: number | string;
   declare totalAmount: number | string;
+  declare makingCharge: number | string | null;
   declare paymentMode: "CASH" | "UPI" | "BANK_TRANSFER" | "CARD" | "CHEQUE" | "OTHER";
   declare pendingInvoice: boolean;
   declare paymentDone: boolean;
@@ -129,6 +142,18 @@ Purchase.init(
       type: DataTypes.STRING(191),
       allowNull: false,
     },
+    itemCode: {
+      type: DataTypes.STRING(100),
+      allowNull: true,
+    },
+    itemName: {
+      type: DataTypes.STRING(191),
+      allowNull: true,
+    },
+    denominationId: {
+      type: DataTypes.STRING(191),
+      allowNull: true,
+    },
     weightGrams: {
       type: DataTypes.DECIMAL(14, 4),
       allowNull: false,
@@ -140,6 +165,10 @@ Purchase.init(
     totalAmount: {
       type: DataTypes.DECIMAL(16, 2),
       allowNull: false,
+    },
+    makingCharge: {
+      type: DataTypes.DECIMAL(16, 2),
+      allowNull: true,
     },
     paymentMode: {
       type: DataTypes.ENUM("CASH", "UPI", "BANK_TRANSFER", "CARD", "CHEQUE", "OTHER"),

@@ -12,11 +12,11 @@
  * Stock effect of CANCEL: +weightGrams (SALE_CANCEL movement, positive)
  *
  * Financial precision: all weight, rate, and amount fields use Decimal.
- * The totalAmount is always server-derived: weightGrams × ratePerGram.
+ * Line total = (weight × rate) + making + other − discount (+ tax when added).
  */
 
 import Decimal from "decimal.js";
-import { Op } from "sequelize";
+import { Op, type Transaction } from "sequelize";
 import {
   Sale,
   SaleItem,
@@ -41,11 +41,22 @@ import {
   assertSufficientStock,
   UnauthorizedError,
 } from "./stock-service";
-import { cancelPostedPaymentsInTransaction } from "./payment-service";
+import {
+  cancelPostedPaymentsInTransaction,
+  createPaymentInTransaction,
+  refreshInvoicePaymentDoneFlag,
+  sumLinkedPayments,
+} from "./payment-service";
 import type { Role, PaymentMode, TransactionStatus } from "@/backend/db/types";
 import { resolveVoucherNumber } from "@/shared/voucher/generate-voucher-number";
 import { VOUCHER_PREFIX } from "@/shared/voucher/prefixes";
-
+import {
+  paymentStatusFromAmounts,
+  type InvoicePaymentStatus,
+} from "@/shared/utils/invoice-settlement";
+import { validateCashBankSettlement } from "@/shared/utils/cash-bank-settlement";
+import { calculateSaleLineBilling } from "@/shared/utils/sale-billing";
+import type { PostedPaymentVoucher } from "@/shared/types/payment-voucher";
 // ---------------------------------------------------------------------------
 // Input Types
 // ---------------------------------------------------------------------------
@@ -53,6 +64,7 @@ import { VOUCHER_PREFIX } from "@/shared/voucher/prefixes";
 export interface SaleItemInput {
   itemCode?: string;
   itemName?: string;
+  denominationId?: string;
   metalId: string;
   purityId: string;
   weightGrams: string;
@@ -86,6 +98,11 @@ export interface CreateSaleInput {
   rateType?: "FIXED" | "UNFIXED";
   provisionalRate?: string;
   items?: SaleItemInput[];
+  deliveryDone?: boolean;
+  paymentStatus?: InvoicePaymentStatus;
+  cashAmount?: string;
+  bankAmount?: string;
+  bankAccountId?: string;
 }
 
 export interface SaleMetalLine {
@@ -98,6 +115,7 @@ export interface SaleMetalLine {
 interface PreparedLine {
   itemCode: string | null;
   itemName: string | null;
+  denominationId: string | null;
   metalId: string;
   purityId: string;
   weight: Decimal;
@@ -171,14 +189,22 @@ function prepareLines(input: CreateSaleInput, isUnfixed: boolean): PreparedLine[
       : null;
     const discount = optionalStoredAmount(line.discountAmount, "Discount");
     const charges = optionalStoredAmount(line.otherCharges, "Other charges");
+    const billing = calculateSaleLineBilling({
+      weightGrams: weight,
+      ratePerGram: rate,
+      makingCharge: making,
+      otherCharges: charges,
+      discountAmount: discount,
+    });
     return {
       itemCode: line.itemCode?.trim() || null,
       itemName: line.itemName?.trim() || null,
+      denominationId: line.denominationId?.trim() || null,
       metalId: line.metalId,
       purityId: line.purityId,
       weight,
       rate,
-      total: weight.times(rate).toDecimalPlaces(2),
+      total: billing.lineTotal,
       making,
       bookingRate: booking,
       origin: line.origin?.trim() || null,
@@ -221,6 +247,41 @@ const itemInclude = [
   { model: Metal, as: "metal" },
   { model: Purity, as: "purity" },
 ];
+
+function toSalePostedVoucher(
+  payment: Awaited<ReturnType<typeof createPaymentInTransaction>>,
+  linkedInvoiceNumber: string | null,
+): PostedPaymentVoucher {
+  const plain = payment.get({ plain: true }) as {
+    id: string;
+    paymentNumber: string;
+    type: "PAYMENT_MADE" | "PAYMENT_RECEIVED";
+    partyName: string;
+    date: Date;
+    amount: string;
+    paymentMode: string;
+    referenceNumber: string | null;
+    notes: string | null;
+    status: "POSTED" | "CANCELLED";
+    linkedPurchaseId: string | null;
+    linkedSaleId: string | null;
+  };
+  return {
+    id: plain.id,
+    paymentNumber: plain.paymentNumber,
+    type: plain.type,
+    partyName: plain.partyName,
+    date: plain.date,
+    amount: String(plain.amount),
+    paymentMode: plain.paymentMode,
+    referenceNumber: plain.referenceNumber,
+    notes: plain.notes,
+    status: plain.status,
+    linkedPurchaseId: plain.linkedPurchaseId,
+    linkedSaleId: plain.linkedSaleId,
+    linkedInvoiceNumber,
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Create Sale (DRAFT)
@@ -265,7 +326,7 @@ export async function createSale(
         paymentMode: input.paymentMode,
         pendingInvoice: false,
         paymentDone: false,
-        deliveryDone: false,
+        deliveryDone: Boolean(input.deliveryDone),
         makingCharge: header.makingCharge,
         notes: input.notes || null,
         status: "DRAFT",
@@ -283,6 +344,7 @@ export async function createSale(
         lineNumber: index + 1,
         itemCode: line.itemCode,
         itemName: line.itemName,
+        denominationId: line.denominationId,
         metalId: line.metalId,
         purityId: line.purityId,
         weightGrams: line.weight.toFixed(4),
@@ -314,6 +376,136 @@ export async function createSale(
     });
 
     return sale.get({ plain: true });
+  });
+}
+
+/**
+ * Create + post + optional cash/bank REC vouchers in one transaction (mirrors createAndPostPurchase).
+ */
+export async function createAndPostSale(
+  actorId: string,
+  _actorRole: Role,
+  input: CreateSaleInput,
+) {
+  await ensureSaleItemSchema();
+  await ensureSaleSchema();
+  const isUnfixed = input.rateType === "UNFIXED";
+  const lines = prepareLines(input, isUnfixed);
+  const header = headerFromLines(lines);
+  const deliveryDone = Boolean(input.deliveryDone);
+  const derivedMode = validateCashBankSettlement({
+    invoiceTotal: header.totalAmount,
+    cashAmount: input.cashAmount,
+    bankAmount: input.bankAmount,
+  }).paymentMode;
+
+  return runTransaction(async (t) => {
+    for (const line of lines) {
+      await assertMetalActive(t, line.metalId);
+      await assertPurityActive(t, line.purityId, line.metalId);
+    }
+
+    const invoiceNumber = await resolveVoucherNumber(
+      VOUCHER_PREFIX.SALE,
+      input.invoiceNumber,
+      input.date,
+      { transaction: t },
+    );
+
+    const sale = await Sale.create(
+      {
+        invoiceNumber,
+        date: input.date,
+        buyerName: input.buyerName,
+        buyerContact: input.buyerContact || null,
+        counterpartyId: input.counterpartyId || null,
+        metalId: header.metalId,
+        purityId: header.purityId,
+        weightGrams: header.weightGrams,
+        ratePerGram: header.ratePerGram,
+        totalAmount: header.totalAmount,
+        paymentMode: derivedMode,
+        pendingInvoice: false,
+        paymentDone: false,
+        deliveryDone,
+        makingCharge: header.makingCharge,
+        notes: input.notes || null,
+        status: "POSTED",
+        rateType: isUnfixed ? "UNFIXED" : "FIXED",
+        rateStatus: isUnfixed ? "UNFIXED" : "FIXED",
+        provisionalRate: isUnfixed && lines[0].rate.greaterThan(0) ? lines[0].rate.toString() : null,
+        createdById: actorId,
+      },
+      { transaction: t },
+    );
+
+    await SaleItem.bulkCreate(
+      lines.map((line, index) => ({
+        saleId: sale.id,
+        lineNumber: index + 1,
+        itemCode: line.itemCode,
+        itemName: line.itemName,
+        denominationId: line.denominationId,
+        metalId: line.metalId,
+        purityId: line.purityId,
+        weightGrams: line.weight.toFixed(4),
+        ratePerGram: line.rate.toFixed(4),
+        totalAmount: line.total.toFixed(2),
+        makingCharge: line.making ? line.making.toFixed(2) : null,
+        bookingRatePerGram: line.bookingRate ? line.bookingRate.toFixed(4) : null,
+        origin: line.origin,
+        discountAmount: line.discountAmount ? line.discountAmount.toFixed(2) : null,
+        otherCharges: line.otherCharges ? line.otherCharges.toFixed(2) : null,
+        quantity: line.quantity ? line.quantity.toFixed(4) : null,
+        unit: line.unit,
+        calculatedWeight: line.calculatedWeight ? line.calculatedWeight.toFixed(4) : null,
+        tdsAmount: line.tdsAmount ? line.tdsAmount.toFixed(2) : null,
+      })),
+      { transaction: t },
+    );
+
+    if (deliveryDone) {
+      await postSaleStockOut(t, sale, actorId);
+    }
+
+    const { paymentStatus, vouchers } = await postSaleReceiptLegsInTransaction(t, {
+      actorId,
+      sale,
+      cashAmount: input.cashAmount,
+      bankAmount: input.bankAmount,
+      bankAccountId: input.bankAccountId,
+    });
+
+    await writeAudit(t, {
+      action: "POST",
+      entityType: "Sale",
+      entityId: sale.id,
+      actorId,
+      saleId: sale.id,
+      metalId: sale.metalId,
+      purityId: sale.purityId,
+      nextState: {
+        status: "POSTED",
+        deliveryDone,
+        paymentStatus,
+        invoiceNumber: sale.invoiceNumber,
+      },
+      description: `Sale recorded: ${sale.invoiceNumber}`,
+    });
+
+    const reloaded = await Sale.findByPk(sale.id, {
+      include: [
+        { model: Metal, as: "metal" },
+        { model: Purity, as: "purity" },
+      ],
+      transaction: t,
+    });
+
+    return {
+      sale: reloaded!.get({ plain: true }),
+      paymentVouchers: vouchers,
+      paymentStatus,
+    };
   });
 }
 
@@ -381,14 +573,37 @@ export async function postSale(
       buckets.set(key, current);
     }
 
+    // Post invoice. Stock out only when delivery is done.
+    sale.status = "POSTED";
+    await sale.save({ transaction: t });
+
+    if (!sale.deliveryDone) {
+      await writeAudit(t, {
+        action: "POST",
+        entityType: "Sale",
+        entityId: saleId,
+        actorId,
+        saleId,
+        metalId: sale.metalId,
+        purityId: sale.purityId,
+        prevState: { status: "DRAFT" },
+        nextState: { status: "POSTED", deliveryDone: false, stockPosted: false },
+        description: `Sale posted: ${sale.invoiceNumber} (delivery pending — no stock out yet)`,
+      });
+      const reloadedPending = await Sale.findByPk(saleId, {
+        include: [
+          { model: Metal, as: "metal" },
+          { model: Purity, as: "purity" },
+          { model: SaleItem, as: "items" },
+        ],
+        transaction: t,
+      });
+      return reloadedPending!.get({ plain: true });
+    }
+
     for (const bucket of buckets.values()) {
       await assertSufficientStock(t, bucket.metalId, bucket.purityId, bucket.weight);
     }
-
-    // Posting dispatches metal — delivery is done; payment stays independent
-    sale.status = "POSTED";
-    sale.deliveryDone = true;
-    await sale.save({ transaction: t });
 
     for (const line of lines) {
       await StockMovement.create(
@@ -620,7 +835,14 @@ export async function fixSaleRate(
 
     const weight = new Decimal(items[0] ? items[0].weightGrams : sale.weightGrams);
     const previousTotal = new Decimal(items[0] ? items[0].totalAmount : sale.totalAmount);
-    const newTotal = weight.times(rate).toDecimalPlaces(2);
+    const lineItem = items[0];
+    const newTotal = calculateSaleLineBilling({
+      weightGrams: weight,
+      ratePerGram: rate,
+      makingCharge: lineItem?.makingCharge ?? sale.makingCharge,
+      otherCharges: lineItem?.otherCharges,
+      discountAmount: lineItem?.discountAmount,
+    }).lineTotal;
     const oldRate = new Decimal(items[0] ? items[0].ratePerGram : sale.ratePerGram);
     const provisional = sale.provisionalRate != null && String(sale.provisionalRate) !== ""
       ? new Decimal(sale.provisionalRate)
@@ -712,44 +934,344 @@ export async function setSalePendingInvoice(
   });
 }
 
-/** Update payment × delivery fulfillment flags (independent of ledger status). */
-export async function updateSaleFulfillment(
+export interface UpdateSaleServiceInput {
+  invoiceNumber?: string;
+  date?: Date;
+  buyerName?: string;
+  buyerContact?: string | null;
+  counterpartyId?: string | null;
+  metalId?: string;
+  purityId?: string;
+  weightGrams?: string;
+  ratePerGram?: string;
+  makingCharge?: string | null;
+  rateType?: "FIXED" | "UNFIXED";
+  paymentMode?: PaymentMode;
+  notes?: string | null;
+  paymentDone?: boolean;
+  deliveryDone?: boolean;
+  pendingInvoice?: boolean;
+  paymentStatus?: InvoicePaymentStatus;
+  cashAmount?: string;
+  bankAmount?: string;
+  bankAccountId?: string;
+}
+
+async function saleHasStockOut(t: Transaction, saleId: string): Promise<boolean> {
+  const n = await StockMovement.count({
+    where: { saleId, movementType: "SALE" },
+    transaction: t,
+  });
+  return n > 0;
+}
+
+async function postSaleStockOut(t: Transaction, sale: Sale, actorId: string) {
+  if (await saleHasStockOut(t, sale.id)) return;
+
+  const storedItems = await SaleItem.findAll({
+    where: { saleId: sale.id },
+    transaction: t,
+    order: [["lineNumber", "ASC"]],
+  });
+  const lines =
+    storedItems.length > 0
+      ? storedItems.map((item) => ({
+          lineNumber: item.lineNumber,
+          metalId: item.metalId,
+          purityId: item.purityId,
+          weight: new Decimal(item.weightGrams),
+        }))
+      : [
+          {
+            lineNumber: 1,
+            metalId: sale.metalId,
+            purityId: sale.purityId,
+            weight: new Decimal(sale.weightGrams),
+          },
+        ];
+  const buckets = new Map<string, { metalId: string; purityId: string; weight: Decimal }>();
+  for (const line of lines) {
+    const key = `${line.metalId}|${line.purityId}`;
+    const current = buckets.get(key) || {
+      metalId: line.metalId,
+      purityId: line.purityId,
+      weight: new Decimal(0),
+    };
+    current.weight = current.weight.plus(line.weight);
+    buckets.set(key, current);
+  }
+  for (const bucket of buckets.values()) {
+    await assertSufficientStock(t, bucket.metalId, bucket.purityId, bucket.weight);
+  }
+  for (const line of lines) {
+    await StockMovement.create(
+      {
+        metalId: line.metalId,
+        purityId: line.purityId,
+        movementType: "SALE",
+        weightGrams: line.weight.negated().toFixed(4),
+        saleId: sale.id,
+        createdById: actorId,
+        reference: `Sale ${sale.invoiceNumber} line ${line.lineNumber} (delivery)`,
+      },
+      { transaction: t },
+    );
+  }
+}
+
+async function postSaleReceiptLegsInTransaction(
+  t: Transaction,
+  opts: {
+    actorId: string;
+    sale: Sale;
+    cashAmount?: string;
+    bankAmount?: string;
+    bankAccountId?: string;
+  },
+): Promise<{ paymentStatus: InvoicePaymentStatus; vouchers: PostedPaymentVoucher[] }> {
+  const total = new Decimal(opts.sale.totalAmount || 0);
+  const alreadyPaid = await sumLinkedPayments({ saleId: opts.sale.id }, t);
+  const settlement = validateCashBankSettlement({
+    invoiceTotal: total,
+    cashAmount: opts.cashAmount || "0",
+    bankAmount: opts.bankAmount || "0",
+    alreadyPaid,
+  });
+  const { cash, bank, paymentStatus, paymentMode } = settlement;
+  const vouchers: PostedPaymentVoucher[] = [];
+  const invoiceNo = opts.sale.invoiceNumber;
+
+  if (cash.lte(0) && bank.lte(0)) {
+    opts.sale.paymentMode = paymentMode;
+    await opts.sale.save({ transaction: t });
+    return { paymentStatus, vouchers };
+  }
+
+  if (!opts.sale.counterpartyId) {
+    throw new Error("Select a customer/party before recording cash or bank receipt.");
+  }
+  if (bank.gt(0) && !opts.bankAccountId) {
+    throw new Error("Select a bank account for the bank receipt leg.");
+  }
+
+  const noteBase = `Against sale ${invoiceNo}`;
+  if (cash.gt(0)) {
+    const cashPay = await createPaymentInTransaction(t, {
+      type: "PAYMENT_RECEIVED",
+      counterpartyId: opts.sale.counterpartyId,
+      amount: cash.toFixed(2),
+      paymentMode: "CASH",
+      date: opts.sale.date,
+      linkedSaleId: opts.sale.id,
+      notes: `${noteBase} · Cash`,
+      createdById: opts.actorId,
+    });
+    vouchers.push(toSalePostedVoucher(cashPay, invoiceNo));
+  }
+  if (bank.gt(0)) {
+    const bankPay = await createPaymentInTransaction(t, {
+      type: "PAYMENT_RECEIVED",
+      counterpartyId: opts.sale.counterpartyId,
+      amount: bank.toFixed(2),
+      paymentMode: "BANK_TRANSFER",
+      bankAccountId: opts.bankAccountId,
+      date: opts.sale.date,
+      linkedSaleId: opts.sale.id,
+      notes: `${noteBase} · Bank`,
+      createdById: opts.actorId,
+    });
+    vouchers.push(toSalePostedVoucher(bankPay, invoiceNo));
+  }
+
+  opts.sale.paymentMode = paymentMode;
+  await opts.sale.save({ transaction: t });
+  await refreshInvoicePaymentDoneFlag(t, null, opts.sale.id);
+  return { paymentStatus, vouchers };
+}
+
+/** Full edit (mirrors updatePurchase) — party, draft metal lines, delivery, cash/bank receipts. */
+export async function updateSale(
   actorId: string,
   _actorRole: Role,
   saleId: string,
-  paymentDone: boolean,
-  deliveryDone: boolean,
+  input: UpdateSaleServiceInput,
 ) {
+  await ensureSaleItemSchema();
   await ensureSaleSchema();
   return runTransaction(async (t) => {
-    const sale = await Sale.findByPk(saleId, { transaction: t, lock: t.LOCK.UPDATE });
+    const sale = await Sale.findByPk(saleId, {
+      transaction: t,
+      lock: t.LOCK.UPDATE,
+    });
     if (!sale) throw new Error(`Sale ${saleId} not found.`);
     if (sale.status === "CANCELLED") {
-      throw new Error("Cannot update fulfillment on a cancelled sale.");
+      throw new Error("Cannot edit a cancelled sale.");
     }
 
-    const prev = { paymentDone: sale.paymentDone, deliveryDone: sale.deliveryDone };
+    const prev = sale.get({ plain: true });
+    const isDraft = sale.status === "DRAFT";
+    const rateLocked = sale.rateStatus === "FIXED";
+    const items = await SaleItem.findAll({
+      where: { saleId: sale.id },
+      transaction: t,
+      order: [["lineNumber", "ASC"]],
+    });
+    const multiItem = items.length > 1;
 
-    if (paymentDone) {
-      const linked = await Payment.count({
-        where: { linkedSaleId: sale.id, status: "POSTED" },
-        transaction: t,
-      });
-      if (linked === 0) {
+    if (input.invoiceNumber != null) {
+      sale.invoiceNumber = await resolveVoucherNumber(
+        VOUCHER_PREFIX.SALE,
+        input.invoiceNumber,
+        input.date ?? sale.date,
+        { transaction: t, exclude: { table: "sale", id: sale.id } },
+      );
+    }
+    if (input.date != null) sale.date = input.date;
+    if (input.buyerName != null) sale.buyerName = input.buyerName.trim();
+    if (input.buyerContact !== undefined) {
+      sale.buyerContact = input.buyerContact?.trim() || null;
+    }
+    if (input.counterpartyId !== undefined) {
+      sale.counterpartyId = input.counterpartyId || null;
+    }
+    if (input.paymentMode != null) sale.paymentMode = input.paymentMode;
+    if (input.notes !== undefined) sale.notes = input.notes?.trim() || null;
+    if (input.pendingInvoice != null) sale.pendingInvoice = input.pendingInvoice;
+
+    if (input.paymentDone != null) {
+      const paid = await sumLinkedPayments({ saleId: sale.id }, t);
+      const total = new Decimal(sale.totalAmount || 0);
+      if (input.paymentDone) {
+        if (total.gt(0) && paid.plus(0.009).lt(total)) {
+          throw new Error(
+            "Mark fully paid only when linked receipt vouchers cover the invoice total.",
+          );
+        }
+        if (paid.lte(0) && total.gt(0)) {
+          throw new Error("Record cash/bank receipt vouchers before marking fully paid.");
+        }
+      } else if (paid.plus(0.009).gte(total) && total.gt(0)) {
         throw new Error(
-          "Mark paid only after a posted payment is linked to this sale on Payments.",
+          "Linked vouchers already cover this invoice — reverse receipts to mark pending/partial.",
         );
       }
+      sale.paymentDone = input.paymentDone;
     }
-    if (sale.status === "POSTED" && deliveryDone === false) {
+
+    if (input.deliveryDone != null) {
+      const hadStock = await saleHasStockOut(t, sale.id);
+      if (sale.status === "POSTED" && input.deliveryDone === false && hadStock) {
+        throw new Error(
+          "Metal already delivered from stock. Cancel the sale to reverse stock.",
+        );
+      }
+      sale.deliveryDone = input.deliveryDone;
+      if (sale.status === "POSTED" && input.deliveryDone) {
+        await postSaleStockOut(t, sale, actorId);
+      }
+    }
+
+    if (isDraft && !multiItem) {
+      const nextMetalId = input.metalId || sale.metalId;
+      const nextPurityId = input.purityId || sale.purityId;
+      if (input.metalId || input.purityId) {
+        await assertMetalActive(t, nextMetalId);
+        await assertPurityActive(t, nextPurityId, nextMetalId);
+        sale.metalId = nextMetalId;
+        sale.purityId = nextPurityId;
+      }
+      if (input.weightGrams != null) {
+        const weight = new Decimal(input.weightGrams);
+        if (weight.lessThanOrEqualTo(0)) throw new Error("Weight must be positive.");
+        sale.weightGrams = weight.toString();
+      }
+      if (input.rateType === "UNFIXED" && rateLocked) {
+        throw new Error("Rate is already fixed and cannot be changed.");
+      }
+      if (input.rateType === "UNFIXED" && !rateLocked) {
+        sale.rateType = "UNFIXED";
+        sale.rateStatus = "UNFIXED";
+      }
+      if (input.rateType === "FIXED" && !rateLocked) {
+        sale.rateType = "FIXED";
+        sale.rateStatus = "FIXED";
+      }
+    } else if ((input.metalId || input.purityId || input.weightGrams) && (multiItem || !isDraft)) {
       throw new Error(
-        "Posted sales keep delivery done (stock already issued). Cancel the sale to reverse stock.",
+        multiItem
+          ? "Multi-item sales cannot change metal/weight here. Cancel and recreate if needed."
+          : "Metal, purity, and weight can only be edited on draft sales.",
       );
     }
 
-    sale.paymentDone = paymentDone;
-    sale.deliveryDone = sale.status === "POSTED" ? true : deliveryDone;
+    if (input.ratePerGram != null) {
+      if (rateLocked || sale.rateStatus === "FIXED") {
+        throw new Error("Rate is already fixed and cannot be changed.");
+      }
+      if (multiItem) {
+        throw new Error("Multi-item sales keep per-line rates. Use Fix Rate only for single-line unfixed sales.");
+      }
+      const rate = new Decimal(input.ratePerGram);
+      if (sale.rateType === "FIXED" && rate.lessThanOrEqualTo(0)) {
+        throw new Error("Rate must be positive.");
+      }
+      if (rate.lessThan(0)) throw new Error("Rate cannot be negative.");
+      sale.ratePerGram = rate.toString();
+      if (sale.rateStatus === "UNFIXED") {
+        sale.provisionalRate = rate.greaterThan(0) ? rate.toString() : null;
+      }
+    }
+
+    if (input.makingCharge !== undefined && !multiItem) {
+      const making = input.makingCharge ? new Decimal(input.makingCharge) : new Decimal(0);
+      if (making.lt(0)) throw new Error("Making charge cannot be negative.");
+      sale.makingCharge = making.gt(0) ? making.toFixed(2) : null;
+    }
+
+    // Sync single sale_item + bill total
+    if (!multiItem) {
+      const line = items[0];
+      const weight = new Decimal(sale.weightGrams);
+      const rate = new Decimal(sale.ratePerGram || 0);
+      const making = sale.makingCharge;
+      const billing = calculateSaleLineBilling({
+        weightGrams: weight,
+        ratePerGram: rate,
+        makingCharge: making,
+        otherCharges: line?.otherCharges,
+        discountAmount: line?.discountAmount,
+      });
+      sale.totalAmount = billing.lineTotal.toFixed(2);
+      if (line) {
+        line.metalId = sale.metalId;
+        line.purityId = sale.purityId;
+        line.weightGrams = sale.weightGrams;
+        line.ratePerGram = sale.ratePerGram;
+        line.makingCharge = sale.makingCharge;
+        line.totalAmount = billing.lineTotal.toFixed(2);
+        await line.save({ transaction: t });
+      }
+    } else if (input.makingCharge !== undefined) {
+      // Header making display only — do not rewrite multi-line totals from header MC
+    }
+
     await sale.save({ transaction: t });
+
+    let paymentVouchers: PostedPaymentVoucher[] = [];
+    const hasCashBank =
+      new Decimal(input.cashAmount || 0).gt(0) || new Decimal(input.bankAmount || 0).gt(0);
+    if (hasCashBank) {
+      const legs = await postSaleReceiptLegsInTransaction(t, {
+        actorId,
+        sale,
+        cashAmount: input.cashAmount,
+        bankAmount: input.bankAmount,
+        bankAccountId: input.bankAccountId,
+      });
+      paymentVouchers = legs.vouchers;
+    } else {
+      await refreshInvoicePaymentDoneFlag(t, null, sale.id);
+    }
 
     await writeAudit(t, {
       action: "UPDATE",
@@ -757,12 +1279,99 @@ export async function updateSaleFulfillment(
       entityId: sale.id,
       actorId,
       saleId: sale.id,
-      prevState: prev,
-      nextState: { paymentDone: sale.paymentDone, deliveryDone: sale.deliveryDone },
-      description: `Sale ${sale.invoiceNumber} fulfillment updated`,
+      metalId: sale.metalId,
+      purityId: sale.purityId,
+      prevState: {
+        invoiceNumber: prev.invoiceNumber,
+        paymentDone: prev.paymentDone,
+        deliveryDone: prev.deliveryDone,
+        ratePerGram: prev.ratePerGram,
+      },
+      nextState: {
+        invoiceNumber: sale.invoiceNumber,
+        paymentDone: sale.paymentDone,
+        deliveryDone: sale.deliveryDone,
+        ratePerGram: sale.ratePerGram,
+        totalAmount: sale.totalAmount,
+        makingCharge: sale.makingCharge,
+      },
+      description: `Sale updated: ${sale.invoiceNumber}`,
     });
 
-    return sale.get({ plain: true });
+    const reloaded = await Sale.findByPk(sale.id, {
+      include: [
+        { model: Metal, as: "metal" },
+        { model: Purity, as: "purity" },
+      ],
+      transaction: t,
+    });
+    return {
+      sale: reloaded!.get({ plain: true }),
+      paymentVouchers,
+    };
+  });
+}
+
+/** Update payment × delivery fulfillment flags (independent of ledger status). */
+export async function updateSaleFulfillment(
+  actorId: string,
+  actorRole: Role,
+  saleId: string,
+  paymentDone: boolean,
+  deliveryDone: boolean,
+) {
+  const result = await updateSale(actorId, actorRole, saleId, {
+    paymentDone,
+    deliveryDone,
+  });
+  return result.sale;
+}
+
+/** Record cash/bank receipt legs against a sale (each leg = printable REC voucher). */
+export async function postSaleReceiptLegs(
+  actorId: string,
+  saleId: string,
+  opts: {
+    cashAmount?: string;
+    bankAmount?: string;
+    bankAccountId?: string;
+  },
+) {
+  return runTransaction(async (t) => {
+    const sale = await Sale.findByPk(saleId, { transaction: t, lock: t.LOCK.UPDATE });
+    if (!sale) throw new Error(`Sale ${saleId} not found.`);
+    const { vouchers } = await postSaleReceiptLegsInTransaction(t, {
+      actorId,
+      sale,
+      cashAmount: opts.cashAmount,
+      bankAmount: opts.bankAmount,
+      bankAccountId: opts.bankAccountId,
+    });
+    return { sale: sale.get({ plain: true }), paymentVouchers: vouchers };
+  });
+}
+
+export async function attachSalePaymentSummaries<
+  T extends { id: string; totalAmount: string | number; paymentDone?: boolean },
+>(rows: T[]): Promise<Array<T & { amountPaid: string; paymentStatus: InvoicePaymentStatus }>> {
+  if (rows.length === 0) return [];
+  const ids = rows.map((r) => r.id);
+  const payments = await Payment.findAll({
+    where: { linkedSaleId: { [Op.in]: ids }, status: "POSTED" },
+    attributes: ["linkedSaleId", "amount"],
+  });
+  const paidMap = new Map<string, Decimal>();
+  for (const p of payments) {
+    const id = p.linkedSaleId!;
+    paidMap.set(id, (paidMap.get(id) || new Decimal(0)).plus(p.amount || 0));
+  }
+  return rows.map((row) => {
+    const amountPaid = (paidMap.get(row.id) || new Decimal(0)).toFixed(2);
+    return {
+      ...row,
+      amountPaid,
+      paymentStatus: paymentStatusFromAmounts(row.totalAmount, amountPaid),
+    };
   });
 }
 

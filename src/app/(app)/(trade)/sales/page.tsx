@@ -1,8 +1,13 @@
 import { Suspense } from "react";
 import { PageHeader } from "@/frontend/components/layout/page-header";
-import { listSales } from "@/backend/services/sale-service";
+import { attachSalePaymentSummaries, listSales } from "@/backend/services/sale-service";
 import { getAllMetals } from "@/backend/services/master-service";
 import { listCounterparties } from "@/backend/services/counterparty-service";
+import { listBankAccounts } from "@/backend/services/bank-account-service";
+import {
+  listDenominations,
+  seedStandardDenominations,
+} from "@/backend/services/denomination-service";
 import { requireUser } from "@/backend/auth/session";
 import { ensureSaleSchema } from "@/backend/db/ensure-sale";
 import { Metal, Purity, RateBlock, Sale } from "@/backend/db";
@@ -16,30 +21,40 @@ export default async function SalesPage() {
   const user = await requireUser();
   await ensureSaleSchema();
 
-  const [sales, metals, counterparties, rateBlocks] = await Promise.all([
-    listSales(),
-    getAllMetals(true),
-    listCounterparties({ isActive: true }),
-    RateBlock.findAll({
-      include: [
-        { model: Metal, as: "metal", attributes: ["name", "code"] },
-        { model: Purity, as: "purity", attributes: ["label"] },
-        { model: Sale, as: "fulfilledSale", attributes: ["weightGrams", "invoiceNumber"] },
-      ],
-      order: [["createdAt", "DESC"]],
-    }),
-  ]);
+  await seedStandardDenominations(user.id);
 
-  // Buyers are counterparties with type CUSTOMER or BOTH
+  const [salesRaw, metals, counterparties, rateBlocks, bankAccounts, denominations] =
+    await Promise.all([
+      listSales(),
+      getAllMetals(true),
+      listCounterparties({ isActive: true }),
+      RateBlock.findAll({
+        include: [
+          { model: Metal, as: "metal", attributes: ["name", "code"] },
+          { model: Purity, as: "purity", attributes: ["label"] },
+          { model: Sale, as: "fulfilledSale", attributes: ["weightGrams", "invoiceNumber"] },
+        ],
+        order: [["createdAt", "DESC"]],
+      }),
+      listBankAccounts(false),
+      listDenominations({ isActive: true }),
+    ]);
+  const sales = await attachSalePaymentSummaries(salesRaw);
+
+  const mapParty = (c: (typeof counterparties)[number]) => ({
+    id: c.id,
+    name: c.name,
+    phone: c.phone,
+    serialNumber: c.serialNumber,
+    alias: c.alias,
+  });
+  // Customers: CUSTOMER or BOTH · Parties: SUPPLIER or BOTH
   const buyers = counterparties
     .filter((c) => c.type === "CUSTOMER" || c.type === "BOTH")
-    .map((c) => ({
-      id: c.id,
-      name: c.name,
-      phone: c.phone,
-      serialNumber: c.serialNumber,
-      alias: c.alias,
-    }));
+    .map(mapParty);
+  const parties = counterparties
+    .filter((c) => c.type === "SUPPLIER" || c.type === "BOTH")
+    .map(mapParty);
 
   const serializedMetals = metals.map((m) => ({
     id: m.id,
@@ -65,6 +80,8 @@ export default async function SalesPage() {
     weightGrams: s.weightGrams.toString(),
     ratePerGram: s.ratePerGram.toString(),
     totalAmount: s.totalAmount.toString(),
+    amountPaid: s.amountPaid,
+    paymentStatus: s.paymentStatus,
     paymentMode: s.paymentMode,
     pendingInvoice: Boolean(s.pendingInvoice),
     paymentDone: Boolean((s as { paymentDone?: boolean }).paymentDone),
@@ -90,6 +107,7 @@ export default async function SalesPage() {
       lineNumber: item.lineNumber,
       itemCode: item.itemCode,
       itemName: item.itemName,
+      denominationId: (item as { denominationId?: string | null }).denominationId || null,
       metalId: item.metalId,
       purityId: item.purityId,
       weightGrams: String(item.weightGrams),
@@ -117,6 +135,13 @@ export default async function SalesPage() {
           initialSales={serializedSales}
           metals={serializedMetals}
           buyers={buyers}
+          parties={parties}
+          bankAccounts={bankAccounts.map((a) => ({
+            id: a.id,
+            accountName: a.accountName,
+            bankName: a.bankName,
+            accountReference: a.accountReference,
+          }))}
           bookings={rateBlocks.map((block) => {
             const plain = block.get({ plain: true }) as any;
             return {
@@ -132,6 +157,15 @@ export default async function SalesPage() {
               deliveryWeight: plain.fulfilledSale?.weightGrams != null ? String(plain.fulfilledSale.weightGrams) : null,
             };
           })}
+          denominations={denominations.map((d) => ({
+            id: d.id,
+            metalId: d.metalId,
+            purityId: d.purityId,
+            type: d.type,
+            name: d.name,
+            weightGrams: String(d.weightGrams),
+            premiumAmount: String(d.premiumAmount ?? "0"),
+          }))}
           userRole={user.role}
         />
       </Suspense>

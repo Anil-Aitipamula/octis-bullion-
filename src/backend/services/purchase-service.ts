@@ -27,10 +27,24 @@ import {
 import { writeAudit } from "./audit-service";
 import { assertMetalActive, assertPurityActive } from "./master-service";
 import { assertSufficientStock, UnauthorizedError } from "./stock-service";
-import { cancelPostedPaymentsInTransaction } from "./payment-service";
+import {
+  cancelPostedPaymentsInTransaction,
+  createPaymentInTransaction,
+  refreshInvoicePaymentDoneFlag,
+  sumLinkedPayments,
+} from "./payment-service";
 import type { Role, PaymentMode, TransactionStatus } from "@/backend/db/types";
 import { resolveVoucherNumber } from "@/shared/voucher/generate-voucher-number";
 import { VOUCHER_PREFIX } from "@/shared/voucher/prefixes";
+import {
+  paymentStatusFromAmounts,
+  type InvoicePaymentStatus,
+} from "@/shared/utils/invoice-settlement";
+import { validateCashBankSettlement } from "@/shared/utils/cash-bank-settlement";
+import type { PostedPaymentVoucher } from "@/shared/types/payment-voucher";
+import type { Transaction } from "sequelize";
+
+export type { PostedPaymentVoucher };
 
 // ---------------------------------------------------------------------------
 // Input Types
@@ -44,14 +58,163 @@ export interface CreatePurchaseInput {
   counterpartyId?: string;
   metalId: string;
   purityId: string;
+  itemCode?: string;
+  itemName?: string;
+  denominationId?: string;
   /** Passed as string to preserve Decimal precision */
   weightGrams: string;
   /** Passed as string to preserve Decimal precision */
   ratePerGram: string;
+  /** Making charge ₹ (optional) */
+  makingCharge?: string;
   paymentMode: PaymentMode;
   notes?: string;
   rateType?: "FIXED" | "UNFIXED";
   provisionalRate?: string;
+  /** Metal received now? Stock posts only when true on POST. */
+  deliveryDone?: boolean;
+  paymentStatus?: InvoicePaymentStatus;
+  cashAmount?: string;
+  bankAmount?: string;
+  bankAccountId?: string;
+}
+
+function metalPlusMaking(weight: Decimal, rate: Decimal, making: Decimal): Decimal {
+  return weight.times(rate).plus(making).toDecimalPlaces(2);
+}
+
+async function purchaseHasStockIn(t: Transaction, purchaseId: string): Promise<boolean> {
+  const count = await StockMovement.count({
+    where: { purchaseId, movementType: "PURCHASE" },
+    transaction: t,
+  });
+  return count > 0;
+}
+
+async function postPurchaseStockIn(
+  t: Transaction,
+  purchase: Purchase,
+  actorId: string,
+): Promise<void> {
+  if (await purchaseHasStockIn(t, purchase.id)) return;
+  await StockMovement.create(
+    {
+      metalId: purchase.metalId,
+      purityId: purchase.purityId,
+      movementType: "PURCHASE",
+      weightGrams: purchase.weightGrams,
+      purchaseId: purchase.id,
+      createdById: actorId,
+      reference: `Purchase ${purchase.invoiceNumber}`,
+    },
+    { transaction: t },
+  );
+}
+
+function toPostedVoucher(
+  payment: Payment,
+  linkedInvoiceNumber: string | null,
+): PostedPaymentVoucher {
+  const plain = payment.get({ plain: true }) as Payment & {
+    paymentNumber: string;
+    type: "PAYMENT_MADE" | "PAYMENT_RECEIVED";
+    partyName: string;
+    date: Date;
+    amount: string;
+    paymentMode: string;
+    referenceNumber: string | null;
+    notes: string | null;
+    status: "POSTED" | "CANCELLED";
+    linkedPurchaseId: string | null;
+    linkedSaleId: string | null;
+  };
+  return {
+    id: plain.id,
+    paymentNumber: plain.paymentNumber,
+    type: plain.type,
+    partyName: plain.partyName,
+    date: plain.date,
+    amount: String(plain.amount),
+    paymentMode: plain.paymentMode,
+    referenceNumber: plain.referenceNumber,
+    notes: plain.notes,
+    status: plain.status,
+    linkedPurchaseId: plain.linkedPurchaseId,
+    linkedSaleId: plain.linkedSaleId,
+    linkedInvoiceNumber,
+  };
+}
+
+async function postPurchasePaymentLegs(
+  t: Transaction,
+  opts: {
+    actorId: string;
+    purchase: Purchase;
+    cashAmount?: string;
+    bankAmount?: string;
+    bankAccountId?: string;
+  },
+): Promise<{ paymentStatus: InvoicePaymentStatus; vouchers: PostedPaymentVoucher[] }> {
+  const total = new Decimal(opts.purchase.totalAmount || 0);
+  const alreadyPaid = await sumLinkedPayments({ purchaseId: opts.purchase.id }, t);
+  const settlement = validateCashBankSettlement({
+    invoiceTotal: total,
+    cashAmount: opts.cashAmount || "0",
+    bankAmount: opts.bankAmount || "0",
+    alreadyPaid,
+  });
+  const { cash, bank, paymentStatus, paymentMode } = settlement;
+  const vouchers: PostedPaymentVoucher[] = [];
+  const invoiceNo = opts.purchase.invoiceNumber;
+
+  if (cash.lte(0) && bank.lte(0)) {
+    opts.purchase.paymentDone = false;
+    opts.purchase.paymentMode = paymentMode;
+    await opts.purchase.save({ transaction: t });
+    return { paymentStatus, vouchers };
+  }
+
+  if (!opts.purchase.counterpartyId) {
+    throw new Error("Select a party/customer before recording cash or bank payment.");
+  }
+
+  if (bank.gt(0) && !opts.bankAccountId) {
+    throw new Error("Select a bank account for the bank payment leg.");
+  }
+
+  const noteBase = `Against purchase ${invoiceNo}`;
+  if (cash.gt(0)) {
+    const cashPay = await createPaymentInTransaction(t, {
+      type: "PAYMENT_MADE",
+      counterpartyId: opts.purchase.counterpartyId,
+      amount: cash.toFixed(2),
+      paymentMode: "CASH",
+      date: opts.purchase.date,
+      linkedPurchaseId: opts.purchase.id,
+      notes: `${noteBase} · Cash`,
+      createdById: opts.actorId,
+    });
+    vouchers.push(toPostedVoucher(cashPay, invoiceNo));
+  }
+  if (bank.gt(0)) {
+    const bankPay = await createPaymentInTransaction(t, {
+      type: "PAYMENT_MADE",
+      counterpartyId: opts.purchase.counterpartyId,
+      amount: bank.toFixed(2),
+      paymentMode: "BANK_TRANSFER",
+      bankAccountId: opts.bankAccountId,
+      date: opts.purchase.date,
+      linkedPurchaseId: opts.purchase.id,
+      notes: `${noteBase} · Bank`,
+      createdById: opts.actorId,
+    });
+    vouchers.push(toPostedVoucher(bankPay, invoiceNo));
+  }
+
+  opts.purchase.paymentMode = paymentMode;
+  await opts.purchase.save({ transaction: t });
+  await refreshInvoicePaymentDoneFlag(t, opts.purchase.id, null);
+  return { paymentStatus, vouchers };
 }
 
 // ---------------------------------------------------------------------------
@@ -66,12 +229,16 @@ export async function createPurchase(
   const isUnfixed = input.rateType === "UNFIXED";
   const weight = new Decimal(input.weightGrams);
   const rate = input.ratePerGram ? new Decimal(input.ratePerGram) : new Decimal(0);
+  const making = input.makingCharge ? new Decimal(input.makingCharge) : new Decimal(0);
 
   if (weight.lessThanOrEqualTo(0)) throw new Error("Weight must be positive.");
   if (!isUnfixed && rate.lessThanOrEqualTo(0)) throw new Error("Rate must be positive.");
+  if (making.lessThan(0)) throw new Error("Making charge cannot be negative.");
 
-  // Server-derived total — never trust client-supplied total
-  const total = weight.times(rate).toDecimalPlaces(2);
+  // Server-derived total — metal + MC
+  const total = metalPlusMaking(weight, rate, making);
+  const deliveryDone = Boolean(input.deliveryDone);
+  const paymentStatus: InvoicePaymentStatus = input.paymentStatus || "PENDING";
 
   return runTransaction(async (t) => {
     // Validate metal/purity are active (must hold for new transactions)
@@ -94,13 +261,17 @@ export async function createPurchase(
         counterpartyId: input.counterpartyId || null,
         metalId: input.metalId,
         purityId: input.purityId,
+        itemCode: input.itemCode?.trim() || null,
+        itemName: input.itemName?.trim() || null,
+        denominationId: input.denominationId?.trim() || null,
         weightGrams: weight.toString(),
         ratePerGram: rate.toString(),
+        makingCharge: making.gt(0) ? making.toFixed(2) : null,
         totalAmount: total.toString(),
         paymentMode: input.paymentMode,
         pendingInvoice: false,
         paymentDone: false,
-        deliveryDone: false,
+        deliveryDone,
         notes: input.notes || null,
         status: "DRAFT",
         rateType: isUnfixed ? "UNFIXED" : "FIXED",
@@ -111,6 +282,11 @@ export async function createPurchase(
       { transaction: t }
     );
 
+    // Money vouchers only when posting (see createAndPostPurchase) — drafts stay unpaid.
+    if (paymentStatus !== "PENDING" && (input.cashAmount || input.bankAmount)) {
+      throw new Error("Record cash/bank payment when posting the purchase (Save & Post), not on draft.");
+    }
+
     await writeAudit(t, {
       action: "CREATE",
       entityType: "Purchase",
@@ -119,11 +295,126 @@ export async function createPurchase(
       purchaseId: purchase.id,
       metalId: input.metalId,
       purityId: input.purityId,
-      nextState: { status: "DRAFT", invoiceNumber: purchase.invoiceNumber },
+      nextState: {
+        status: "DRAFT",
+        invoiceNumber: purchase.invoiceNumber,
+        deliveryDone,
+        paymentStatus,
+      },
       description: `Purchase draft created: ${purchase.invoiceNumber}`,
     });
 
     return purchase.get({ plain: true });
+  });
+}
+
+/**
+ * Create draft + post + optional cash/bank vouchers + delivery-gated stock — one transaction.
+ */
+export async function createAndPostPurchase(
+  actorId: string,
+  _actorRole: Role,
+  input: CreatePurchaseInput,
+) {
+  const isUnfixed = input.rateType === "UNFIXED";
+  const weight = new Decimal(input.weightGrams);
+  const rate = input.ratePerGram ? new Decimal(input.ratePerGram) : new Decimal(0);
+  const making = input.makingCharge ? new Decimal(input.makingCharge) : new Decimal(0);
+
+  if (weight.lessThanOrEqualTo(0)) throw new Error("Weight must be positive.");
+  if (!isUnfixed && rate.lessThanOrEqualTo(0)) throw new Error("Rate must be positive.");
+  if (making.lessThan(0)) throw new Error("Making charge cannot be negative.");
+
+  const total = metalPlusMaking(weight, rate, making);
+  const deliveryDone = Boolean(input.deliveryDone);
+  const derivedMode = validateCashBankSettlement({
+    invoiceTotal: total,
+    cashAmount: input.cashAmount,
+    bankAmount: input.bankAmount,
+  }).paymentMode;
+
+  return runTransaction(async (t) => {
+    await assertMetalActive(t, input.metalId);
+    await assertPurityActive(t, input.purityId, input.metalId);
+
+    const invoiceNumber = await resolveVoucherNumber(
+      VOUCHER_PREFIX.PURCHASE,
+      input.invoiceNumber,
+      input.date,
+      { transaction: t },
+    );
+
+    const purchase = await Purchase.create(
+      {
+        invoiceNumber,
+        date: input.date,
+        supplierName: input.supplierName,
+        supplierContact: input.supplierContact || null,
+        counterpartyId: input.counterpartyId || null,
+        metalId: input.metalId,
+        purityId: input.purityId,
+        itemCode: input.itemCode?.trim() || null,
+        itemName: input.itemName?.trim() || null,
+        denominationId: input.denominationId?.trim() || null,
+        weightGrams: weight.toString(),
+        ratePerGram: rate.toString(),
+        makingCharge: making.gt(0) ? making.toFixed(2) : null,
+        totalAmount: total.toString(),
+        paymentMode: derivedMode,
+        pendingInvoice: false,
+        paymentDone: false,
+        deliveryDone,
+        notes: input.notes || null,
+        status: "POSTED",
+        rateType: isUnfixed ? "UNFIXED" : "FIXED",
+        rateStatus: isUnfixed ? "UNFIXED" : "FIXED",
+        provisionalRate: isUnfixed && input.ratePerGram ? input.ratePerGram : null,
+        createdById: actorId,
+      },
+      { transaction: t },
+    );
+
+    if (deliveryDone) {
+      await postPurchaseStockIn(t, purchase, actorId);
+    }
+
+    const { paymentStatus, vouchers } = await postPurchasePaymentLegs(t, {
+      actorId,
+      purchase,
+      cashAmount: input.cashAmount,
+      bankAmount: input.bankAmount,
+      bankAccountId: input.bankAccountId,
+    });
+
+    await writeAudit(t, {
+      action: "POST",
+      entityType: "Purchase",
+      entityId: purchase.id,
+      actorId,
+      purchaseId: purchase.id,
+      metalId: purchase.metalId,
+      purityId: purchase.purityId,
+      nextState: {
+        status: "POSTED",
+        deliveryDone,
+        paymentStatus,
+        invoiceNumber: purchase.invoiceNumber,
+      },
+      description: `Purchase recorded: ${purchase.invoiceNumber}`,
+    });
+
+    const reloaded = await Purchase.findByPk(purchase.id, {
+      include: [
+        { model: Metal, as: "metal" },
+        { model: Purity, as: "purity" },
+      ],
+      transaction: t,
+    });
+    return {
+      purchase: reloaded!.get({ plain: true }),
+      paymentVouchers: vouchers,
+      paymentStatus,
+    };
   });
 }
 
@@ -156,26 +447,14 @@ export async function postPurchase(
     await assertMetalActive(t, purchase.metalId);
     await assertPurityActive(t, purchase.purityId, purchase.metalId);
 
-    // 1. Update Purchase status — posting receives metal into vault
+    // Post invoice. Stock only when delivery is done (metal received).
     purchase.status = "POSTED";
-    purchase.deliveryDone = true;
     await purchase.save({ transaction: t });
 
-    // 2. Create append-only StockMovement (positive = stock in)
-    await StockMovement.create(
-      {
-        metalId: purchase.metalId,
-        purityId: purchase.purityId,
-        movementType: "PURCHASE",
-        weightGrams: purchase.weightGrams, // positive
-        purchaseId: purchase.id,
-        createdById: actorId,
-        reference: `Purchase ${purchase.invoiceNumber}`,
-      },
-      { transaction: t }
-    );
+    if (purchase.deliveryDone) {
+      await postPurchaseStockIn(t, purchase, actorId);
+    }
 
-    // 3. Audit
     await writeAudit(t, {
       action: "POST",
       entityType: "Purchase",
@@ -185,8 +464,14 @@ export async function postPurchase(
       metalId: purchase.metalId,
       purityId: purchase.purityId,
       prevState: { status: "DRAFT" },
-      nextState: { status: "POSTED" },
-      description: `Purchase posted: ${purchase.invoiceNumber} +${new Decimal(purchase.weightGrams).toFixed(4)}g`,
+      nextState: {
+        status: "POSTED",
+        deliveryDone: purchase.deliveryDone,
+        stockPosted: Boolean(purchase.deliveryDone),
+      },
+      description: purchase.deliveryDone
+        ? `Purchase posted: ${purchase.invoiceNumber} +${new Decimal(purchase.weightGrams).toFixed(4)}g`
+        : `Purchase posted: ${purchase.invoiceNumber} (delivery pending — no stock yet)`,
     });
 
     const reloaded = await Purchase.findByPk(purchaseId, {
@@ -232,13 +517,15 @@ export async function cancelPurchase(
       );
     }
 
-    const cancelWeight = new Decimal(purchase.weightGrams).negated();
-    await assertSufficientStock(
-      t,
-      purchase.metalId,
-      purchase.purityId,
-      new Decimal(purchase.weightGrams),
-    );
+    const hadStock = await purchaseHasStockIn(t, purchase.id);
+    if (hadStock) {
+      await assertSufficientStock(
+        t,
+        purchase.metalId,
+        purchase.purityId,
+        new Decimal(purchase.weightGrams),
+      );
+    }
 
     // 1. Mark CANCELLED
     purchase.status = "CANCELLED";
@@ -246,25 +533,29 @@ export async function cancelPurchase(
     purchase.cancelledAt = new Date();
     purchase.pendingInvoice = false;
     purchase.paymentDone = false;
+    purchase.deliveryDone = false;
     await purchase.save({ transaction: t });
 
     await cancelPostedPaymentsInTransaction(t, actorId, reason.trim(), {
       linkedPurchaseId: purchase.id,
     });
 
-    // 2. Reversing movement (negative = stock out)
-    await StockMovement.create(
-      {
-        metalId: purchase.metalId,
-        purityId: purchase.purityId,
-        movementType: "PURCHASE_CANCEL",
-        weightGrams: cancelWeight.toString(), // negative
-        purchaseId: purchase.id,
-        createdById: actorId,
-        reference: `Cancel of purchase ${purchase.invoiceNumber}: ${reason}`,
-      },
-      { transaction: t }
-    );
+    // 2. Reverse stock only if metal was previously received
+    if (hadStock) {
+      const cancelWeight = new Decimal(purchase.weightGrams).negated();
+      await StockMovement.create(
+        {
+          metalId: purchase.metalId,
+          purityId: purchase.purityId,
+          movementType: "PURCHASE_CANCEL",
+          weightGrams: cancelWeight.toString(),
+          purchaseId: purchase.id,
+          createdById: actorId,
+          reference: `Cancel of purchase ${purchase.invoiceNumber}: ${reason}`,
+        },
+        { transaction: t },
+      );
+    }
 
     // 3. Audit
     await writeAudit(t, {
@@ -424,15 +715,24 @@ export interface UpdatePurchaseInput {
   counterpartyId?: string | null;
   metalId?: string;
   purityId?: string;
+  itemCode?: string | null;
+  itemName?: string | null;
+  denominationId?: string | null;
   weightGrams?: string;
   /** Only applied when rate is still UNFIXED */
   ratePerGram?: string;
+  makingCharge?: string | null;
   rateType?: "FIXED" | "UNFIXED";
   paymentMode?: PaymentMode;
   notes?: string | null;
   paymentDone?: boolean;
   deliveryDone?: boolean;
   pendingInvoice?: boolean;
+  /** When recording extra money from register/edit */
+  paymentStatus?: InvoicePaymentStatus;
+  cashAmount?: string;
+  bankAmount?: string;
+  bankAccountId?: string;
 }
 
 export async function updatePurchase(
@@ -473,33 +773,50 @@ export async function updatePurchase(
     }
     if (input.paymentMode != null) purchase.paymentMode = input.paymentMode;
     if (input.notes !== undefined) purchase.notes = input.notes?.trim() || null;
+    if (input.makingCharge !== undefined) {
+      const making = input.makingCharge ? new Decimal(input.makingCharge) : new Decimal(0);
+      if (making.lt(0)) throw new Error("Making charge cannot be negative.");
+      purchase.makingCharge = making.gt(0) ? making.toFixed(2) : null;
+    }
     if (input.paymentDone != null) {
+      const paid = await sumLinkedPayments({ purchaseId: purchase.id }, t);
+      const total = new Decimal(purchase.totalAmount || 0);
       if (input.paymentDone) {
-        const linked = await Payment.count({
-          where: { linkedPurchaseId: purchase.id, status: "POSTED" },
-          transaction: t,
-        });
-        if (linked === 0) {
+        if (total.gt(0) && paid.plus(0.009).lt(total)) {
           throw new Error(
-            "Mark paid only after a posted payment is linked to this purchase on Payments.",
+            "Mark fully paid only when linked payment vouchers cover the invoice total.",
           );
         }
+        if (paid.lte(0) && total.gt(0)) {
+          throw new Error(
+            "Record cash/bank payment vouchers before marking fully paid.",
+          );
+        }
+      } else if (paid.plus(0.009).gte(total) && total.gt(0)) {
+        throw new Error(
+          "Linked vouchers already cover this invoice — reverse payments to mark pending/partial.",
+        );
       }
       purchase.paymentDone = input.paymentDone;
     }
     if (input.deliveryDone != null) {
-      if (purchase.status === "POSTED" && input.deliveryDone === false) {
+      const hadStock = await purchaseHasStockIn(t, purchase.id);
+      if (purchase.status === "POSTED" && input.deliveryDone === false && hadStock) {
         throw new Error(
-          "Posted purchases keep delivery done (stock already received). Cancel the purchase to reverse stock.",
+          "Metal already received into stock. Cancel the purchase to reverse stock.",
         );
       }
-      if (purchase.status === "POSTED") {
-        purchase.deliveryDone = true;
-      } else {
-        purchase.deliveryDone = input.deliveryDone;
+      purchase.deliveryDone = input.deliveryDone;
+      if (purchase.status === "POSTED" && input.deliveryDone) {
+        await postPurchaseStockIn(t, purchase, actorId);
       }
     }
     if (input.pendingInvoice != null) purchase.pendingInvoice = input.pendingInvoice;
+    if (input.itemCode !== undefined) purchase.itemCode = input.itemCode?.trim() || null;
+    if (input.itemName !== undefined) purchase.itemName = input.itemName?.trim() || null;
+    if (input.denominationId !== undefined) {
+      purchase.denominationId = input.denominationId?.trim() || null;
+    }
 
     // Metal / purity / weight only while draft (stock not yet posted)
     if (isDraft) {
@@ -550,9 +867,26 @@ export async function updatePurchase(
 
     const weight = new Decimal(purchase.weightGrams);
     const rate = new Decimal(purchase.ratePerGram || 0);
-    purchase.totalAmount = weight.times(rate).toDecimalPlaces(2).toString();
+    const making = new Decimal(purchase.makingCharge || 0);
+    purchase.totalAmount = metalPlusMaking(weight, rate, making).toString();
 
     await purchase.save({ transaction: t });
+
+    let paymentVouchers: PostedPaymentVoucher[] = [];
+    const hasCashBank =
+      new Decimal(input.cashAmount || 0).gt(0) || new Decimal(input.bankAmount || 0).gt(0);
+    if (hasCashBank) {
+      const legs = await postPurchasePaymentLegs(t, {
+        actorId,
+        purchase,
+        cashAmount: input.cashAmount,
+        bankAmount: input.bankAmount,
+        bankAccountId: input.bankAccountId,
+      });
+      paymentVouchers = legs.vouchers;
+    } else {
+      await refreshInvoicePaymentDoneFlag(t, purchase.id, null);
+    }
 
     await writeAudit(t, {
       action: "UPDATE",
@@ -574,6 +908,7 @@ export async function updatePurchase(
         deliveryDone: purchase.deliveryDone,
         ratePerGram: purchase.ratePerGram,
         totalAmount: purchase.totalAmount,
+        makingCharge: purchase.makingCharge,
       },
       description: `Purchase updated: ${purchase.invoiceNumber}`,
     });
@@ -587,7 +922,10 @@ export async function updatePurchase(
       ],
       transaction: t,
     });
-    return reloaded!.get({ plain: true });
+    return {
+      purchase: reloaded!.get({ plain: true }),
+      paymentVouchers,
+    };
   });
 }
 
@@ -598,7 +936,11 @@ export async function updatePurchaseFulfillment(
   paymentDone: boolean,
   deliveryDone: boolean,
 ) {
-  return updatePurchase(actorId, actorRole, purchaseId, { paymentDone, deliveryDone });
+  const result = await updatePurchase(actorId, actorRole, purchaseId, {
+    paymentDone,
+    deliveryDone,
+  });
+  return result.purchase;
 }
 
 // ---------------------------------------------------------------------------
@@ -630,7 +972,8 @@ export async function fixPurchaseRate(
     }
 
     const weight = new Decimal(purchase.weightGrams);
-    const newTotal = weight.times(rate).toDecimalPlaces(2);
+    const making = new Decimal(purchase.makingCharge || 0);
+    const newTotal = metalPlusMaking(weight, rate, making);
     const oldRate = purchase.ratePerGram;
 
     purchase.ratePerGram = rate.toString();
@@ -640,6 +983,7 @@ export async function fixPurchaseRate(
     purchase.fixedById = actorId;
     purchase.fixingNotes = fixingNotes?.trim() || null;
     await purchase.save({ transaction: t });
+    await refreshInvoicePaymentDoneFlag(t, purchase.id, null);
 
     await writeAudit(t, {
       action: "UPDATE",
@@ -655,6 +999,28 @@ export async function fixPurchaseRate(
     });
 
     return purchase.get({ plain: true });
+  });
+}
+
+/** Attach amountPaid + paymentStatus for register/UI. */
+export async function attachPurchasePaymentSummaries<T extends { id: string; totalAmount: string | number; paymentDone?: boolean }>(
+  rows: T[],
+): Promise<Array<T & { amountPaid: string; paymentStatus: InvoicePaymentStatus }>> {
+  if (rows.length === 0) return [];
+  const ids = rows.map((r) => r.id);
+  const payments = await Payment.findAll({
+    where: { linkedPurchaseId: { [Op.in]: ids }, status: "POSTED" },
+    attributes: ["linkedPurchaseId", "amount"],
+  });
+  const paidMap = new Map<string, Decimal>();
+  for (const p of payments) {
+    const id = p.linkedPurchaseId!;
+    paidMap.set(id, (paidMap.get(id) || new Decimal(0)).plus(p.amount || 0));
+  }
+  return rows.map((row) => {
+    const amountPaid = (paidMap.get(row.id) || new Decimal(0)).toFixed(2);
+    const paymentStatus = paymentStatusFromAmounts(row.totalAmount, amountPaid);
+    return { ...row, amountPaid, paymentStatus };
   });
 }
 

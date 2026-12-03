@@ -292,11 +292,11 @@ export function RatesClient({ initialRates, metals, userRole }: RatesClientProps
         </div>
 
         {/* Action bar for calculator */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+        <div className="flex flex-col gap-2 pt-2">
           <p className="text-xs text-[var(--text-muted)]">
             Apply computed rate directly to active board purities:
           </p>
-          <div className="flex items-center gap-2">
+          <div className="flex max-w-full flex-wrap gap-2">
             {metals.map((m) =>
               m.purities
                 .filter((p) => p.isActive)
@@ -305,12 +305,12 @@ export function RatesClient({ initialRates, metals, userRole }: RatesClientProps
                     key={`${m.id}_${p.id}`}
                     disabled={isPending}
                     onClick={() => handleApplyToBoard(m.id, p.id)}
-                    className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-black/5 dark:bg-white/5 hover:bg-[#C59A58]/10 hover:text-[#C59A58] border border-[var(--border-primary)] transition flex items-center gap-1.5 disabled:opacity-50"
+                    className="inline-flex max-w-full shrink-0 items-center gap-1.5 rounded-xl border border-[var(--border-primary)] bg-black/5 px-2.5 py-1.5 text-xs font-semibold transition hover:bg-[#C59A58]/10 hover:text-[#C59A58] disabled:opacity-50 dark:bg-white/5"
                   >
-                    <span>
+                    <span className="whitespace-nowrap">
                       Apply to {m.name} {p.label}
                     </span>
-                    <ArrowRight className="w-3 h-3" />
+                    <ArrowRight className="h-3 w-3 shrink-0" />
                   </button>
                 ))
             )}

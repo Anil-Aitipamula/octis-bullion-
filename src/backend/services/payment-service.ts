@@ -41,6 +41,7 @@ export interface PaymentFilterInput {
   dateTo?: string;
   search?: string;
   linkedSaleId?: string;
+  linkedPurchaseId?: string;
   limit?: number;
   offset?: number;
 }
@@ -134,84 +135,118 @@ export async function createPayment(input: CreatePaymentInput): Promise<Payment>
 }
 
 async function insertPayment(input: CreatePaymentInput, amountDec: Decimal): Promise<Payment> {
-  return runTransaction(async (t) => {
-    const counterparty = await Counterparty.findByPk(input.counterpartyId, { transaction: t });
-    if (!counterparty) {
-      throw new Error("Counterparty not found");
-    }
-    if (input.paymentMode === "CASH" && input.bankAccountId) throw new Error("Cash payments cannot be assigned to a bank account.");
-    if (input.paymentMode === "OTHER" && input.bankAccountId) throw new Error("Other mode is external/unallocated and cannot be assigned to a bank account.");
-    let bankAccount: BankAccount | null = null;
-    if (modeRequiresBankAccount(input.paymentMode)) {
-      if (!input.bankAccountId) {
-        throw new Error("Select a bank account for bank / UPI / RTGS payments so the bank tile stays in sync.");
-      }
-      bankAccount = await BankAccount.findOne({ where: { id: input.bankAccountId, isActive: true }, transaction: t, lock: t.LOCK.UPDATE });
-      if (!bankAccount) throw new Error("Selected bank account is unavailable.");
-    }
+  return runTransaction(async (t) => createPaymentInTransaction(t, input, amountDec));
+}
 
-    if (input.linkedPurchaseId) {
-      const purchase = await Purchase.findByPk(input.linkedPurchaseId, { transaction: t });
-      if (!purchase) throw new Error("Linked purchase invoice not found");
+/**
+ * Create a payment/receipt voucher inside an open transaction.
+ * Used when purchase/sale create posts cash+bank legs atomically.
+ */
+export async function createPaymentInTransaction(
+  t: Transaction,
+  input: CreatePaymentInput,
+  amountDec = new Decimal(input.amount),
+): Promise<Payment> {
+  if (amountDec.lessThanOrEqualTo(0)) {
+    throw new Error("Payment amount must be greater than zero");
+  }
+  if ((input.paymentMode as string) === "CHEQUE") {
+    throw new Error("Cheque payments are not supported.");
+  }
+  if (input.paymentMode === "CASH" && input.cashDenominations) {
+    const denomTotal = calculateCashDenominationsTotal(input.cashDenominations);
+    if (!denomTotal.equals(amountDec)) {
+      throw new Error(
+        `Physical cash denominations total (₹${denomTotal.toString()}) does not match payment amount (₹${amountDec.toString()})`,
+      );
     }
+  }
 
-    if (input.linkedSaleId) {
-      const sale = await Sale.findByPk(input.linkedSaleId, { transaction: t });
-      if (!sale) throw new Error("Linked sale invoice not found");
+  const counterparty = await Counterparty.findByPk(input.counterpartyId, { transaction: t });
+  if (!counterparty) {
+    throw new Error("Counterparty not found");
+  }
+  if (input.paymentMode === "CASH" && input.bankAccountId) {
+    throw new Error("Cash payments cannot be assigned to a bank account.");
+  }
+  if (input.paymentMode === "OTHER" && input.bankAccountId) {
+    throw new Error("Other mode is external/unallocated and cannot be assigned to a bank account.");
+  }
+  let bankAccount: BankAccount | null = null;
+  if (modeRequiresBankAccount(input.paymentMode)) {
+    if (!input.bankAccountId) {
+      throw new Error("Select a bank account for bank / UPI / RTGS payments so the bank tile stays in sync.");
     }
+    bankAccount = await BankAccount.findOne({
+      where: { id: input.bankAccountId, isActive: true },
+      transaction: t,
+      lock: t.LOCK.UPDATE,
+    });
+    if (!bankAccount) throw new Error("Selected bank account is unavailable.");
+  }
 
-    const paymentNumber = await generatePaymentNumber(input.type, input.date, t);
+  if (input.linkedPurchaseId) {
+    const purchase = await Purchase.findByPk(input.linkedPurchaseId, { transaction: t });
+    if (!purchase) throw new Error("Linked purchase invoice not found");
+  }
 
-    const payment = await Payment.create(
+  if (input.linkedSaleId) {
+    const sale = await Sale.findByPk(input.linkedSaleId, { transaction: t });
+    if (!sale) throw new Error("Linked sale invoice not found");
+  }
+
+  const paymentNumber = await generatePaymentNumber(input.type, input.date, t);
+
+  const payment = await Payment.create(
+    {
+      paymentNumber,
+      type: input.type,
+      counterpartyId: input.counterpartyId,
+      partyName: counterparty.name,
+      date: input.date ? new Date(input.date) : new Date(),
+      amount: amountDec.toFixed(2),
+      paymentMode: input.paymentMode,
+      bankAccountId: bankAccount?.id || null,
+      referenceNumber: input.referenceNumber?.trim() || null,
+      linkedPurchaseId: input.linkedPurchaseId || null,
+      linkedSaleId: input.linkedSaleId || null,
+      cashDenominations: input.cashDenominations || null,
+      status: "POSTED",
+      notes: input.notes?.trim() || null,
+      createdById: input.createdById,
+      chequeStatus: null,
+    },
+    { transaction: t },
+  );
+  if (bankAccount) {
+    await BankLedger.create(
       {
-        paymentNumber,
-        type: input.type,
-        counterpartyId: input.counterpartyId,
-        partyName: counterparty.name,
-        date: input.date ? new Date(input.date) : new Date(),
+        bankAccountId: bankAccount.id,
+        paymentId: payment.id,
+        entryType: "POSTING",
+        direction: input.type === "PAYMENT_RECEIVED" ? "CREDIT" : "DEBIT",
         amount: amountDec.toFixed(2),
-        paymentMode: input.paymentMode,
-        bankAccountId: bankAccount?.id || null,
-        referenceNumber: input.referenceNumber?.trim() || null,
-        linkedPurchaseId: input.linkedPurchaseId || null,
-        linkedSaleId: input.linkedSaleId || null,
-        cashDenominations: input.cashDenominations || null,
-        status: "POSTED",
-        notes: input.notes?.trim() || null,
-        createdById: input.createdById,
-        chequeStatus: null,
+        entryDate: payment.date,
       },
-      { transaction: t }
+      { transaction: t },
     );
-    if (bankAccount) await BankLedger.create({ bankAccountId: bankAccount.id, paymentId: payment.id, entryType: "POSTING", direction: input.type === "PAYMENT_RECEIVED" ? "CREDIT" : "DEBIT", amount: amountDec.toFixed(2), entryDate: payment.date }, { transaction: t });
+  }
 
-    if (input.linkedPurchaseId) {
-      await Purchase.update(
-        { paymentDone: true },
-        { where: { id: input.linkedPurchaseId }, transaction: t },
-      );
-    }
-    if (input.linkedSaleId) {
-      await Sale.update(
-        { paymentDone: true },
-        { where: { id: input.linkedSaleId }, transaction: t },
-      );
-    }
+  await refreshInvoicePaymentDoneFlag(t, input.linkedPurchaseId, input.linkedSaleId);
 
-    await AuditLog.create(
-      {
-        entityType: "PAYMENT",
-        entityId: payment.id,
-        action: "CREATE",
-        actorId: input.createdById,
-        nextState: payment.toJSON(),
-        description: `Payment posted: ${payment.paymentNumber}`,
-      },
-      { transaction: t }
-    );
+  await AuditLog.create(
+    {
+      entityType: "PAYMENT",
+      entityId: payment.id,
+      action: "CREATE",
+      actorId: input.createdById,
+      nextState: payment.toJSON(),
+      description: `Payment posted: ${payment.paymentNumber}`,
+    },
+    { transaction: t },
+  );
 
-    return payment;
-  });
+  return payment;
 }
 
 /** Cancel POSTED payments matching `where` inside an open transaction (with bank ledger reverse). */
@@ -267,31 +302,68 @@ export async function cancelPostedPaymentsInTransaction(
   return payments.length;
 }
 
-async function refreshInvoicePaymentDoneFlag(
+/** Sum posted linked vouchers and set paymentDone only when fully covered. */
+export async function refreshInvoicePaymentDoneFlag(
   t: Transaction,
   linkedPurchaseId?: string | null,
   linkedSaleId?: string | null,
 ) {
   if (linkedPurchaseId) {
-    const remaining = await Payment.count({
-      where: { linkedPurchaseId, status: "POSTED" },
+    const purchase = await Purchase.findByPk(linkedPurchaseId, {
       transaction: t,
+      lock: t.LOCK.UPDATE,
     });
-    await Purchase.update(
-      { paymentDone: remaining > 0 },
-      { where: { id: linkedPurchaseId }, transaction: t },
-    );
+    if (purchase) {
+      const rows = await Payment.findAll({
+        where: { linkedPurchaseId, status: "POSTED" },
+        attributes: ["amount"],
+        transaction: t,
+      });
+      const paid = rows.reduce((sum, row) => sum.plus(row.amount || 0), new Decimal(0));
+      const total = new Decimal(purchase.totalAmount || 0);
+      const paymentDone = total.lte(0) ? paid.gt(0) : paid.plus(0.009).gte(total);
+      if (purchase.paymentDone !== paymentDone) {
+        purchase.paymentDone = paymentDone;
+        await purchase.save({ transaction: t });
+      }
+    }
   }
   if (linkedSaleId) {
-    const remaining = await Payment.count({
-      where: { linkedSaleId, status: "POSTED" },
+    const sale = await Sale.findByPk(linkedSaleId, {
       transaction: t,
+      lock: t.LOCK.UPDATE,
     });
-    await Sale.update(
-      { paymentDone: remaining > 0 },
-      { where: { id: linkedSaleId }, transaction: t },
-    );
+    if (sale) {
+      const rows = await Payment.findAll({
+        where: { linkedSaleId, status: "POSTED" },
+        attributes: ["amount"],
+        transaction: t,
+      });
+      const paid = rows.reduce((sum, row) => sum.plus(row.amount || 0), new Decimal(0));
+      const total = new Decimal(sale.totalAmount || 0);
+      const paymentDone = total.lte(0) ? paid.gt(0) : paid.plus(0.009).gte(total);
+      if (sale.paymentDone !== paymentDone) {
+        sale.paymentDone = paymentDone;
+        await sale.save({ transaction: t });
+      }
+    }
   }
+}
+
+/** Posted amount paid against a purchase or sale (for UI status). */
+export async function sumLinkedPayments(
+  opts: { purchaseId?: string; saleId?: string },
+  transaction?: Transaction,
+): Promise<Decimal> {
+  const where = opts.purchaseId
+    ? { linkedPurchaseId: opts.purchaseId, status: "POSTED" as const }
+    : { linkedSaleId: opts.saleId, status: "POSTED" as const };
+  const rows = await Payment.findAll({
+    where,
+    attributes: ["amount"],
+    transaction,
+  });
+  return rows.reduce((sum, row) => sum.plus(row.amount || 0), new Decimal(0));
 }
 
 /**
@@ -372,6 +444,10 @@ export async function getPaymentsList(filters: PaymentFilterInput = {}) {
     where.linkedSaleId = filters.linkedSaleId;
   }
 
+  if (filters.linkedPurchaseId) {
+    where.linkedPurchaseId = filters.linkedPurchaseId;
+  }
+
   if (filters.dateFrom || filters.dateTo) {
     where.date = {};
     if (filters.dateFrom) where.date[Op.gte] = new Date(`${filters.dateFrom}T00:00:00.000Z`);
@@ -392,8 +468,16 @@ export async function getPaymentsList(filters: PaymentFilterInput = {}) {
     where,
     include: [
       { model: Counterparty, as: "counterparty", attributes: ["id", "name", "phone", "type"] },
-      { model: Purchase, as: "purchase", attributes: ["id", "invoiceNumber", "totalAmount"] },
-      { model: Sale, as: "sale", attributes: ["id", "invoiceNumber", "totalAmount"] },
+      {
+        model: Purchase,
+        as: "purchase",
+        attributes: ["id", "invoiceNumber", "totalAmount", "weightGrams"],
+      },
+      {
+        model: Sale,
+        as: "sale",
+        attributes: ["id", "invoiceNumber", "totalAmount", "weightGrams"],
+      },
       { model: User, as: "createdBy", attributes: ["id", "name", "email"] },
       { model: BankAccount, as: "bankAccount", attributes: ["id", "accountName", "bankName", "accountReference"] },
     ],

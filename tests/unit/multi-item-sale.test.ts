@@ -69,6 +69,7 @@ describe("multi-item sale invoices", () => {
         weightGrams: "2.0000",
         ratePerGram: receipt.rate,
         paymentMode: "CASH",
+        deliveryDone: true,
       });
       await postPurchase(testUser.id, "ADMIN", draft.id);
       purchaseIds.push(draft.id);
@@ -107,6 +108,7 @@ describe("multi-item sale invoices", () => {
       buyerName: customer.name,
       counterpartyId: customer.id,
       paymentMode: "BANK_TRANSFER",
+      deliveryDone: true,
       items: [
         {
           itemCode: "GD24",
@@ -132,7 +134,8 @@ describe("multi-item sale invoices", () => {
 
     const stored = await SaleItem.findAll({ where: { saleId: draft.id }, order: [["lineNumber", "ASC"]] });
     expect(stored).toHaveLength(2);
-    expect(new Decimal(draft.totalAmount).toFixed(2)).toBe("3590.00");
+    // (0.5×7000 + 100) + (1×90 + 20) = 3710
+    expect(new Decimal(draft.totalAmount).toFixed(2)).toBe("3710.00");
     expect(new Decimal(draft.weightGrams).toFixed(4)).toBe("1.5000");
     expect(await StockMovement.count({ where: { saleId: draft.id } })).toBe(0);
 
@@ -175,10 +178,12 @@ describe("multi-item sale invoices", () => {
       ratePerGram: "7100",
       paymentMode: "CASH",
       makingCharge: "40",
+      deliveryDone: true,
     });
     saleIds.push(draft.id);
     expect(await SaleItem.count({ where: { saleId: draft.id } })).toBe(1);
-    expect(new Decimal(draft.totalAmount).toFixed(2)).toBe("1775.00");
+    // 0.25×7100 + 40 making = 1815
+    expect(new Decimal(draft.totalAmount).toFixed(2)).toBe("1815.00");
     await postSale(testUser.id, "ADMIN", draft.id);
     const postedMovement = await StockMovement.findOne({ where: { saleId: draft.id, movementType: "SALE" } });
     expect(new Decimal(postedMovement?.weightGrams || 0).toFixed(4)).toBe("-0.2500");

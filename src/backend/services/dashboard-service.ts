@@ -18,6 +18,7 @@ import {
 } from "@/backend/services/report-service";
 import { listPendingInvoiceSales } from "@/backend/services/sale-service";
 import { ensureExchangeSchema } from "@/backend/db/ensure-exchange";
+import { ensurePurchaseSchema } from "@/backend/db/ensure-purchase";
 import { ensureRefineSchema } from "@/backend/db/ensure-refine";
 import { getShopMoneyBalances } from "@/backend/services/shop-money-service";
 import { ensureRateBlockSchema } from "@/backend/services/rate-block-service";
@@ -174,7 +175,7 @@ export async function getDashboardSnapshot(filters: DashboardFilters = {}): Prom
     return { ...empty, error: "Date from is after date to." };
   }
 
-  await Promise.all([ensureExchangeSchema(), ensureRefineSchema()]);
+  await Promise.all([ensureExchangeSchema(), ensureRefineSchema(), ensurePurchaseSchema()]);
   const reportFilters = { dateFrom: dateFrom || undefined, dateTo: dateTo || undefined };
   const month = dateFrom || dateTo ? null : monthToDate();
 

@@ -23,6 +23,7 @@ export default defineConfig({
       "tests/unit/voucher-number.test.ts",
       "tests/unit/production-readiness.test.ts",
       "tests/unit/connection-routing.test.ts",
+      "tests/unit/sale-billing.test.ts",
     ],
     maxWorkers: 2,
   },

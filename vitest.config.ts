@@ -1,7 +1,9 @@
+import "dotenv/config";
 import { defineConfig } from "vitest/config";
 import tsconfigPaths from "vite-tsconfig-paths";
+import { buildTestDatabaseUrl } from "./tests/test-database-url";
 
-const testDatabaseUrl = "mysql://root:password@127.0.0.1:3306/bullion_test_db";
+const testDatabaseUrl = buildTestDatabaseUrl();
 
 export default defineConfig({
   plugins: [tsconfigPaths()],
@@ -21,3 +23,4 @@ export default defineConfig({
     },
   },
 });
+

@@ -7,6 +7,7 @@ export interface SaleItemAttributes {
   lineNumber: number;
   itemCode?: string | null;
   itemName?: string | null;
+  denominationId?: string | null;
   metalId: string;
   purityId: string;
   weightGrams: number | string;
@@ -32,6 +33,7 @@ export type SaleItemCreationAttributes = Optional<
   | "id"
   | "itemCode"
   | "itemName"
+  | "denominationId"
   | "makingCharge"
   | "bookingRatePerGram"
   | "origin"
@@ -54,6 +56,7 @@ export class SaleItem
   declare lineNumber: number;
   declare itemCode: string | null;
   declare itemName: string | null;
+  declare denominationId: string | null;
   declare metalId: string;
   declare purityId: string;
   declare weightGrams: number | string;
@@ -92,6 +95,10 @@ SaleItem.init(
       allowNull: true,
     },
     itemName: {
+      type: DataTypes.STRING(191),
+      allowNull: true,
+    },
+    denominationId: {
       type: DataTypes.STRING(191),
       allowNull: true,
     },

@@ -4,14 +4,17 @@ import { revalidatePath } from "next/cache";
 import { requireUser } from "@/backend/auth/session";
 import {
   createSale,
+  createAndPostSale,
   postSale,
   cancelSale,
   setSalePendingInvoice,
+  updateSale,
   updateSaleFulfillment,
 } from "@/backend/services/sale-service";
 import {
   CreateSaleSchema,
   UpdateSaleFulfillmentSchema,
+  UpdateSaleSchema,
 } from "@/backend/validations/sale";
 import { CancelTransactionSchema } from "@/backend/validations/purchase";
 import { flagsFromFulfillmentKey } from "@/shared/utils/purchase-fulfillment";
@@ -73,8 +76,7 @@ export async function createAndPostSaleAction(formData: unknown) {
     const user = await requireUser();
     const parsed = CreateSaleSchema.parse(formData);
 
-    // 1. Create draft
-    const draft = await createSale(user.id, user.role, {
+    const posted = await createAndPostSale(user.id, user.role, {
       invoiceNumber: parsed.invoiceNumber,
       date: parsed.date,
       buyerName: parsed.buyerName,
@@ -89,17 +91,23 @@ export async function createAndPostSaleAction(formData: unknown) {
       notes: parsed.notes,
       rateType: parsed.rateType,
       items: parsed.items,
+      deliveryDone: parsed.deliveryDone,
+      cashAmount: parsed.cashAmount,
+      bankAmount: parsed.bankAmount,
+      bankAccountId: parsed.bankAccountId,
     });
-
-    // 2. Post immediately (atomic stock check and movement inside tx)
-    const posted = await postSale(user.id, user.role, draft.id);
 
     revalidatePath("/sales");
     revalidatePath("/stock");
     revalidatePath("/transactions");
     revalidatePath("/dashboard");
     revalidatePath("/payments");
-    return { success: true, data: serializeForClient(posted) };
+    return {
+      success: true,
+      data: serializeForClient(posted.sale),
+      paymentVouchers: serializeForClient(posted.paymentVouchers),
+      paymentStatus: posted.paymentStatus,
+    };
   } catch (err: unknown) {
     return { success: false, error: sanitizeErrorMessage(err, "Failed to record sale") };
   }
@@ -117,11 +125,45 @@ export async function setSalePendingInvoiceAction(saleId: string, pendingInvoice
   }
 }
 
+export async function updateSaleAction(formData: unknown) {
+  try {
+    const user = await requireUser();
+    const parsed = UpdateSaleSchema.parse(formData);
+    const { id, fulfillmentKey, ...rest } = parsed;
+    const fulfillment =
+      fulfillmentKey != null ? flagsFromFulfillmentKey(fulfillmentKey) : {};
+
+    const updated = await updateSale(user.id, user.role, id, {
+      ...rest,
+      ...fulfillment,
+    });
+
+    revalidatePath("/sales");
+    revalidatePath("/stock");
+    revalidatePath("/dashboard");
+    revalidatePath("/payments");
+    revalidatePath("/reports/pending-invoices");
+    return {
+      success: true,
+      data: serializeForClient(updated.sale),
+      paymentVouchers: serializeForClient(updated.paymentVouchers),
+    };
+  } catch (err: unknown) {
+    return { success: false, error: sanitizeErrorMessage(err, "Failed to update sale") };
+  }
+}
+
 export async function updateSaleFulfillmentAction(formData: unknown) {
   try {
     const user = await requireUser();
     const parsed = UpdateSaleFulfillmentSchema.parse(formData);
-    const flags = flagsFromFulfillmentKey(parsed.fulfillmentKey);
+    const flags =
+      parsed.fulfillmentKey != null
+        ? flagsFromFulfillmentKey(parsed.fulfillmentKey)
+        : {
+            paymentDone: parsed.paymentDone ?? false,
+            deliveryDone: parsed.deliveryDone ?? false,
+          };
     const sale = await updateSaleFulfillment(
       user.id,
       user.role,
@@ -130,7 +172,9 @@ export async function updateSaleFulfillmentAction(formData: unknown) {
       flags.deliveryDone,
     );
     revalidatePath("/sales");
+    revalidatePath("/stock");
     revalidatePath("/dashboard");
+    revalidatePath("/payments");
     return { success: true, data: serializeForClient(sale) };
   } catch (err: unknown) {
     return { success: false, error: sanitizeErrorMessage(err, "Failed to update sale status") };

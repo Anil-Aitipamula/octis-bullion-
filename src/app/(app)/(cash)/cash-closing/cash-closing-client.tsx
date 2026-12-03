@@ -1,20 +1,15 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo } from "react";
 import {
   Wallet,
   CheckCircle2,
   AlertTriangle,
-  Clock,
   ArrowDownLeft,
   ArrowUpRight,
   Calculator,
   History,
   Lock,
-  Calendar,
-  Eye,
-  FileSpreadsheet,
-  Check,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import {
@@ -85,12 +80,8 @@ export function CashClosingClient({
   const [openingBalance, setOpeningBalance] = useState(initialSummary.openingBalance);
   const [notes, setNotes] = useState("");
   const [loading, setLoading] = useState(false);
-  const [fetchingDate, setFetchingDate] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
-
-  // Selected closing to inspect modal
-  const [inspectClosing, setInspectClosing] = useState<SerializedClosing | null>(null);
 
   // Physical Counts Map
   const [counts, setCounts] = useState<Record<string, number>>({
@@ -109,11 +100,9 @@ export function CashClosingClient({
   // Re-fetch summary when date changes
   const handleDateChange = async (newDate: string) => {
     setSelectedDate(newDate);
-    setFetchingDate(true);
     setError(null);
 
     const res = await getCashSummaryForDateAction(newDate);
-    setFetchingDate(false);
 
     if (res.success && res.data) {
       setSummary({
@@ -141,6 +130,9 @@ export function CashClosingClient({
     }));
   };
 
+  const formatInr = (value: number) =>
+    value.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
   // Calculations
   const calculations = useMemo(() => {
     const openNum = parseFloat(openingBalance) || 0;
@@ -164,6 +156,7 @@ export function CashClosingClient({
       physical,
       diff,
       status,
+      expectedNegative: expected < -0.01,
     };
   }, [openingBalance, summary.totalCashReceived, summary.totalCashPaid, counts]);
 
@@ -195,32 +188,39 @@ export function CashClosingClient({
     router.refresh();
   };
 
+  const historyEmpty =
+    closings.length === 0
+      ? "No cash drawer closings recorded yet."
+      : visibleClosings.length === 0
+        ? "No closings in this date range"
+        : null;
+
   return (
-    <div className="space-y-6">
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-4">
       {/* Top Banner & Date Controls */}
-      <div className="p-4 rounded-2xl border border-border bg-card shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0">
-            <Lock className="w-5 h-5" />
+      <div className="flex shrink-0 flex-col gap-3 rounded-2xl border border-[var(--border-primary)] bg-[var(--bg-card)] p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary/10 text-primary">
+            <Lock className="h-5 w-5" />
           </div>
-          <div>
+          <div className="min-w-0">
             <h3 className="text-sm font-bold text-foreground">
               Cash Counter Closing Session
             </h3>
-            <p className="text-xs text-muted-foreground">
-              Cashier: <span className="text-foreground font-semibold">{userName}</span> • Role: {userRole}
+            <p className="truncate text-xs text-muted-foreground">
+              Cashier: <span className="font-semibold text-foreground">{userName}</span> • Role: {userRole}
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex max-w-full flex-wrap items-center gap-3">
           <div className="flex items-center gap-1.5 text-xs">
             <label className="font-semibold text-muted-foreground">Date:</label>
             <input
               type="date"
               value={selectedDate}
               onChange={(e) => handleDateChange(e.target.value)}
-              className="px-2.5 py-1.5 rounded-lg border border-input bg-background font-mono text-xs focus:outline-none focus:ring-1 focus:ring-primary"
+              className="rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs focus:outline-none focus:ring-1 focus:ring-primary"
             />
           </div>
 
@@ -228,8 +228,8 @@ export function CashClosingClient({
             <label className="font-semibold text-muted-foreground">Shift:</label>
             <select
               value={shift}
-              onChange={(e) => setShift(e.target.value as any)}
-              className="px-2.5 py-1.5 rounded-lg border border-input bg-background text-xs focus:outline-none focus:ring-1 focus:ring-primary"
+              onChange={(e) => setShift(e.target.value as "FULL_DAY" | "MORNING" | "EVENING")}
+              className="rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
             >
               <option value="FULL_DAY">Full Day</option>
               <option value="MORNING">Morning Shift</option>
@@ -240,31 +240,32 @@ export function CashClosingClient({
       </div>
 
       {error && (
-        <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-500 text-xs">
+        <div className="shrink-0 rounded-xl border border-rose-500/20 bg-rose-500/10 p-3 text-xs text-rose-500">
           {error}
         </div>
       )}
 
       {success && (
-        <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-500 text-xs flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4" />
+        <div className="flex shrink-0 items-center gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-3 text-xs text-emerald-500">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
           {success}
         </div>
       )}
 
-      {/* Main Reconciliation Workspace: 2-Column Grid */}
-      <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left Column: Drawer Summary & Expected Cash (5 Cols) */}
-        <div className="lg:col-span-5 space-y-4">
-          <div className="p-5 rounded-2xl border border-border bg-card shadow-sm space-y-4">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
-              <span>SYSTEM CASH AUDIT</span>
-              <Calculator className="w-4 h-4 text-primary" />
+      {/* Compact reconciliation workspace — dense like Stock Master KPIs, not a tall note table */}
+      <form
+        onSubmit={handleSubmit}
+        className="grid min-w-0 shrink-0 grid-cols-1 gap-4 lg:grid-cols-12 lg:items-stretch"
+      >
+        <div className="min-w-0 lg:col-span-5">
+          <div className="flex h-full flex-col gap-3 rounded-2xl border border-[var(--border-primary)] bg-[var(--bg-card)] p-4 shadow-sm">
+            <h4 className="flex items-center justify-between gap-2 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+              <span>System cash audit</span>
+              <Calculator className="h-4 w-4 shrink-0 text-primary" />
             </h4>
 
-            {/* Opening Balance */}
             <div>
-              <label className="block text-xs font-semibold text-foreground mb-1">
+              <label className="mb-1 block text-xs font-semibold text-foreground">
                 Opening Cash in Drawer (₹)
               </label>
               <input
@@ -273,64 +274,75 @@ export function CashClosingClient({
                 required
                 value={openingBalance}
                 onChange={(e) => setOpeningBalance(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-input bg-background font-mono text-sm font-semibold focus:outline-none focus:ring-1 focus:ring-primary"
+                className="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-sm font-semibold focus:outline-none focus:ring-1 focus:ring-primary"
               />
-              <span className="text-[11px] text-muted-foreground mt-0.5 block">
+              <span className="mt-0.5 block text-[11px] text-muted-foreground">
                 Carried forward from last counter closing
               </span>
             </div>
 
-            {/* Inflows & Outflows */}
-            <div className="space-y-2 pt-2 border-t border-border text-xs">
-              <div className="flex items-center justify-between p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20">
-                <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400">
-                  <ArrowDownLeft className="w-4 h-4" />
-                  <div>
+            <div className="space-y-2 border-t border-border pt-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-2.5">
+                <div className="flex min-w-0 items-center gap-2 text-emerald-600 dark:text-emerald-400">
+                  <ArrowDownLeft className="h-4 w-4 shrink-0" />
+                  <div className="min-w-0">
                     <div className="font-semibold">Cash Receipts Inflow</div>
                     <div className="text-[10px] opacity-80">
                       {summary.paymentReceiptsCount} payment(s), {summary.cashSalesCount} counter cash sale(s)
                     </div>
                   </div>
                 </div>
-                <div className="font-mono font-bold text-emerald-600 dark:text-emerald-400 text-sm">
-                  + ₹{parseFloat(summary.totalCashReceived).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                <div className="shrink-0 font-mono text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                  + ₹{formatInr(parseFloat(summary.totalCashReceived) || 0)}
                 </div>
               </div>
 
-              <div className="flex items-center justify-between p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20">
-                <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400">
-                  <ArrowUpRight className="w-4 h-4" />
-                  <div>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/20 bg-amber-500/10 p-2.5">
+                <div className="flex min-w-0 items-center gap-2 text-amber-600 dark:text-amber-400">
+                  <ArrowUpRight className="h-4 w-4 shrink-0" />
+                  <div className="min-w-0">
                     <div className="font-semibold">Cash Paid Outflow</div>
                     <div className="text-[10px] opacity-80">
                       {summary.paymentDisbursementsCount} disbursal(s), {summary.cashPurchasesCount} purchase(s)
                     </div>
                   </div>
                 </div>
-                <div className="font-mono font-bold text-amber-600 dark:text-amber-400 text-sm">
-                  - ₹{parseFloat(summary.totalCashPaid).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                <div className="shrink-0 font-mono text-sm font-bold text-amber-600 dark:text-amber-400">
+                  − ₹{formatInr(parseFloat(summary.totalCashPaid) || 0)}
                 </div>
               </div>
             </div>
 
-            {/* Expected Result */}
-            <div className="p-3.5 rounded-xl bg-muted/50 border border-border flex items-center justify-between">
-              <div>
-                <span className="text-xs font-semibold text-muted-foreground block">
-                  SYSTEM EXPECTED CASH
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/50 p-3">
+              <div className="min-w-0">
+                <span className="block text-xs font-semibold text-muted-foreground">
+                  System expected cash
                 </span>
                 <span className="text-[10px] text-muted-foreground">
                   (Opening + Inflow − Outflow)
                 </span>
               </div>
-              <div className="text-xl font-extrabold font-mono text-foreground">
-                ₹{calculations.expected.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              <div
+                className={`shrink-0 font-mono text-xl font-extrabold ${
+                  calculations.expectedNegative ? "text-amber-600 dark:text-amber-400" : "text-foreground"
+                }`}
+              >
+                ₹{formatInr(calculations.expected)}
               </div>
             </div>
 
-            {/* Closing Notes */}
-            <div>
-              <label className="block text-xs font-semibold text-foreground mb-1">
+            {calculations.expectedNegative && (
+              <div className="flex items-start gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 p-2.5 text-[11px] text-amber-700 dark:text-amber-300">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>
+                  Expected is negative because cash paid exceeds opening + receipts. Confirm the opening
+                  float and today&apos;s cash payments before closing.
+                </span>
+              </div>
+            )}
+
+            <div className="mt-auto">
+              <label className="mb-1 block text-xs font-semibold text-foreground">
                 Closing Remarks / Audit Notes
               </label>
               <textarea
@@ -338,19 +350,18 @@ export function CashClosingClient({
                 placeholder="e.g. End of day balance verified, night deposit deposited into main safe"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-input bg-background text-xs focus:outline-none focus:ring-1 focus:ring-primary"
+                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
               />
             </div>
           </div>
         </div>
 
-        {/* Right Column: Physical Note Count Sheet (7 Cols) */}
-        <div className="lg:col-span-7 space-y-4">
-          <div className="p-5 rounded-2xl border border-border bg-card shadow-sm space-y-4">
-            <div className="flex items-center justify-between">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
-                <Wallet className="w-4 h-4 text-emerald-500" />
-                <span>PHYSICAL CURRENCY COUNT (INR NOTE BREAKDOWN)</span>
+        <div className="min-w-0 lg:col-span-7">
+          <div className="flex h-full flex-col gap-3 rounded-2xl border border-[var(--border-primary)] bg-[var(--bg-card)] p-4 shadow-sm">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <h4 className="flex min-w-0 items-center gap-2 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                <Wallet className="h-4 w-4 shrink-0 text-emerald-500" />
+                <span className="min-w-0 leading-snug">Physical currency count</span>
               </h4>
               <button
                 type="button"
@@ -368,198 +379,176 @@ export function CashClosingClient({
                     coins: 0,
                   })
                 }
-                className="text-[11px] text-muted-foreground hover:text-foreground underline cursor-pointer"
+                className="shrink-0 cursor-pointer text-[11px] text-muted-foreground underline hover:text-foreground"
               >
                 Clear Count
               </button>
             </div>
 
-            {/* Denomination Notes Table */}
-            <div className="rounded-xl border border-border overflow-hidden">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-muted/50 border-b border-border text-muted-foreground font-semibold">
-                  <tr>
-                    <th className="py-2 px-3">Note Denomination</th>
-                    <th className="py-2 px-3 text-center">Physical Piece Count</th>
-                    <th className="py-2 px-3 text-right">Subtotal (₹)</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/60">
-                  {NOTE_DENOMINATIONS.map((d) => {
-                    const count = counts[d.toString()] || 0;
-                    const subtotal = count * d;
-                    return (
-                      <tr key={d} className="hover:bg-muted/20">
-                        <td className="py-2 px-3 font-semibold text-foreground">
-                          ₹{d} Notes
-                        </td>
-                        <td className="py-1 px-3 text-center">
-                          <input
-                            type="number"
-                            min="0"
-                            value={count || ""}
-                            placeholder="0"
-                            onChange={(e) => handleCountChange(d.toString(), e.target.value)}
-                            className="w-24 px-2.5 py-1 text-center font-mono font-bold rounded-lg border border-input bg-background focus:outline-none focus:ring-1 focus:ring-primary"
-                          />
-                        </td>
-                        <td className="py-2 px-3 text-right font-mono font-medium text-foreground">
-                          ₹{subtotal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {/* Loose Coins Row */}
-                  <tr className="hover:bg-muted/20 bg-muted/10">
-                    <td className="py-2 px-3 font-semibold text-foreground">
-                      Loose Coins / Change
-                    </td>
-                    <td className="py-1 px-3 text-center">
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={counts.coins || ""}
-                        placeholder="0.00"
-                        onChange={(e) => handleCountChange("coins", e.target.value)}
-                        className="w-24 px-2.5 py-1 text-center font-mono font-bold rounded-lg border border-input bg-background focus:outline-none focus:ring-1 focus:ring-primary"
-                      />
-                    </td>
-                    <td className="py-2 px-3 text-right font-mono font-medium text-foreground">
-                      ₹{(counts.coins || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+            {/* Dense denomination grid (same notes as before — shorter than a 10-row table) */}
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
+              {NOTE_DENOMINATIONS.map((d) => {
+                const count = counts[d.toString()] || 0;
+                const subtotal = count * d;
+                return (
+                  <label
+                    key={d}
+                    className="flex flex-col gap-1 rounded-xl border border-border bg-muted/20 p-2"
+                  >
+                    <span className="text-[10px] font-semibold text-muted-foreground">₹{d}</span>
+                    <input
+                      type="number"
+                      min="0"
+                      value={count || ""}
+                      placeholder="0"
+                      onChange={(e) => handleCountChange(d.toString(), e.target.value)}
+                      className="w-full rounded-lg border border-input bg-background px-2 py-1.5 text-center font-mono text-xs font-bold focus:outline-none focus:ring-1 focus:ring-primary"
+                    />
+                    <span className="truncate text-right font-mono text-[10px] text-muted-foreground">
+                      ₹{formatInr(subtotal)}
+                    </span>
+                  </label>
+                );
+              })}
+              <label className="flex flex-col gap-1 rounded-xl border border-border bg-muted/30 p-2 sm:col-span-1">
+                <span className="text-[10px] font-semibold text-muted-foreground">Coins</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={counts.coins || ""}
+                  placeholder="0.00"
+                  onChange={(e) => handleCountChange("coins", e.target.value)}
+                  className="w-full rounded-lg border border-input bg-background px-2 py-1.5 text-center font-mono text-xs font-bold focus:outline-none focus:ring-1 focus:ring-primary"
+                />
+                <span className="truncate text-right font-mono text-[10px] text-muted-foreground">
+                  ₹{formatInr(counts.coins || 0)}
+                </span>
+              </label>
             </div>
 
-            {/* Variance & Status Box */}
-            <div className="p-4 rounded-xl border border-border bg-muted/30 space-y-3">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-muted-foreground">TOTAL PHYSICAL COUNT:</span>
-                <span className="text-lg font-mono font-bold text-foreground">
-                  ₹{calculations.physical.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            <div className="mt-auto space-y-2 rounded-xl border border-border bg-muted/30 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-muted-foreground">Total physical count</span>
+                <span className="font-mono text-lg font-bold text-foreground">
+                  ₹{formatInr(calculations.physical)}
                 </span>
               </div>
 
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-muted-foreground">EXPECTED CASH IN DRAWER:</span>
-                <span className="font-mono text-muted-foreground">
-                  ₹{calculations.expected.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-muted-foreground">Expected cash in drawer</span>
+                <span
+                  className={`font-mono ${
+                    calculations.expectedNegative
+                      ? "font-semibold text-amber-600 dark:text-amber-400"
+                      : "text-muted-foreground"
+                  }`}
+                >
+                  ₹{formatInr(calculations.expected)}
                 </span>
               </div>
 
-              {/* Difference Banner */}
               <div
-                className={`p-3 rounded-xl border flex items-center justify-between text-xs font-semibold ${
+                className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border p-2.5 text-xs font-semibold ${
                   calculations.status === "BALANCED"
-                    ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-500"
+                    ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-500"
                     : calculations.status === "EXCESS"
-                    ? "bg-sky-500/10 border-sky-500/20 text-sky-500"
-                    : "bg-rose-500/10 border-rose-500/20 text-rose-500"
+                    ? "border-sky-500/20 bg-sky-500/10 text-sky-500"
+                    : "border-rose-500/20 bg-rose-500/10 text-rose-500"
                 }`}
               >
-                <div className="flex items-center gap-2">
+                <div className="flex min-w-0 items-center gap-2">
                   {calculations.status === "BALANCED" ? (
-                    <CheckCircle2 className="w-4 h-4" />
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
                   ) : (
-                    <AlertTriangle className="w-4 h-4" />
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
                   )}
-                  <span>
-                    DRAWER STATUS: {calculations.status}
+                  <span className="whitespace-nowrap">
+                    Drawer status: {calculations.status}
                   </span>
                 </div>
-                <div className="font-mono font-bold text-sm">
-                  {calculations.diff >= 0 ? "+" : ""}₹{calculations.diff.toFixed(2)}
+                <div className="shrink-0 font-mono text-sm font-bold">
+                  {calculations.diff >= 0 ? "+" : "−"}₹{formatInr(Math.abs(calculations.diff))}
                 </div>
               </div>
             </div>
 
-            {/* Close Button */}
-            <div className="flex items-center justify-end gap-3 pt-2">
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full py-2.5 px-4 rounded-xl bg-primary text-primary-foreground text-xs font-bold hover:bg-primary/90 transition-colors shadow-sm cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
-              >
-                <Lock className="w-4 h-4" />
-                {loading ? "Recording Closing..." : "Confirm & Close Drawer"}
-              </button>
-            </div>
+            <button
+              type="submit"
+              disabled={loading}
+              className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-xs font-bold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 disabled:opacity-50"
+            >
+              <Lock className="h-4 w-4 shrink-0" />
+              {loading ? "Recording Closing..." : "Confirm & Close Drawer"}
+            </button>
           </div>
         </div>
       </form>
 
-      {/* History Log Table */}
-      <div className="rounded-2xl border border-border bg-card overflow-hidden shadow-sm">
-        <div className="px-5 py-4 border-b border-border bg-muted/30 flex flex-wrap items-center justify-between gap-3">
-          <h4 className="text-xs font-bold text-foreground flex items-center gap-2 uppercase tracking-wider">
-            <History className="w-4 h-4 text-primary" />
-            Previous Cash Counter Closings
+      {/* History fills leftover viewport (Stock Master–style register area) */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[var(--border-primary)] bg-[var(--bg-card)] shadow-sm">
+        <div className="flex shrink-0 flex-col gap-3 border-b border-border bg-muted/30 px-5 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <h4 className="flex min-w-0 items-center gap-2 text-xs font-bold uppercase tracking-wider text-foreground">
+            <History className="h-4 w-4 shrink-0 text-primary" />
+            <span className="min-w-0">Previous cash counter closings</span>
           </h4>
-          <DateFilterBar />
-          <span className="text-xs text-muted-foreground">
-            {visibleClosings.length} of {closings.length} session(s)
-          </span>
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3">
+            <DateFilterBar className="min-w-0 shrink" />
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {visibleClosings.length} of {closings.length} session(s)
+            </span>
+          </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left">
-            <thead className="bg-muted/40 border-b border-border text-muted-foreground uppercase tracking-wider font-semibold">
-              <tr>
-                <th className="py-3 px-4">Closing Date</th>
-                <th className="py-3 px-4">Shift</th>
-                <th className="py-3 px-4 text-right">Opening (₹)</th>
-                <th className="py-3 px-4 text-right">Inflow (₹)</th>
-                <th className="py-3 px-4 text-right">Outflow (₹)</th>
-                <th className="py-3 px-4 text-right">Expected (₹)</th>
-                <th className="py-3 px-4 text-right">Physical (₹)</th>
-                <th className="py-3 px-4 text-right">Variance (₹)</th>
-                <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4">Closed By</th>
-                <th className="py-3 px-4 text-right">Notes</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/60">
-              {closings.length === 0 ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+          {historyEmpty ? (
+            <div className="m-auto px-4 py-8 text-center text-xs text-muted-foreground">
+              {historyEmpty}
+            </div>
+          ) : (
+            <table className="w-full text-left text-xs whitespace-nowrap">
+              <thead className="sticky top-0 z-10 border-b border-border bg-[var(--bg-table-head)] text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                 <tr>
-                  <td colSpan={11} className="py-10 text-center text-muted-foreground">
-                    No cash drawer closings recorded yet.
-                  </td>
+                  <th className="bg-[var(--bg-table-head)] px-4 py-3">Closing Date</th>
+                  <th className="bg-[var(--bg-table-head)] px-4 py-3">Shift</th>
+                  <th className="bg-[var(--bg-table-head)] px-4 py-3 text-right">Opening (₹)</th>
+                  <th className="bg-[var(--bg-table-head)] px-4 py-3 text-right">Inflow (₹)</th>
+                  <th className="bg-[var(--bg-table-head)] px-4 py-3 text-right">Outflow (₹)</th>
+                  <th className="bg-[var(--bg-table-head)] px-4 py-3 text-right">Expected (₹)</th>
+                  <th className="bg-[var(--bg-table-head)] px-4 py-3 text-right">Physical (₹)</th>
+                  <th className="bg-[var(--bg-table-head)] px-4 py-3 text-right">Variance (₹)</th>
+                  <th className="bg-[var(--bg-table-head)] px-4 py-3">Status</th>
+                  <th className="bg-[var(--bg-table-head)] px-4 py-3">Closed By</th>
+                  <th className="bg-[var(--bg-table-head)] px-4 py-3 text-right">Notes</th>
                 </tr>
-              ) : visibleClosings.length === 0 ? (
-                <tr>
-                  <td colSpan={11} className="py-8 text-center text-muted-foreground">
-                    No closings in this date range
-                  </td>
-                </tr>
-              ) : (
-                visibleClosings.map((c) => (
+              </thead>
+              <tbody className="divide-y divide-border/60">
+                {visibleClosings.map((c) => (
                   <tr key={c.id} className="hover:bg-muted/20">
-                    <td className="py-3 px-4 font-mono font-medium text-foreground">
+                    <td className="px-4 py-3 font-mono font-medium text-foreground">
                       {c.closingDate}
                     </td>
-                    <td className="py-3 px-4">
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-muted text-foreground border border-border">
+                    <td className="px-4 py-3">
+                      <span className="rounded-full border border-border bg-muted px-2 py-0.5 text-[10px] font-semibold text-foreground">
                         {c.shift}
                       </span>
                     </td>
-                    <td className="py-3 px-4 text-right font-mono text-muted-foreground">
-                      ₹{parseFloat(c.openingBalance).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                    <td className="px-4 py-3 text-right font-mono text-muted-foreground">
+                      ₹{formatInr(parseFloat(c.openingBalance) || 0)}
                     </td>
-                    <td className="py-3 px-4 text-right font-mono text-emerald-500 font-medium">
-                      +₹{parseFloat(c.totalCashReceived).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                    <td className="px-4 py-3 text-right font-mono font-medium text-emerald-500">
+                      +₹{formatInr(parseFloat(c.totalCashReceived) || 0)}
                     </td>
-                    <td className="py-3 px-4 text-right font-mono text-amber-500 font-medium">
-                      -₹{parseFloat(c.totalCashPaid).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                    <td className="px-4 py-3 text-right font-mono font-medium text-amber-500">
+                      −₹{formatInr(parseFloat(c.totalCashPaid) || 0)}
                     </td>
-                    <td className="py-3 px-4 text-right font-mono font-medium text-foreground">
-                      ₹{parseFloat(c.expectedBalance).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                    <td className="px-4 py-3 text-right font-mono font-medium text-foreground">
+                      ₹{formatInr(parseFloat(c.expectedBalance) || 0)}
                     </td>
-                    <td className="py-3 px-4 text-right font-mono font-bold text-foreground">
-                      ₹{parseFloat(c.physicalBalance).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                    <td className="px-4 py-3 text-right font-mono font-bold text-foreground">
+                      ₹{formatInr(parseFloat(c.physicalBalance) || 0)}
                     </td>
-                    <td className="py-3 px-4 text-right font-mono font-bold">
+                    <td className="px-4 py-3 text-right font-mono font-bold">
                       <span
                         className={
                           parseFloat(c.difference) === 0
@@ -569,34 +558,34 @@ export function CashClosingClient({
                             : "text-rose-500"
                         }
                       >
-                        {parseFloat(c.difference) >= 0 ? "+" : ""}
-                        ₹{parseFloat(c.difference).toFixed(2)}
+                        {parseFloat(c.difference) >= 0 ? "+" : "−"}
+                        ₹{formatInr(Math.abs(parseFloat(c.difference) || 0))}
                       </span>
                     </td>
-                    <td className="py-3 px-4">
+                    <td className="px-4 py-3">
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
                           c.status === "BALANCED"
-                            ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/20"
+                            ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-500"
                             : c.status === "EXCESS"
-                            ? "bg-sky-500/10 text-sky-500 border-sky-500/20"
-                            : "bg-rose-500/10 text-rose-500 border-rose-500/20"
+                            ? "border-sky-500/20 bg-sky-500/10 text-sky-500"
+                            : "border-rose-500/20 bg-rose-500/10 text-rose-500"
                         }`}
                       >
                         {c.status}
                       </span>
                     </td>
-                    <td className="py-3 px-4 text-muted-foreground">
+                    <td className="px-4 py-3 text-muted-foreground">
                       {c.closedBy?.name || "System"}
                     </td>
-                    <td className="py-3 px-4 text-right text-muted-foreground max-w-xs truncate">
+                    <td className="max-w-[12rem] truncate px-4 py-3 text-right text-muted-foreground">
                       {c.notes || "—"}
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                ))}
+              </tbody>
+            </table>
+          )}
         </div>
       </div>
     </div>

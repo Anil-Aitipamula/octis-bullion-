@@ -28,6 +28,9 @@ import { TxnDatePicker } from "@/frontend/components/ui/txn-date-picker";
 import { defaultPurityId, type PurityRow } from "@/shared/purity/match";
 import { suggestVoucherNumberAction } from "@/backend/actions/voucher-actions";
 import { VOUCHER_PREFIX } from "@/shared/voucher/prefixes";
+import { PartyCustomerSelectRow } from "@/frontend/components/parties/party-customer-select-row";
+import { InvoicePrintDialog } from "@/frontend/components/invoices/invoice-print-dialog";
+import { mapExchangeToTaxInvoice, type TaxInvoiceBillData } from "@/shared/print/tax-invoice";
 
 type Mode = "EXCHANGE" | "PURCHASE" | "SELL";
 
@@ -36,6 +39,7 @@ interface Party {
   name: string;
   phone?: string | null;
   serialNumber?: string | null;
+  alias?: string | null;
 }
 
 interface PurityOption {
@@ -178,20 +182,24 @@ function sumField(rows: ItemRow[], field: "grossWeight" | "fineWeight") {
 
 export function ExchangesClient({
   role,
+  customers,
   parties,
   metals,
   bankAccounts,
   entries,
 }: {
   role: string;
+  customers: Party[];
   parties: Party[];
   metals: MetalOption[];
   bankAccounts: BankAccountOption[];
   entries: ExchangeRow[];
 }) {
+  const allParties = [...customers, ...parties];
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState("");
+  const [printInvoice, setPrintInvoice] = useState<TaxInvoiceBillData | null>(null);
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState("");
   const [status, setStatus] = useState<"DRAFT" | "POSTED" | "CANCELLED" | "">("");
@@ -335,6 +343,34 @@ export function ExchangesClient({
     setPosition(null);
     setError("");
     setOpen(true);
+  }
+
+  function printExchangeInvoice(entry: ExchangeRow) {
+    setPrintInvoice(
+      mapExchangeToTaxInvoice({
+        voucherNumber: entry.voucherNumber,
+        date: entry.date,
+        partyName: entry.partyName,
+        contactNumber: entry.contactNumber,
+        metalName: entry.metalName,
+        paymentMode: entry.paymentMode,
+        mode: entry.mode,
+        grossWeight: entry.grossWeight,
+        fineWeight: entry.fineWeight,
+        targetFineWeight: entry.targetFineWeight,
+        purchaseReceipt: entry.purchaseReceipt,
+        sellReceipt: entry.sellReceipt,
+        items: entry.items.map((item) => ({
+          itemName: item.itemName,
+          itemCode: item.itemCode,
+          grossWeight: item.grossWeight,
+          fineWeight: item.fineWeight,
+          touch: item.touch,
+          actualTouch: item.actualTouch,
+          metalValue: item.metalValue,
+        })),
+      }),
+    );
   }
 
   function loadEntry(entry: ExchangeRow) {
@@ -721,37 +757,29 @@ export function ExchangesClient({
                     </button>
                   ))}
                 </div>
-                <label>
-                  <span className={labelClass} style={labelStyle}>
-                    Party
-                  </span>
-                  <select
-                    disabled={locked}
-                    value={counterpartyId}
-                    onChange={(event) => {
-                      const id = event.target.value;
-                      setCounterpartyId(id);
-                      const party = parties.find((row) => row.id === id);
-                      if (party) {
-                        setPartyName(party.name);
-                        setContactNumber(party.phone || "");
-                        void loadBalance(id);
-                      } else {
-                        setPartyName("");
-                        setContactNumber("");
-                        setPosition(null);
-                      }
-                    }}
-                    className={fieldSm}
-                  >
-                    <option value="">Select a party...</option>
-                    {parties.map((party) => (
-                      <option key={party.id} value={party.id}>
-                        {party.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <PartyCustomerSelectRow
+                  customers={customers}
+                  parties={parties}
+                  value={counterpartyId}
+                  disabled={locked}
+                  returnTo="/exchanges"
+                  fieldClassName={fieldSm}
+                  labelClassName={labelClass}
+                  labelStyle={labelStyle}
+                  onChange={(id, row) => {
+                    setCounterpartyId(id);
+                    const party = row || allParties.find((entry) => entry.id === id);
+                    if (party) {
+                      setPartyName(party.name);
+                      setContactNumber(party.phone || "");
+                      void loadBalance(id);
+                    } else {
+                      setPartyName("");
+                      setContactNumber("");
+                      setPosition(null);
+                    }
+                  }}
+                />
               </div>
 
               <div
@@ -1471,6 +1499,17 @@ export function ExchangesClient({
                       </span>
                     </td>
                     <td className="px-3 py-2 text-right whitespace-nowrap space-x-2">
+                      {entry.status !== "CANCELLED" && (
+                        <button
+                          type="button"
+                          className="inline-flex items-center gap-0.5 font-semibold text-[var(--brown)]"
+                          onClick={() => printExchangeInvoice(entry)}
+                          title="Print exchange invoice"
+                        >
+                          <FileText className="h-3.5 w-3.5" />
+                          Invoice
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="font-semibold text-[var(--gs-primary)]"
@@ -1579,6 +1618,15 @@ export function ExchangesClient({
             </div>
           </div>
         </div>
+      )}
+
+      {printInvoice && (
+        <InvoicePrintDialog
+          open
+          bill={printInvoice}
+          autoPrint
+          onClose={() => setPrintInvoice(null)}
+        />
       )}
     </div>
   );
