@@ -293,15 +293,20 @@ export function PaymentsClient({
         const priorPaid = new Decimal(
           linkedSale?.amountPaid || linkedPurchase?.amountPaid || 0,
         );
-        const thisPaid = new Decimal((res.data as PaymentItem).amount || amountNum || 0);
+        const created = res.data as unknown as PaymentItem;
+        const thisPaid = new Decimal(created.amount || amountNum || 0);
         const printSettlement = invoiceTotal
           ? invoicePrintSettlement({
               invoiceTotal,
               amountPaid: priorPaid.plus(thisPaid).toFixed(2),
             })
           : null;
-        const slip = {
-          ...(res.data as PaymentItem),
+        const slip: PaymentItem & {
+          invoiceTotalAmount?: string;
+          invoiceAmountPaid?: string;
+          invoiceBalanceDue?: string;
+        } = {
+          ...created,
           sale: linkedSale
             ? {
                 id: linkedSale.id,
@@ -309,7 +314,7 @@ export function PaymentsClient({
                 totalAmount: linkedSale.totalAmount,
                 weightGrams: linkedSale.weightGrams,
               }
-            : (res.data as PaymentItem).sale,
+            : created.sale,
           purchase: linkedPurchase
             ? {
                 id: linkedPurchase.id,
@@ -317,7 +322,7 @@ export function PaymentsClient({
                 totalAmount: linkedPurchase.totalAmount,
                 weightGrams: linkedPurchase.weightGrams,
               }
-            : (res.data as PaymentItem).purchase,
+            : created.purchase,
           ...(printSettlement || {}),
         };
         setPayments([slip, ...payments]);
@@ -325,7 +330,7 @@ export function PaymentsClient({
         setShowCreateModal(false);
         resetForm();
         setAutoPrintSlip(true);
-        setSelectedSlip(slip as PaymentItem);
+        setSelectedSlip(slip);
         router.refresh();
       } else {
         setErrorMsg(res.error || "Failed to create payment");
@@ -1221,7 +1226,7 @@ export function PaymentsClient({
                       invoiceTotal,
                       amountPaid: amountPaid ?? selectedSlip.amount,
                     })
-                  : {};
+                  : null;
               const fromCreate = selectedSlip as PaymentItem & {
                 invoiceTotalAmount?: string;
                 invoiceAmountPaid?: string;
@@ -1236,11 +1241,11 @@ export function PaymentsClient({
                   linkedPurchase?.weightGrams ||
                   null,
                 invoiceTotalAmount:
-                  fromCreate.invoiceTotalAmount ?? settlement.invoiceTotalAmount ?? null,
+                  fromCreate.invoiceTotalAmount ?? settlement?.invoiceTotalAmount ?? null,
                 invoiceAmountPaid:
-                  fromCreate.invoiceAmountPaid ?? settlement.invoiceAmountPaid ?? null,
+                  fromCreate.invoiceAmountPaid ?? settlement?.invoiceAmountPaid ?? null,
                 invoiceBalanceDue:
-                  fromCreate.invoiceBalanceDue ?? settlement.invoiceBalanceDue ?? null,
+                  fromCreate.invoiceBalanceDue ?? settlement?.invoiceBalanceDue ?? null,
               };
             })(),
           ]}

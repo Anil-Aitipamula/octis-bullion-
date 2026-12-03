@@ -196,13 +196,25 @@ export function PurchasesClient({
       status: "POSTED",
       limit: 50,
     });
-    const payload = res.success
-      ? (res.data as { payments?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>)
-      : [];
-    const rows = Array.isArray(payload)
-      ? payload
-      : Array.isArray(payload?.payments)
-        ? payload.payments
+    type PaymentListRow = {
+      id?: unknown;
+      paymentNumber?: unknown;
+      type?: unknown;
+      partyName?: unknown;
+      date?: unknown;
+      amount?: unknown;
+      paymentMode?: unknown;
+      referenceNumber?: unknown;
+      notes?: unknown;
+      status?: unknown;
+    };
+    const payload = res.success ? (res.data as unknown) : null;
+    const rows: PaymentListRow[] = Array.isArray(payload)
+      ? (payload as PaymentListRow[])
+      : payload &&
+          typeof payload === "object" &&
+          Array.isArray((payload as { payments?: unknown }).payments)
+        ? ((payload as { payments: PaymentListRow[] }).payments)
         : [];
     let cash = new Decimal(0);
     let bank = new Decimal(0);

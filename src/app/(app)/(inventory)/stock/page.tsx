@@ -14,13 +14,44 @@ export const maxDuration = 60;
 export default async function StockPage() {
   const user = await requireUser();
 
+  let loadError: { message: string; detail: string } | null = null;
+  let serializedPositions: Array<{
+    metalId: string;
+    metalCode: string;
+    metalName: string;
+    purityId: string;
+    purityLabel: string;
+    fineness: string;
+    openingWeightGrams: string;
+    purchasedWeightGrams: string;
+    soldWeightGrams: string;
+    adjustmentIncreaseGrams: string;
+    adjustmentDecreaseGrams: string;
+    exchangeReceiptGrams: string;
+    exchangeIssueGrams: string;
+    refineInGrams: string;
+    refineOutGrams: string;
+    currentWeightGrams: string;
+    averagePurchaseRate: string;
+    totalPurchaseValue: string;
+    averageSellingRate: string;
+    totalSalesValue: string;
+    hasOpeningStock: boolean;
+  }> = [];
+  let serializedMetals: Array<{
+    id: string;
+    name: string;
+    code: string;
+    purities: Array<{ id: string; label: string; fineness: string; isActive: boolean }>;
+  }> = [];
+
   try {
     const [positions, metals] = await Promise.all([
       getDetailedStockPositions(),
       getAllMetals(true),
     ]);
 
-    const serializedPositions = positions.map((p) => ({
+    serializedPositions = positions.map((p) => ({
       metalId: p.metalId,
       metalCode: p.metalCode,
       metalName: p.metalName,
@@ -44,7 +75,7 @@ export default async function StockPage() {
       hasOpeningStock: p.hasOpeningStock,
     }));
 
-    const serializedMetals = metals.map((m) => ({
+    serializedMetals = metals.map((m) => ({
       id: m.id,
       name: m.name,
       code: m.code,
@@ -55,33 +86,23 @@ export default async function StockPage() {
         isActive: p.isActive,
       })),
     }));
-
-    return (
-      <div className="space-y-6">
-        <PageHeader
-          title="Stock Master"
-          subtitle="Metal and purity buckets. Available weight is the signed total of the stock movements."
-        />
-        <StockClient
-          initialPositions={serializedPositions}
-          metals={serializedMetals}
-          userRole={user.role}
-          variant="master"
-        />
-      </div>
-    );
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    const detail =
-      error && typeof error === "object" && "parent" in error
-        ? String((error as { parent?: { message?: string } }).parent?.message || "")
-        : "";
+    loadError = {
+      message: error instanceof Error ? error.message : String(error),
+      detail:
+        error && typeof error === "object" && "parent" in error
+          ? String((error as { parent?: { message?: string } }).parent?.message || "")
+          : "",
+    };
+  }
+
+  if (loadError) {
     return (
       <div className="space-y-4 rounded-xl border border-red-500/30 bg-red-500/5 p-6">
         <PageHeader title="Stock Master" subtitle="Could not load stock from the database" />
-        <p className="text-sm font-semibold text-red-700 dark:text-red-300">{message}</p>
-        {detail ? (
-          <pre className="overflow-auto rounded-lg bg-black/40 p-3 text-xs text-red-200">{detail}</pre>
+        <p className="text-sm font-semibold text-red-700 dark:text-red-300">{loadError.message}</p>
+        {loadError.detail ? (
+          <pre className="overflow-auto rounded-lg bg-black/40 p-3 text-xs text-red-200">{loadError.detail}</pre>
         ) : null}
         <p className="text-xs text-[var(--text-tertiary)]">
           Screenshot this message if it still fails after redeploy.
@@ -89,4 +110,19 @@ export default async function StockPage() {
       </div>
     );
   }
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Stock Master"
+        subtitle="Metal and purity buckets. Available weight is the signed total of the stock movements."
+      />
+      <StockClient
+        initialPositions={serializedPositions}
+        metals={serializedMetals}
+        userRole={user.role}
+        variant="master"
+      />
+    </div>
+  );
 }
