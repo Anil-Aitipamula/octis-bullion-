@@ -180,7 +180,6 @@ export function DenominationsClient({
   // Modals
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<DenominationItem | null>(null);
-  const [editPremium, setEditPremium] = useState("");
 
   // Add Form State
   const [addForm, setAddForm] = useState({
@@ -192,8 +191,20 @@ export function DenominationsClient({
     premiumAmount: "0",
   });
 
+  const [editForm, setEditForm] = useState({
+    metalId: "",
+    purityId: "",
+    type: "COIN" as "BAR" | "COIN",
+    name: "",
+    weightGrams: "",
+    premiumAmount: "0",
+    isActive: true,
+  });
+
   const addMetal = metals.find((m) => m.id === addForm.metalId);
+  const editMetal = metals.find((m) => m.id === editForm.metalId);
   const [addPurities, setAddPurities] = useState<PurityRow[]>(() => addMetal?.purities || []);
+  const [editPurities, setEditPurities] = useState<PurityRow[]>([]);
   useEffect(() => {
     const next = addMetal?.purities || [];
     setAddPurities(next);
@@ -204,6 +215,18 @@ export function DenominationsClient({
         : defaultPurityId(next, addMetal?.code),
     }));
   }, [addForm.metalId, addMetal]);
+
+  useEffect(() => {
+    if (!editingItem) return;
+    const next = editMetal?.purities || [];
+    setEditPurities(next);
+    setEditForm((prev) => ({
+      ...prev,
+      purityId: next.some((p) => p.id === prev.purityId)
+        ? prev.purityId
+        : defaultPurityId(next, editMetal?.code),
+    }));
+  }, [editForm.metalId, editMetal, editingItem]);
 
   // Handle Calculate
   const handleCalculate = async (e: React.FormEvent) => {
@@ -292,7 +315,22 @@ export function DenominationsClient({
     router.refresh();
   };
 
-  // Handle Edit Premium
+  const openEditModal = (d: DenominationItem) => {
+    const metal = metals.find((m) => m.id === d.metalId);
+    setEditPurities(metal?.purities || []);
+    setEditForm({
+      metalId: d.metalId,
+      purityId: d.purityId,
+      type: d.type,
+      name: d.name,
+      weightGrams: d.weightGrams,
+      premiumAmount: d.premiumAmount,
+      isActive: d.isActive,
+    });
+    setEditingItem(d);
+  };
+
+  // Handle full denomination edit
   const handleEditSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingItem) return;
@@ -301,12 +339,18 @@ export function DenominationsClient({
 
     const res = await updateDenominationAction({
       id: editingItem.id,
-      premiumAmount: editPremium,
+      metalId: editForm.metalId,
+      purityId: editForm.purityId,
+      type: editForm.type,
+      name: editForm.name,
+      weightGrams: editForm.weightGrams,
+      premiumAmount: editForm.premiumAmount,
+      isActive: editForm.isActive,
     });
 
     setLoading(false);
     if (!res.success) {
-      setError(res.error || "Failed to update premium");
+      setError(res.error || "Failed to update denomination");
       return;
     }
 
@@ -468,7 +512,6 @@ export function DenominationsClient({
                     required
                     value={calcWeight}
                     onChange={(e) => setCalcWeight(e.target.value)}
-                    placeholder="e.g. 118"
                     className="w-full px-3 py-2 rounded-lg border border-input bg-background text-xs font-mono font-bold focus:outline-none focus:ring-1 focus:ring-primary"
                   />
                 </div>
@@ -486,7 +529,6 @@ export function DenominationsClient({
                     required
                     value={calcBudget}
                     onChange={(e) => setCalcBudget(e.target.value)}
-                    placeholder="e.g. 500000"
                     className="w-full px-3 py-2 rounded-lg border border-input bg-background text-xs font-mono font-bold focus:outline-none focus:ring-1 focus:ring-primary text-emerald-500"
                   />
                 </div>
@@ -500,7 +542,6 @@ export function DenominationsClient({
                   required
                   value={calcRate}
                   onChange={(e) => setCalcRate(e.target.value)}
-                  placeholder="e.g. 7500"
                   className="w-full px-3 py-2 rounded-lg border border-input bg-background text-xs font-mono font-bold focus:outline-none focus:ring-1 focus:ring-primary text-foreground"
                 />
               </div>
@@ -738,7 +779,6 @@ export function DenominationsClient({
                   required
                   value={rbRate}
                   onChange={(e) => setRbRate(e.target.value)}
-                  placeholder="e.g. 7500"
                   className="w-full px-3 py-2 rounded-lg border border-input bg-background text-xs font-mono font-bold focus:outline-none focus:ring-1 focus:ring-primary text-foreground"
                 />
               </div>
@@ -909,7 +949,6 @@ export function DenominationsClient({
                 <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
                 <input
                   type="text"
-                  placeholder="Search denomination..."
                   value={catSearch}
                   onChange={(e) => setCatSearch(e.target.value)}
                   className="pl-8 pr-3 py-1.5 rounded-lg border border-input bg-background text-xs focus:outline-none focus:ring-1 focus:ring-primary w-48"
@@ -983,11 +1022,10 @@ export function DenominationsClient({
                         </td>
                         <td className="py-3 px-4 text-right">
                           <button
-                            onClick={() => {
-                              setEditingItem(d);
-                              setEditPremium(d.premiumAmount);
-                            }}
+                            type="button"
+                            onClick={() => openEditModal(d)}
                             className="p-1 rounded-md hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer"
+                            title="Edit denomination"
                           >
                             <Edit2 className="w-3.5 h-3.5" />
                           </button>
@@ -1019,7 +1057,6 @@ export function DenominationsClient({
                 <input
                   type="text"
                   required
-                  placeholder="e.g. 5g Lakshmi Gold Coin"
                   value={addForm.name}
                   onChange={(e) => setAddForm({ ...addForm, name: e.target.value })}
                   className="w-full px-3 py-2 rounded-lg border border-input bg-background"
@@ -1074,7 +1111,6 @@ export function DenominationsClient({
                     type="number"
                     step="0.001"
                     required
-                    placeholder="5.000"
                     value={addForm.weightGrams}
                     onChange={(e) => setAddForm({ ...addForm, weightGrams: e.target.value })}
                     className="w-full px-3 py-2 rounded-lg border border-input bg-background font-mono"
@@ -1086,7 +1122,6 @@ export function DenominationsClient({
                   <input
                     type="number"
                     step="0.01"
-                    placeholder="350"
                     value={addForm.premiumAmount}
                     onChange={(e) => setAddForm({ ...addForm, premiumAmount: e.target.value })}
                     className="w-full px-3 py-2 rounded-lg border border-input bg-background font-mono"
@@ -1115,28 +1150,107 @@ export function DenominationsClient({
         </div>
       )}
 
-      {/* Edit Premium Modal */}
+      {/* Edit Denomination Modal */}
       {editingItem && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fadeIn">
-          <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 shadow-2xl relative">
-            <h3 className="text-sm font-bold text-foreground mb-1">
-              Update Minting Premium: {editingItem.name}
+          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl relative">
+            <h3 className="text-base font-bold text-foreground mb-1">
+              Edit Denomination
             </h3>
-            <p className="text-xs text-muted-foreground mb-3">
-              Standard weight: {parseFloat(editingItem.weightGrams).toFixed(3)}g
+            <p className="text-xs text-muted-foreground mb-4">
+              Update name, metal, purity, type, weight, premium, and status
             </p>
 
-            <form onSubmit={handleEditSubmit} className="space-y-3 text-xs">
+            <form onSubmit={handleEditSubmit} className="space-y-4 text-xs">
               <div>
-                <label className="block font-semibold mb-1">Premium Amount (₹)</label>
+                <label className="block font-semibold mb-1">Denomination Name *</label>
                 <input
-                  type="number"
-                  step="0.01"
+                  type="text"
                   required
-                  value={editPremium}
-                  onChange={(e) => setEditPremium(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-input bg-background font-mono font-bold"
+                  value={editForm.name}
+                  onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-input bg-background"
                 />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">Metal</label>
+                  <select
+                    value={editForm.metalId}
+                    onChange={(e) => setEditForm({ ...editForm, metalId: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-input bg-background"
+                  >
+                    {metals.map((m) => (
+                      <option key={m.id} value={m.id}>{m.name}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold mb-1">Purity</label>
+                  <MetalPurityField
+                    metalId={editForm.metalId}
+                    metalCode={editMetal?.code}
+                    purities={editPurities}
+                    value={editForm.purityId}
+                    onChange={(id) => setEditForm({ ...editForm, purityId: id })}
+                    onPuritiesChange={setEditPurities}
+                    className="w-full px-3 py-2 rounded-lg border border-input bg-background"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">Type</label>
+                  <select
+                    value={editForm.type}
+                    onChange={(e) =>
+                      setEditForm({ ...editForm, type: e.target.value as "BAR" | "COIN" })
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-input bg-background"
+                  >
+                    <option value="COIN">COIN</option>
+                    <option value="BAR">BAR</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold mb-1">Weight (g) *</label>
+                  <input
+                    type="number"
+                    step="0.001"
+                    required
+                    value={editForm.weightGrams}
+                    onChange={(e) => setEditForm({ ...editForm, weightGrams: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-input bg-background font-mono"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold mb-1">Premium (₹)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={editForm.premiumAmount}
+                    onChange={(e) => setEditForm({ ...editForm, premiumAmount: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-input bg-background font-mono"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="inline-flex items-center gap-2 font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={editForm.isActive}
+                    onChange={(e) => setEditForm({ ...editForm, isActive: e.target.checked })}
+                    className="rounded border-input"
+                  />
+                  Active in catalogue
+                </label>
               </div>
 
               <div className="flex justify-end gap-2 pt-2 border-t border-border">
@@ -1152,7 +1266,7 @@ export function DenominationsClient({
                   disabled={loading}
                   className="px-3.5 py-1.5 rounded-lg bg-primary text-primary-foreground font-semibold"
                 >
-                  Save Premium
+                  Save Changes
                 </button>
               </div>
             </form>

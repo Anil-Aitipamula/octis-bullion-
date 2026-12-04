@@ -20,7 +20,11 @@ export interface CreateDenominationServiceInput {
 
 export interface UpdateDenominationServiceInput {
   id: string;
+  metalId?: string;
+  purityId?: string;
+  type?: "BAR" | "COIN";
   name?: string;
+  weightGrams?: string | number;
   premiumAmount?: string | number;
   isActive?: boolean;
 }
@@ -168,7 +172,15 @@ export async function updateDenomination(
 
     const prevState = { ...denom.toJSON() };
 
+    if (input.metalId !== undefined) denom.metalId = input.metalId;
+    if (input.purityId !== undefined) denom.purityId = input.purityId;
+    if (input.type !== undefined) denom.type = input.type;
     if (input.name !== undefined) denom.name = input.name.trim();
+    if (input.weightGrams !== undefined) {
+      const weight = new Decimal(input.weightGrams);
+      if (weight.lte(0)) throw new Error("Weight must be greater than 0");
+      denom.weightGrams = weight.toFixed(4);
+    }
     if (input.premiumAmount !== undefined) {
       denom.premiumAmount = new Decimal(input.premiumAmount).toFixed(2);
     }

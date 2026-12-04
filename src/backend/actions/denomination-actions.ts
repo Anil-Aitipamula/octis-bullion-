@@ -63,12 +63,18 @@ export async function updateDenominationAction(formData: unknown) {
 
     const denom = await updateDenomination(user.id, user.role, {
       id: parsed.id,
+      metalId: parsed.metalId,
+      purityId: parsed.purityId,
+      type: parsed.type,
       name: parsed.name,
+      weightGrams: parsed.weightGrams,
       premiumAmount: parsed.premiumAmount,
       isActive: parsed.isActive,
     });
 
     revalidatePath("/denominations");
+    revalidatePath("/settings");
+    revalidatePath("/rates");
     return { success: true, data: serializeForClient(denom) };
   } catch (err: unknown) {
     return { success: false, error: sanitizeErrorMessage(err, "Failed to update denomination") };

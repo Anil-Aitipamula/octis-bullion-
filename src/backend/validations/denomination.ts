@@ -18,7 +18,17 @@ export const CreateDenominationSchema = z.object({
 
 export const UpdateDenominationSchema = z.object({
   id: z.string().min(1),
+  metalId: z.string().min(1).optional(),
+  purityId: z.string().min(1).optional(),
+  type: z.enum(["BAR", "COIN"]).optional(),
   name: z.string().min(2).optional(),
+  weightGrams: z
+    .string()
+    .optional()
+    .refine(
+      (v) => v === undefined || (!isNaN(Number(v)) && Number(v) > 0),
+      "Weight must be greater than 0"
+    ),
   premiumAmount: z
     .string()
     .optional()
