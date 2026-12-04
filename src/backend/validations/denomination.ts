@@ -35,3 +35,7 @@ export const UpdateDenominationSchema = z.object({
     .refine((v) => !v || (!isNaN(Number(v)) && Number(v) >= 0), "Premium must be >= 0"),
   isActive: z.boolean().optional(),
 });
+
+export const DeleteDenominationSchema = z.object({
+  id: z.string().min(1, "Denomination id is required"),
+});

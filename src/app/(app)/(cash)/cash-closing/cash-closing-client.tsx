@@ -198,38 +198,38 @@ export function CashClosingClient({
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-4">
       {/* Top Banner & Date Controls */}
-      <div className="flex shrink-0 flex-col gap-3 rounded-2xl border border-[var(--border-primary)] bg-[var(--bg-card)] p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex shrink-0 flex-col gap-3 rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)] p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
         <div className="flex min-w-0 items-center gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary/10 text-primary">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--gs-primary)]/30 bg-[var(--gs-primary)]/15 text-[var(--gs-primary)]">
             <Lock className="h-5 w-5" />
           </div>
           <div className="min-w-0">
-            <h3 className="text-sm font-bold text-foreground">
+            <h3 className="text-sm font-bold text-[var(--brown)]">
               Cash Counter Closing Session
             </h3>
-            <p className="truncate text-xs text-muted-foreground">
-              Cashier: <span className="font-semibold text-foreground">{userName}</span> • Role: {userRole}
+            <p className="truncate text-xs text-[var(--brown-light)]">
+              Cashier: <span className="font-semibold text-[var(--text-primary)]">{userName}</span> • Role: {userRole}
             </p>
           </div>
         </div>
 
         <div className="flex max-w-full flex-wrap items-center gap-3">
           <div className="flex items-center gap-1.5 text-xs">
-            <label className="font-semibold text-muted-foreground">Date:</label>
+            <label className="font-semibold text-[var(--brown-light)]">Date:</label>
             <input
               type="date"
               value={selectedDate}
               onChange={(e) => handleDateChange(e.target.value)}
-              className="rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs focus:outline-none focus:ring-1 focus:ring-primary"
+              className="rounded-lg border border-[var(--gs-border)] bg-white px-2.5 py-1.5 font-mono text-xs focus:outline-none focus:border-[#C59A58] focus:ring-1 focus:ring-[#C59A58]/25"
             />
           </div>
 
           <div className="flex items-center gap-1.5 text-xs">
-            <label className="font-semibold text-muted-foreground">Shift:</label>
+            <label className="font-semibold text-[var(--brown-light)]">Shift:</label>
             <select
               value={shift}
               onChange={(e) => setShift(e.target.value as "FULL_DAY" | "MORNING" | "EVENING")}
-              className="rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
+              className="rounded-lg border border-[var(--gs-border)] bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:border-[#C59A58] focus:ring-1 focus:ring-[#C59A58]/25"
             >
               <option value="FULL_DAY">Full Day</option>
               <option value="MORNING">Morning Shift</option>
@@ -258,14 +258,14 @@ export function CashClosingClient({
         className="grid min-w-0 shrink-0 grid-cols-1 gap-4 lg:grid-cols-12 lg:items-stretch"
       >
         <div className="min-w-0 lg:col-span-5">
-          <div className="flex h-full flex-col gap-3 rounded-2xl border border-[var(--border-primary)] bg-[var(--bg-card)] p-4 shadow-sm">
-            <h4 className="flex items-center justify-between gap-2 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+          <div className="flex h-full flex-col gap-3 rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)] p-4 shadow-sm">
+            <h4 className="flex items-center justify-between gap-2 text-xs font-bold uppercase tracking-wider text-[var(--brown)]">
               <span>System cash audit</span>
-              <Calculator className="h-4 w-4 shrink-0 text-primary" />
+              <Calculator className="h-4 w-4 shrink-0 text-[var(--gs-primary)]" />
             </h4>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-foreground">
+              <label className="mb-1 block text-xs font-semibold text-[var(--text-primary)]">
                 Opening Cash in Drawer (₹)
               </label>
               <input
@@ -274,14 +274,14 @@ export function CashClosingClient({
                 required
                 value={openingBalance}
                 onChange={(e) => setOpeningBalance(e.target.value)}
-                className="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-sm font-semibold focus:outline-none focus:ring-1 focus:ring-primary"
+                className="w-full rounded-lg border border-[var(--gs-border)] bg-white px-3 py-2 font-mono text-sm font-semibold focus:outline-none focus:border-[#C59A58] focus:ring-1 focus:ring-[#C59A58]/25"
               />
-              <span className="mt-0.5 block text-[11px] text-muted-foreground">
+              <span className="mt-0.5 block text-[11px] text-[var(--brown-light)]">
                 Carried forward from last counter closing
               </span>
             </div>
 
-            <div className="space-y-2 border-t border-border pt-2 text-xs">
+            <div className="space-y-2 border-t border-[var(--gs-border)] pt-2 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-2.5">
                 <div className="flex min-w-0 items-center gap-2 text-emerald-600 dark:text-emerald-400">
                   <ArrowDownLeft className="h-4 w-4 shrink-0" />
@@ -313,18 +313,18 @@ export function CashClosingClient({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/50 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--gs-primary)]/35 bg-[var(--gs-primary)]/10 p-3">
               <div className="min-w-0">
-                <span className="block text-xs font-semibold text-muted-foreground">
+                <span className="block text-xs font-semibold text-[var(--brown)]">
                   System expected cash
                 </span>
-                <span className="text-[10px] text-muted-foreground">
+                <span className="text-[10px] text-[var(--brown-light)]">
                   (Opening + Inflow − Outflow)
                 </span>
               </div>
               <div
                 className={`shrink-0 font-mono text-xl font-extrabold ${
-                  calculations.expectedNegative ? "text-amber-600 dark:text-amber-400" : "text-foreground"
+                  calculations.expectedNegative ? "text-amber-600 dark:text-amber-400" : "text-[var(--text-primary)]"
                 }`}
               >
                 ₹{formatInr(calculations.expected)}
@@ -342,7 +342,7 @@ export function CashClosingClient({
             )}
 
             <div className="mt-auto">
-              <label className="mb-1 block text-xs font-semibold text-foreground">
+              <label className="mb-1 block text-xs font-semibold text-[var(--text-primary)]">
                 Closing Remarks / Audit Notes
               </label>
               <textarea
@@ -350,17 +350,17 @@ export function CashClosingClient({
                 placeholder="e.g. End of day balance verified, night deposit deposited into main safe"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
+                className="w-full rounded-lg border border-[var(--gs-border)] bg-white px-3 py-2 text-xs focus:outline-none focus:border-[#C59A58] focus:ring-1 focus:ring-[#C59A58]/25"
               />
             </div>
           </div>
         </div>
 
         <div className="min-w-0 lg:col-span-7">
-          <div className="flex h-full flex-col gap-3 rounded-2xl border border-[var(--border-primary)] bg-[var(--bg-card)] p-4 shadow-sm">
+          <div className="flex h-full flex-col gap-3 rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)] p-4 shadow-sm">
             <div className="flex flex-wrap items-start justify-between gap-2">
-              <h4 className="flex min-w-0 items-center gap-2 text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                <Wallet className="h-4 w-4 shrink-0 text-emerald-500" />
+              <h4 className="flex min-w-0 items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--brown)]">
+                <Wallet className="h-4 w-4 shrink-0 text-[var(--gs-primary)]" />
                 <span className="min-w-0 leading-snug">Physical currency count</span>
               </h4>
               <button
@@ -379,7 +379,7 @@ export function CashClosingClient({
                     coins: 0,
                   })
                 }
-                className="shrink-0 cursor-pointer text-[11px] text-muted-foreground underline hover:text-foreground"
+                className="shrink-0 cursor-pointer text-[11px] text-[var(--brown-light)] underline hover:text-[var(--text-primary)]"
               >
                 Clear Count
               </button>
@@ -393,25 +393,25 @@ export function CashClosingClient({
                 return (
                   <label
                     key={d}
-                    className="flex flex-col gap-1 rounded-xl border border-border bg-muted/20 p-2"
+                    className="flex flex-col gap-1 rounded-xl border border-[var(--gs-border)] bg-[var(--cream)]/80 p-2 hover:border-[var(--gs-primary)]/40"
                   >
-                    <span className="text-[10px] font-semibold text-muted-foreground">₹{d}</span>
+                    <span className="text-[10px] font-semibold text-[var(--brown-light)]">₹{d}</span>
                     <input
                       type="number"
                       min="0"
                       value={count || ""}
                       placeholder="0"
                       onChange={(e) => handleCountChange(d.toString(), e.target.value)}
-                      className="w-full rounded-lg border border-input bg-background px-2 py-1.5 text-center font-mono text-xs font-bold focus:outline-none focus:ring-1 focus:ring-primary"
+                      className="w-full rounded-lg border border-[var(--gs-border)] bg-white px-2 py-1.5 text-center font-mono text-xs font-bold focus:outline-none focus:border-[#C59A58] focus:ring-1 focus:ring-[#C59A58]/25"
                     />
-                    <span className="truncate text-right font-mono text-[10px] text-muted-foreground">
+                    <span className="truncate text-right font-mono text-[10px] text-[var(--brown-light)]">
                       ₹{formatInr(subtotal)}
                     </span>
                   </label>
                 );
               })}
-              <label className="flex flex-col gap-1 rounded-xl border border-border bg-muted/30 p-2 sm:col-span-1">
-                <span className="text-[10px] font-semibold text-muted-foreground">Coins</span>
+              <label className="flex flex-col gap-1 rounded-xl border border-[var(--gs-border)] bg-[var(--cream)] p-2 sm:col-span-1">
+                <span className="text-[10px] font-semibold text-[var(--brown-light)]">Coins</span>
                 <input
                   type="number"
                   min="0"
@@ -419,29 +419,29 @@ export function CashClosingClient({
                   value={counts.coins || ""}
                   placeholder="0.00"
                   onChange={(e) => handleCountChange("coins", e.target.value)}
-                  className="w-full rounded-lg border border-input bg-background px-2 py-1.5 text-center font-mono text-xs font-bold focus:outline-none focus:ring-1 focus:ring-primary"
+                  className="w-full rounded-lg border border-[var(--gs-border)] bg-white px-2 py-1.5 text-center font-mono text-xs font-bold focus:outline-none focus:border-[#C59A58] focus:ring-1 focus:ring-[#C59A58]/25"
                 />
-                <span className="truncate text-right font-mono text-[10px] text-muted-foreground">
+                <span className="truncate text-right font-mono text-[10px] text-[var(--brown-light)]">
                   ₹{formatInr(counts.coins || 0)}
                 </span>
               </label>
             </div>
 
-            <div className="mt-auto space-y-2 rounded-xl border border-border bg-muted/30 p-3">
+            <div className="mt-auto space-y-2 rounded-xl border border-[var(--gs-border)] bg-[var(--cream)] p-3">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-semibold text-muted-foreground">Total physical count</span>
-                <span className="font-mono text-lg font-bold text-foreground">
+                <span className="font-semibold text-[var(--brown-light)]">Total physical count</span>
+                <span className="font-mono text-lg font-bold text-[var(--text-primary)]">
                   ₹{formatInr(calculations.physical)}
                 </span>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-semibold text-muted-foreground">Expected cash in drawer</span>
+                <span className="font-semibold text-[var(--brown-light)]">Expected cash in drawer</span>
                 <span
                   className={`font-mono ${
                     calculations.expectedNegative
                       ? "font-semibold text-amber-600 dark:text-amber-400"
-                      : "text-muted-foreground"
+                      : "text-[var(--brown-light)]"
                   }`}
                 >
                   ₹{formatInr(calculations.expected)}
@@ -476,7 +476,7 @@ export function CashClosingClient({
             <button
               type="submit"
               disabled={loading}
-              className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-xs font-bold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 disabled:opacity-50"
+              className="btn-gold flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold disabled:opacity-50"
             >
               <Lock className="h-4 w-4 shrink-0" />
               {loading ? "Recording Closing..." : "Confirm & Close Drawer"}
@@ -486,15 +486,15 @@ export function CashClosingClient({
       </form>
 
       {/* History fills leftover viewport (Stock Master–style register area) */}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[var(--border-primary)] bg-[var(--bg-card)] shadow-sm">
-        <div className="flex shrink-0 flex-col gap-3 border-b border-border bg-muted/30 px-5 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-          <h4 className="flex min-w-0 items-center gap-2 text-xs font-bold uppercase tracking-wider text-foreground">
-            <History className="h-4 w-4 shrink-0 text-primary" />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)] shadow-sm">
+        <div className="flex shrink-0 flex-col gap-3 border-b border-[var(--gs-border)] bg-[var(--cream)] px-5 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <h4 className="flex min-w-0 items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--brown)]">
+            <History className="h-4 w-4 shrink-0 text-[var(--gs-primary)]" />
             <span className="min-w-0">Previous cash counter closings</span>
           </h4>
           <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3">
             <DateFilterBar className="min-w-0 shrink" />
-            <span className="shrink-0 text-xs text-muted-foreground">
+            <span className="shrink-0 text-xs text-[var(--brown-light)]">
               {visibleClosings.length} of {closings.length} session(s)
             </span>
           </div>
@@ -502,38 +502,38 @@ export function CashClosingClient({
 
         <div className="flex min-h-0 flex-1 flex-col overflow-auto">
           {historyEmpty ? (
-            <div className="m-auto px-4 py-8 text-center text-xs text-muted-foreground">
+            <div className="m-auto px-4 py-8 text-center text-xs text-[var(--brown-light)]">
               {historyEmpty}
             </div>
           ) : (
-            <table className="w-full text-left text-xs whitespace-nowrap">
-              <thead className="sticky top-0 z-10 border-b border-border bg-[var(--bg-table-head)] text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <table className="table-gold w-full text-left text-xs whitespace-nowrap">
+              <thead className="sticky top-0 z-10">
                 <tr>
-                  <th className="bg-[var(--bg-table-head)] px-4 py-3">Closing Date</th>
-                  <th className="bg-[var(--bg-table-head)] px-4 py-3">Shift</th>
-                  <th className="bg-[var(--bg-table-head)] px-4 py-3 text-right">Opening (₹)</th>
-                  <th className="bg-[var(--bg-table-head)] px-4 py-3 text-right">Inflow (₹)</th>
-                  <th className="bg-[var(--bg-table-head)] px-4 py-3 text-right">Outflow (₹)</th>
-                  <th className="bg-[var(--bg-table-head)] px-4 py-3 text-right">Expected (₹)</th>
-                  <th className="bg-[var(--bg-table-head)] px-4 py-3 text-right">Physical (₹)</th>
-                  <th className="bg-[var(--bg-table-head)] px-4 py-3 text-right">Variance (₹)</th>
-                  <th className="bg-[var(--bg-table-head)] px-4 py-3">Status</th>
-                  <th className="bg-[var(--bg-table-head)] px-4 py-3">Closed By</th>
-                  <th className="bg-[var(--bg-table-head)] px-4 py-3 text-right">Notes</th>
+                  <th>Closing Date</th>
+                  <th>Shift</th>
+                  <th className="text-right">Opening (₹)</th>
+                  <th className="text-right">Inflow (₹)</th>
+                  <th className="text-right">Outflow (₹)</th>
+                  <th className="text-right">Expected (₹)</th>
+                  <th className="text-right">Physical (₹)</th>
+                  <th className="text-right">Variance (₹)</th>
+                  <th>Status</th>
+                  <th>Closed By</th>
+                  <th className="text-right">Notes</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border/60">
+              <tbody className="divide-y divide-[var(--gs-border)]">
                 {visibleClosings.map((c) => (
-                  <tr key={c.id} className="hover:bg-muted/20">
-                    <td className="px-4 py-3 font-mono font-medium text-foreground">
+                  <tr key={c.id} className="hover:bg-[var(--cream)]">
+                    <td className="px-4 py-3 font-mono font-medium text-[var(--text-primary)]">
                       {c.closingDate}
                     </td>
                     <td className="px-4 py-3">
-                      <span className="rounded-full border border-border bg-muted px-2 py-0.5 text-[10px] font-semibold text-foreground">
+                      <span className="rounded-full border border-[var(--gs-border)] bg-[var(--cream-dark)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-primary)]">
                         {c.shift}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-right font-mono text-muted-foreground">
+                    <td className="px-4 py-3 text-right font-mono text-[var(--brown-light)]">
                       ₹{formatInr(parseFloat(c.openingBalance) || 0)}
                     </td>
                     <td className="px-4 py-3 text-right font-mono font-medium text-emerald-500">
@@ -542,10 +542,10 @@ export function CashClosingClient({
                     <td className="px-4 py-3 text-right font-mono font-medium text-amber-500">
                       −₹{formatInr(parseFloat(c.totalCashPaid) || 0)}
                     </td>
-                    <td className="px-4 py-3 text-right font-mono font-medium text-foreground">
+                    <td className="px-4 py-3 text-right font-mono font-medium text-[var(--text-primary)]">
                       ₹{formatInr(parseFloat(c.expectedBalance) || 0)}
                     </td>
-                    <td className="px-4 py-3 text-right font-mono font-bold text-foreground">
+                    <td className="px-4 py-3 text-right font-mono font-bold text-[var(--text-primary)]">
                       ₹{formatInr(parseFloat(c.physicalBalance) || 0)}
                     </td>
                     <td className="px-4 py-3 text-right font-mono font-bold">
@@ -575,10 +575,10 @@ export function CashClosingClient({
                         {c.status}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-muted-foreground">
+                    <td className="px-4 py-3 text-[var(--brown-light)]">
                       {c.closedBy?.name || "System"}
                     </td>
-                    <td className="max-w-[12rem] truncate px-4 py-3 text-right text-muted-foreground">
+                    <td className="max-w-[12rem] truncate px-4 py-3 text-right text-[var(--brown-light)]">
                       {c.notes || "—"}
                     </td>
                   </tr>

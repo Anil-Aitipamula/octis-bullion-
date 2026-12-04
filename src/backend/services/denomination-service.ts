@@ -79,6 +79,19 @@ export interface DenominationRateBoardResult {
   items: DenominationRateBoardItem[];
 }
 
+const denominationInclude = [
+  {
+    model: Metal,
+    as: "metal",
+    attributes: ["id", "name", "code"],
+  },
+  {
+    model: Purity,
+    as: "purity",
+    attributes: ["id", "label", "fineness"],
+  },
+];
+
 /**
  * List all metal denominations with metal and purity details
  */
@@ -98,18 +111,7 @@ export async function listDenominations(filters?: {
   return MetalDenomination.findAll({
     where,
     order: [["weightGrams", "DESC"]],
-    include: [
-      {
-        model: Metal,
-        as: "metal",
-        attributes: ["id", "name", "code"],
-      },
-      {
-        model: Purity,
-        as: "purity",
-        attributes: ["id", "label", "fineness"],
-      },
-    ],
+    include: denominationInclude,
   });
 }
 
@@ -154,7 +156,11 @@ export async function createDenomination(
       description: `Created ${input.type} denomination: ${denom.name} (${weight.toFixed(4)}g, Premium ₹${premium.toFixed(2)})`,
     });
 
-    return denom;
+    const withRelations = await MetalDenomination.findByPk(denom.id, {
+      include: denominationInclude,
+      transaction: t,
+    });
+    return withRelations ?? denom;
   });
 }
 
@@ -200,7 +206,40 @@ export async function updateDenomination(
       description: `Updated denomination ${denom.name}`,
     });
 
-    return denom;
+    const withRelations = await MetalDenomination.findByPk(denom.id, {
+      include: denominationInclude,
+      transaction: t,
+    });
+    return withRelations ?? denom;
+  });
+}
+
+/**
+ * Permanently remove a denomination from the catalogue
+ */
+export async function deleteDenomination(
+  actorId: string,
+  _actorRole: Role,
+  id: string
+): Promise<void> {
+  return runTransaction(async (t) => {
+    const denom = await MetalDenomination.findByPk(id, { transaction: t });
+    if (!denom) throw new Error("Denomination not found");
+
+    const prevState = { ...denom.toJSON() };
+
+    await writeAudit(t, {
+      action: "DEACTIVATE",
+      entityType: "METAL_DENOMINATION",
+      entityId: denom.id,
+      actorId,
+      metalId: denom.metalId,
+      purityId: denom.purityId,
+      prevState,
+      description: `Deleted denomination ${denom.name}`,
+    });
+
+    await denom.destroy({ transaction: t });
   });
 }
 

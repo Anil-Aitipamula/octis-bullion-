@@ -167,7 +167,7 @@ Shared date filter (Gold Shop calendar): `PeriodFilter` / `DateRangeCalendarPick
 
 - Rates Desk (`/rates`, via Settings tab): buy and sell rate entry, margin, landed-cost display, edit an existing rate. Not in the main sidebar menu.
 - Settings (`/settings`): Gold Shop–style System Settings — opened from the sidebar footer Settings icon; icon tabs for Masters, Rates Desk, Bank Accounts, and Coins & Bars (`?tab=`), centered section headers, modules embedded in muted cards.
-- Coins & Bars (`/denominations`, via Settings tab): Breakdown and Budget Taker, live rate board, catalogue search, metal and type filters, admin add and edit of a denomination and its premium.
+- Coins & Bars (`/denominations`, via Settings tab): Breakdown and Budget Taker, live rate board, catalogue search, metal and type filters, admin add, edit, and delete of a denomination and its premium.
 - Bank Accounts (`/bank-accounts`, via Settings tab): named shop bank accounts for non-cash payment modes.
 - Adjustments (`/adjustments`): not in the sidebar; route may still exist. Search, create an increase or decrease with reason, admin cancel with reason. This is the path for stock corrections after opening stock.
 - Loans (`/loans`): not in the sidebar; route may still exist.

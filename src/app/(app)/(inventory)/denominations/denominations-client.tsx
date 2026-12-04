@@ -9,6 +9,7 @@ import {
   Sparkles,
   Layers,
   Edit2,
+  Trash2,
   CheckCircle2,
   AlertCircle,
   PackageCheck,
@@ -23,9 +24,11 @@ import { useRouter } from "next/navigation";
 import {
   createDenominationAction,
   updateDenominationAction,
+  deleteDenominationAction,
   calculateDenominationBreakdownAction,
   getDenominationRateBoardAction,
   seedStandardDenominationsAction,
+  listDenominationsAction,
 } from "@/backend/actions/denomination-actions";
 import { MetalPurityField } from "@/frontend/components/ui/metal-purity-field";
 import { SettingsModalFrame } from "@/frontend/components/ui/settings-modal-frame";
@@ -88,6 +91,51 @@ interface Props {
   userRole: string;
 }
 
+function normalizeDenominationItem(
+  raw: any,
+  metals: MetalItem[],
+): DenominationItem {
+  const metalFromList = metals.find((m) => m.id === raw.metalId);
+  const metal = raw.metal
+    ? { id: raw.metal.id, name: raw.metal.name, code: raw.metal.code }
+    : metalFromList
+      ? { id: metalFromList.id, name: metalFromList.name, code: metalFromList.code }
+      : null;
+  const purityFromList = metalFromList?.purities.find((p) => p.id === raw.purityId);
+  const purity = raw.purity
+    ? {
+        id: raw.purity.id,
+        label: raw.purity.label,
+        fineness: String(raw.purity.fineness),
+      }
+    : purityFromList
+      ? {
+          id: purityFromList.id,
+          label: purityFromList.label,
+          fineness: String(purityFromList.fineness),
+        }
+      : null;
+
+  return {
+    id: raw.id,
+    metalId: String(raw.metalId || ""),
+    purityId: String(raw.purityId || ""),
+    type: (raw.type as "BAR" | "COIN") || "BAR",
+    name: String(raw.name || ""),
+    weightGrams: String(raw.weightGrams ?? "0"),
+    premiumAmount: String(raw.premiumAmount ?? "0"),
+    isActive: raw.isActive !== false,
+    metal,
+    purity,
+  };
+}
+
+function sortCatalogue(items: DenominationItem[]) {
+  return [...items].sort(
+    (a, b) => parseFloat(b.weightGrams) - parseFloat(a.weightGrams),
+  );
+}
+
 export function DenominationsClient({
   initialDenominations,
   metals,
@@ -95,10 +143,15 @@ export function DenominationsClient({
   userRole,
 }: Props) {
   const router = useRouter();
+  const isAdmin = userRole === "ADMIN";
   const [activeTab, setActiveTab] = useState<"calculator" | "rate-board" | "catalogue">("calculator");
   const [denominations, setDenominations] = useState<DenominationItem[]>(initialDenominations);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDenominations(initialDenominations);
+  }, [initialDenominations]);
 
   // Calculator State
   const [calcMode, setCalcMode] = useState<"WEIGHT" | "BUDGET">("WEIGHT");
@@ -271,6 +324,16 @@ export function DenominationsClient({
     }
   }, [denominations.length]);
 
+  const refreshCatalogue = async () => {
+    const res = await listDenominationsAction();
+    if (res.success && Array.isArray(res.data)) {
+      setDenominations(
+        sortCatalogue(res.data.map((row) => normalizeDenominationItem(row, metals))),
+      );
+    }
+    router.refresh();
+  };
+
   // Handle Seed
   const handleSeed = async () => {
     setLoading(true);
@@ -279,7 +342,7 @@ export function DenominationsClient({
     if (!res.success) {
       setError(res.error || "Failed to seed catalogue");
     } else {
-      router.refresh();
+      await refreshCatalogue();
     }
   };
 
@@ -302,6 +365,13 @@ export function DenominationsClient({
     if (!res.success) {
       setError(res.error || "Failed to create denomination");
       return;
+    }
+
+    if (res.data) {
+      const created = normalizeDenominationItem(res.data, metals);
+      setDenominations((prev) => sortCatalogue([created, ...prev.filter((d) => d.id !== created.id)]));
+    } else {
+      await refreshCatalogue();
     }
 
     setIsAddModalOpen(false);
@@ -356,7 +426,35 @@ export function DenominationsClient({
       return;
     }
 
+    if (res.data) {
+      const updated = normalizeDenominationItem(res.data, metals);
+      setDenominations((prev) =>
+        sortCatalogue(prev.map((d) => (d.id === updated.id ? updated : d))),
+      );
+    } else {
+      await refreshCatalogue();
+    }
+
     setEditingItem(null);
+    router.refresh();
+  };
+
+  const handleDelete = async (d: DenominationItem) => {
+    if (!isAdmin) return;
+    if (!confirm(`Delete "${d.name}" from the catalogue? This cannot be undone.`)) return;
+
+    setLoading(true);
+    setError(null);
+    const res = await deleteDenominationAction({ id: d.id });
+    setLoading(false);
+
+    if (!res.success) {
+      setError(res.error || "Failed to delete denomination");
+      return;
+    }
+
+    setDenominations((prev) => prev.filter((row) => row.id !== d.id));
+    if (editingItem?.id === d.id) setEditingItem(null);
     router.refresh();
   };
 
@@ -374,49 +472,49 @@ export function DenominationsClient({
 
   return (
     <div className="space-y-6">
-      {/* Tab Switcher */}
-      <div className="flex items-center justify-between border-b border-border pb-3">
-        <div className="flex items-center gap-2">
+      {/* Tab Switcher — Gold Shop chip style (matches Masters) */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex w-fit flex-wrap items-center gap-1 rounded-xl border border-black/10 bg-black/5 p-1">
           <button
             onClick={() => setActiveTab("calculator")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+            className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition-all cursor-pointer ${
               activeTab === "calculator"
-                ? "bg-primary text-primary-foreground shadow-sm"
-                : "bg-muted/50 text-muted-foreground hover:text-foreground"
+                ? "bg-[#C59A58] text-white shadow-sm"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
-            <Calculator className="w-4 h-4" />
-            Breakdown & Budget Taker
+            <Calculator className="w-3.5 h-3.5" />
+            Breakdown & Budget
           </button>
           <button
             onClick={() => setActiveTab("rate-board")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+            className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition-all cursor-pointer ${
               activeTab === "rate-board"
-                ? "bg-primary text-primary-foreground shadow-sm"
-                : "bg-muted/50 text-muted-foreground hover:text-foreground"
+                ? "bg-[#C59A58] text-white shadow-sm"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
-            <Table className="w-4 h-4" />
-            Live Denomination Rate Board
+            <Table className="w-3.5 h-3.5" />
+            Rate Board
           </button>
           <button
             onClick={() => setActiveTab("catalogue")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+            className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition-all cursor-pointer ${
               activeTab === "catalogue"
-                ? "bg-primary text-primary-foreground shadow-sm"
-                : "bg-muted/50 text-muted-foreground hover:text-foreground"
+                ? "bg-[#C59A58] text-white shadow-sm"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
-            <Layers className="w-4 h-4" />
-            Coins & Bars Catalogue ({denominations.length})
+            <Layers className="w-3.5 h-3.5" />
+            Catalogue ({denominations.length})
           </button>
         </div>
 
-        {activeTab === "catalogue" && denominations.length === 0 && (
+        {activeTab === "catalogue" && denominations.length === 0 && isAdmin && (
           <button
             onClick={handleSeed}
             disabled={loading}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 transition-colors shadow-sm cursor-pointer disabled:opacity-50"
+            className="btn-gold flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50"
           >
             <Sparkles className="w-3.5 h-3.5" />
             Seed Standard Catalogue (1g to 1kg)
@@ -434,27 +532,27 @@ export function DenominationsClient({
       {activeTab === "calculator" && (
         <div className="space-y-6">
           {/* Input Box */}
-          <div className="p-5 rounded-2xl border border-border bg-card shadow-sm">
+          <div className="p-5 rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)] shadow-sm">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
               <div>
-                <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
-                  <Calculator className="w-4 h-4 text-primary" />
+                <h3 className="text-sm font-bold text-[var(--brown)] flex items-center gap-2">
+                  <Calculator className="w-4 h-4 text-[var(--gs-primary)]" />
                   Physical Bullion Breakdown & Budget Optimizer
                 </h3>
-                <p className="text-xs text-muted-foreground mt-0.5">
+                <p className="text-xs text-[var(--brown-light)] mt-0.5">
                   Calculate the exact allocation of physical minted coins and cast bars by either target weight or total customer budget.
                 </p>
               </div>
 
               {/* Mode Toggle */}
-              <div className="flex items-center gap-1 p-1 rounded-xl bg-muted/60 border border-border self-start sm:self-auto">
+              <div className="flex items-center gap-1 self-start rounded-xl border border-black/10 bg-black/5 p-1 sm:self-auto">
                 <button
                   type="button"
                   onClick={() => setCalcMode("WEIGHT")}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                  className={`flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
                     calcMode === "WEIGHT"
-                      ? "bg-background text-foreground shadow-xs font-bold"
-                      : "text-muted-foreground hover:text-foreground"
+                      ? "bg-[#C59A58] text-white shadow-sm"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   }`}
                 >
                   <Calculator className="w-3.5 h-3.5" />
@@ -463,13 +561,13 @@ export function DenominationsClient({
                 <button
                   type="button"
                   onClick={() => setCalcMode("BUDGET")}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                  className={`flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
                     calcMode === "BUDGET"
-                      ? "bg-background text-foreground shadow-xs font-bold"
-                      : "text-muted-foreground hover:text-foreground"
+                      ? "bg-[#C59A58] text-white shadow-sm"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   }`}
                 >
-                  <BadgeIndianRupee className="w-3.5 h-3.5 text-emerald-500" />
+                  <BadgeIndianRupee className="w-3.5 h-3.5" />
                   By Budget (₹ Amount)
                 </button>
               </div>
@@ -477,11 +575,11 @@ export function DenominationsClient({
 
             <form onSubmit={handleCalculate} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
               <div>
-                <label className="block text-xs font-semibold text-foreground mb-1">Metal</label>
+                <label className="block text-xs font-semibold text-[var(--text-primary)] mb-1">Metal</label>
                 <select
                   value={calcMetalId}
                   onChange={(e) => setCalcMetalId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-input bg-background text-xs focus:outline-none focus:ring-1 focus:ring-primary"
+                  className="w-full px-3 py-2 rounded-lg border border-[var(--gs-border)] bg-white text-xs focus:outline-none focus:outline-none focus:border-[#C59A58] focus:ring-1 focus:ring-[#C59A58]/25"
                 >
                   {metals.map((m) => (
                     <option key={m.id} value={m.id}>
@@ -492,7 +590,7 @@ export function DenominationsClient({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-foreground mb-1">Purity</label>
+                <label className="block text-xs font-semibold text-[var(--text-primary)] mb-1">Purity</label>
                 <MetalPurityField
                   metalId={calcMetalId}
                   metalCode={calcMetal?.code}
@@ -500,28 +598,28 @@ export function DenominationsClient({
                   value={calcPurityId}
                   onChange={(id) => setCalcPurityId(id)}
                   onPuritiesChange={setCalcPurities}
-                  className="w-full px-3 py-2 rounded-lg border border-input bg-background text-xs focus:outline-none focus:ring-1 focus:ring-primary"
+                  className="w-full px-3 py-2 rounded-lg border border-[var(--gs-border)] bg-white text-xs focus:outline-none focus:outline-none focus:border-[#C59A58] focus:ring-1 focus:ring-[#C59A58]/25"
                   required
                 />
               </div>
 
               {calcMode === "WEIGHT" ? (
                 <div>
-                  <label className="block text-xs font-semibold text-foreground mb-1">Target Weight (grams) *</label>
+                  <label className="block text-xs font-semibold text-[var(--text-primary)] mb-1">Target Weight (grams) *</label>
                   <input
                     type="number"
                     step="0.001"
                     required
                     value={calcWeight}
                     onChange={(e) => setCalcWeight(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-input bg-background text-xs font-mono font-bold focus:outline-none focus:ring-1 focus:ring-primary"
+                    className="w-full px-3 py-2 rounded-lg border border-[var(--gs-border)] bg-white text-xs font-mono font-bold focus:outline-none focus:outline-none focus:border-[#C59A58] focus:ring-1 focus:ring-[#C59A58]/25"
                   />
                 </div>
               ) : (
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="block text-xs font-semibold text-foreground">Customer Budget (₹) *</label>
-                    <span className="text-[10px] text-muted-foreground font-mono">
+                    <label className="block text-xs font-semibold text-[var(--text-primary)]">Customer Budget (₹) *</label>
+                    <span className="text-[10px] text-[var(--brown-light)] font-mono">
                       ~{(parseFloat(calcBudget || "0") / (parseFloat(calcRate) || 1)).toFixed(2)}g
                     </span>
                   </div>
@@ -531,20 +629,20 @@ export function DenominationsClient({
                     required
                     value={calcBudget}
                     onChange={(e) => setCalcBudget(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-input bg-background text-xs font-mono font-bold focus:outline-none focus:ring-1 focus:ring-primary text-emerald-500"
+                    className="w-full px-3 py-2 rounded-lg border border-[var(--gs-border)] bg-white text-xs font-mono font-bold focus:outline-none focus:outline-none focus:border-[#C59A58] focus:ring-1 focus:ring-[#C59A58]/25 text-emerald-500"
                   />
                 </div>
               )}
 
               <div>
-                <label className="block text-xs font-semibold text-foreground mb-1">Rate (₹ per gram) *</label>
+                <label className="block text-xs font-semibold text-[var(--text-primary)] mb-1">Rate (₹ per gram) *</label>
                 <input
                   type="number"
                   step="0.01"
                   required
                   value={calcRate}
                   onChange={(e) => setCalcRate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-input bg-background text-xs font-mono font-bold focus:outline-none focus:ring-1 focus:ring-primary text-foreground"
+                  className="w-full px-3 py-2 rounded-lg border border-[var(--gs-border)] bg-white text-xs font-mono font-bold focus:outline-none focus:outline-none focus:border-[#C59A58] focus:ring-1 focus:ring-[#C59A58]/25 text-[var(--text-primary)]"
                 />
               </div>
 
@@ -552,7 +650,7 @@ export function DenominationsClient({
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full py-2 px-4 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition-colors shadow-sm cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5"
+                  className="btn-gold w-full py-2 px-4 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5"
                 >
                   <Calculator className="w-3.5 h-3.5" />
                   {calcMode === "BUDGET" ? "Allocate from Budget" : "Decompose Weight"}
@@ -564,52 +662,52 @@ export function DenominationsClient({
           {/* Results Display */}
           {breakdownResult && (
             <div className="space-y-4">
-              {/* Summary Metrics */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="p-4 rounded-xl border bg-card text-card-foreground shadow-sm">
-                  <span className="text-xs text-muted-foreground font-medium">
-                    {breakdownResult.calculationMode === "BUDGET" ? "BUDGET COMMITTED" : "ALLOCATED WEIGHT"}
-                  </span>
-                  <div className="text-xl font-bold mt-1 text-foreground">
+              {/* Summary Metrics — Gold Shop KPI tiles */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)] p-4">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--brown-light)]">
+                    {breakdownResult.calculationMode === "BUDGET" ? "Budget committed" : "Allocated weight"}
+                  </p>
+                  <p className="mt-0.5 font-mono text-xl font-bold text-[var(--text-primary)]">
                     {breakdownResult.calculationMode === "BUDGET"
                       ? `₹${(breakdownResult.budgetAmount || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`
                       : `${breakdownResult.allocatedWeightGrams.toFixed(3)} g`}
-                  </div>
-                  <div className="text-[11px] text-muted-foreground mt-0.5">
+                  </p>
+                  <p className="mt-0.5 text-[10px] text-[var(--text-tertiary)]">
                     {breakdownResult.calculationMode === "BUDGET"
                       ? `Equiv: ${breakdownResult.targetWeightGrams.toFixed(3)}g (Alloc: ${breakdownResult.allocatedWeightGrams.toFixed(3)}g)`
                       : `Target: ${breakdownResult.targetWeightGrams.toFixed(3)} g`}
-                  </div>
+                  </p>
                 </div>
 
-                <div className="p-4 rounded-xl border bg-card text-card-foreground shadow-sm">
-                  <span className="text-xs text-muted-foreground font-medium">PURE METAL VALUE</span>
-                  <div className="text-xl font-bold mt-1 text-foreground">
+                <div className="rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)] p-4">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--brown-light)]">Pure metal value</p>
+                  <p className="mt-0.5 font-mono text-xl font-bold text-[var(--text-primary)]">
                     ₹{breakdownResult.metalTotalAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                  </div>
-                  <div className="text-[11px] text-muted-foreground mt-0.5">
+                  </p>
+                  <p className="mt-0.5 text-[10px] text-[var(--text-tertiary)]">
                     {breakdownResult.allocatedWeightGrams.toFixed(3)}g @ ₹{breakdownResult.ratePerGram.toFixed(2)}/g
-                  </div>
+                  </p>
                 </div>
 
-                <div className="p-4 rounded-xl border bg-card text-card-foreground shadow-sm">
-                  <span className="text-xs text-muted-foreground font-medium">TOTAL MAKING / MINTING</span>
-                  <div className="text-xl font-bold mt-1 text-amber-500">
+                <div className="rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)] p-4">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--brown-light)]">Making / minting</p>
+                  <p className="mt-0.5 font-mono text-xl font-bold text-[var(--gold-dark)]">
                     + ₹{breakdownResult.totalPremiumAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                  </div>
-                  <div className="text-[11px] text-muted-foreground mt-0.5">
+                  </p>
+                  <p className="mt-0.5 text-[10px] text-[var(--text-tertiary)]">
                     Fabrication & certification premiums
-                  </div>
+                  </p>
                 </div>
 
-                <div className="p-4 rounded-xl border bg-card text-card-foreground shadow-sm">
-                  <span className="text-xs text-muted-foreground font-medium">FINAL INVOICE BILL</span>
-                  <div className="text-xl font-bold mt-1 text-emerald-500">
+                <div className="rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)] p-4">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--brown-light)]">Final invoice bill</p>
+                  <p className="mt-0.5 font-mono text-xl font-bold text-[var(--brown)]">
                     ₹{breakdownResult.grandTotalAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                  </div>
-                  <div className="text-[11px] text-muted-foreground mt-0.5">
+                  </p>
+                  <p className="mt-0.5 text-[10px] text-[var(--text-tertiary)]">
                     Gross bill including premiums
-                  </div>
+                  </p>
                 </div>
               </div>
 
@@ -630,7 +728,7 @@ export function DenominationsClient({
 
               {/* Remainder Alert if target couldn't be covered completely */}
               {breakdownResult.unallocatedWeightGrams > 0 && (
-                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-500 text-xs flex items-center justify-between">
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[var(--gold-dark)] text-xs flex items-center justify-between">
                   <span className="flex items-center gap-1.5 font-medium">
                     <AlertCircle className="w-4 h-4" />
                     Unallocated remainder: {breakdownResult.unallocatedWeightGrams.toFixed(3)}g could not be matched by standard catalogue units.
@@ -642,20 +740,20 @@ export function DenominationsClient({
               )}
 
               {/* Physical Vault Picking List Table */}
-              <div className="rounded-xl border border-border bg-card overflow-hidden shadow-sm">
-                <div className="px-4 py-3 border-b border-border bg-muted/30 flex items-center justify-between">
-                  <h4 className="text-xs font-bold text-foreground flex items-center gap-2">
+              <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--bg-card)] overflow-hidden shadow-sm">
+                <div className="px-4 py-3 border-b border-[var(--gs-border)] bg-[var(--cream)] flex items-center justify-between">
+                  <h4 className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-2">
                     <PackageCheck className="w-4 h-4 text-emerald-500" />
                     Vault Picking Checklist (Physical Denominations)
                   </h4>
-                  <span className="text-[11px] text-muted-foreground font-medium">
+                  <span className="text-[11px] text-[var(--brown-light)] font-medium">
                     {breakdownResult.items.length} denomination line(s)
                   </span>
                 </div>
 
                 <div className="overflow-x-auto">
-                  <table className="w-full text-xs text-left">
-                    <thead className="bg-muted/40 border-b border-border text-muted-foreground uppercase tracking-wider font-semibold">
+                  <table className="table-gold w-full text-xs text-left">
+                    <thead>
                       <tr>
                         <th className="py-2.5 px-4">Qty</th>
                         <th className="py-2.5 px-4">Denomination</th>
@@ -667,42 +765,42 @@ export function DenominationsClient({
                         <th className="py-2.5 px-4 text-right">Total Line Value</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-border/60">
+                    <tbody className="divide-y divide-[var(--gs-border)]">
                       {breakdownResult.items.map((item: any, idx: number) => (
-                        <tr key={idx} className="hover:bg-muted/20">
-                          <td className="py-3 px-4 font-bold text-foreground font-mono text-sm">
+                        <tr key={idx} className="hover:bg-[var(--cream)]">
+                          <td className="py-3 px-4 font-bold text-[var(--text-primary)] font-mono text-sm">
                             {item.quantity} ×
                           </td>
-                          <td className="py-3 px-4 font-semibold text-foreground">
+                          <td className="py-3 px-4 font-semibold text-[var(--text-primary)]">
                             {item.name}
                           </td>
                           <td className="py-3 px-4">
                             <span
                               className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
                                 item.type === "BAR"
-                                  ? "bg-indigo-500/10 text-indigo-500 border-indigo-500/20"
-                                  : "bg-amber-500/10 text-amber-500 border-amber-500/20"
+                                  ? "bg-[var(--brown)]/10 text-[var(--brown)] border-[var(--brown)]/20"
+                                  : "bg-[var(--gs-primary)]/15 text-[var(--gold-dark)] border-[var(--gs-primary)]/30"
                               }`}
                             >
                               {item.type}
                             </span>
                           </td>
-                          <td className="py-3 px-4 text-right font-mono text-muted-foreground">
+                          <td className="py-3 px-4 text-right font-mono text-[var(--brown-light)]">
                             {item.weightGrams.toFixed(3)}g
                           </td>
-                          <td className="py-3 px-4 text-right font-mono font-medium text-foreground">
+                          <td className="py-3 px-4 text-right font-mono font-medium text-[var(--text-primary)]">
                             {item.totalWeightGrams.toFixed(3)}g
                           </td>
-                          <td className="py-3 px-4 text-right font-mono text-amber-500">
+                          <td className="py-3 px-4 text-right font-mono text-[var(--gold-dark)]">
                             ₹{item.totalPremium.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                            <span className="text-[10px] text-muted-foreground block">
+                            <span className="text-[10px] text-[var(--brown-light)] block">
                               (₹{item.unitPremium}/pc)
                             </span>
                           </td>
-                          <td className="py-3 px-4 text-right font-mono text-muted-foreground">
+                          <td className="py-3 px-4 text-right font-mono text-[var(--brown-light)]">
                             ₹{item.metalAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                           </td>
-                          <td className="py-3 px-4 text-right font-mono font-bold text-foreground">
+                          <td className="py-3 px-4 text-right font-mono font-bold text-[var(--text-primary)]">
                             ₹{item.totalAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                           </td>
                         </tr>
@@ -720,14 +818,14 @@ export function DenominationsClient({
       {activeTab === "rate-board" && (
         <div className="space-y-6">
           {/* Rate Selector Header */}
-          <div className="p-5 rounded-2xl border border-border bg-card shadow-sm">
+          <div className="p-5 rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)] shadow-sm">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
               <div>
-                <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
-                  <Table className="w-4 h-4 text-primary" />
+                <h3 className="text-sm font-bold text-[var(--brown)] flex items-center gap-2">
+                  <Table className="w-4 h-4 text-[var(--gs-primary)]" />
                   Live Denomination Retail Rate Matrix
                 </h3>
-                <p className="text-xs text-muted-foreground mt-0.5">
+                <p className="text-xs text-[var(--brown-light)] mt-0.5">
                   Converts live base metal rate into denomination-wise retail customer prices (Base metal + making/minting premium).
                 </p>
               </div>
@@ -736,7 +834,7 @@ export function DenominationsClient({
                 type="button"
                 onClick={() => void fetchRateBoard()}
                 disabled={rbLoading}
-                className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition-colors shadow-sm cursor-pointer disabled:opacity-50 self-start sm:self-auto flex items-center gap-1.5"
+                className="btn-gold px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50 self-start sm:self-auto flex items-center gap-1.5"
               >
                 <TrendingUp className="w-3.5 h-3.5" />
                 {rbLoading ? "Updating..." : "Refresh Board"}
@@ -745,11 +843,11 @@ export function DenominationsClient({
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-foreground mb-1">Metal</label>
+                <label className="block text-xs font-semibold text-[var(--text-primary)] mb-1">Metal</label>
                 <select
                   value={rbMetalId}
                   onChange={(e) => setRbMetalId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-input bg-background text-xs focus:outline-none focus:ring-1 focus:ring-primary"
+                  className="w-full px-3 py-2 rounded-lg border border-[var(--gs-border)] bg-white text-xs focus:outline-none focus:outline-none focus:border-[#C59A58] focus:ring-1 focus:ring-[#C59A58]/25"
                 >
                   {metals.map((m) => (
                     <option key={m.id} value={m.id}>
@@ -760,7 +858,7 @@ export function DenominationsClient({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-foreground mb-1">Purity</label>
+                <label className="block text-xs font-semibold text-[var(--text-primary)] mb-1">Purity</label>
                 <MetalPurityField
                   metalId={rbMetalId}
                   metalCode={rbMetal?.code}
@@ -768,20 +866,20 @@ export function DenominationsClient({
                   value={rbPurityId}
                   onChange={(id) => setRbPurityId(id)}
                   onPuritiesChange={setRbPurities}
-                  className="w-full px-3 py-2 rounded-lg border border-input bg-background text-xs focus:outline-none focus:ring-1 focus:ring-primary"
+                  className="w-full px-3 py-2 rounded-lg border border-[var(--gs-border)] bg-white text-xs focus:outline-none focus:outline-none focus:border-[#C59A58] focus:ring-1 focus:ring-[#C59A58]/25"
                   required
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-foreground mb-1">Live Rate (₹ per gram)</label>
+                <label className="block text-xs font-semibold text-[var(--text-primary)] mb-1">Live Rate (₹ per gram)</label>
                 <input
                   type="number"
                   step="0.01"
                   required
                   value={rbRate}
                   onChange={(e) => setRbRate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-input bg-background text-xs font-mono font-bold focus:outline-none focus:ring-1 focus:ring-primary text-foreground"
+                  className="w-full px-3 py-2 rounded-lg border border-[var(--gs-border)] bg-white text-xs font-mono font-bold focus:outline-none focus:outline-none focus:border-[#C59A58] focus:ring-1 focus:ring-[#C59A58]/25 text-[var(--text-primary)]"
                 />
               </div>
             </div>
@@ -802,15 +900,15 @@ export function DenominationsClient({
                 return (
                   <div
                     key={pill.weight}
-                    className="p-3 rounded-xl border border-border bg-card/60 shadow-xs flex flex-col justify-between"
+                    className="p-3 rounded-xl border border-[var(--gs-border)] bg-[var(--cream)] shadow-xs flex flex-col justify-between"
                   >
-                    <span className="text-[11px] font-semibold text-muted-foreground uppercase">
+                    <span className="text-[11px] font-semibold text-[var(--brown-light)] uppercase">
                       {pill.label}
                     </span>
-                    <div className="text-lg font-bold font-mono text-foreground mt-1">
+                    <div className="text-lg font-bold font-mono text-[var(--text-primary)] mt-1">
                       {item ? `₹${item.totalAmount.toLocaleString("en-IN", { maximumFractionDigits: 0 })}` : "—"}
                     </div>
-                    <span className="text-[10px] text-muted-foreground mt-0.5">
+                    <span className="text-[10px] text-[var(--brown-light)] mt-0.5">
                       {item ? `₹${item.effectiveRatePerGram.toFixed(1)}/g eff.` : "Not in catalogue"}
                     </span>
                   </div>
@@ -820,20 +918,20 @@ export function DenominationsClient({
           )}
 
           {/* Rate Board Table */}
-          <div className="rounded-xl border border-border bg-card overflow-hidden shadow-sm">
-            <div className="px-4 py-3 border-b border-border bg-muted/30 flex items-center justify-between">
-              <h4 className="text-xs font-bold text-foreground flex items-center gap-2">
-                <Coins className="w-4 h-4 text-amber-500" />
+          <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--bg-card)] overflow-hidden shadow-sm">
+            <div className="px-4 py-3 border-b border-[var(--gs-border)] bg-[var(--cream)] flex items-center justify-between">
+              <h4 className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-2">
+                <Coins className="w-4 h-4 text-[var(--gold-dark)]" />
                 Physical Denomination Rate Matrix (@ ₹{parseFloat(rbRate || "0").toLocaleString("en-IN", { minimumFractionDigits: 2 })}/g)
               </h4>
-              <span className="text-[11px] text-muted-foreground font-medium">
+              <span className="text-[11px] text-[var(--brown-light)] font-medium">
                 {rateBoardItems.length} active denomination(s)
               </span>
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-muted/40 border-b border-border text-muted-foreground uppercase tracking-wider font-semibold">
+              <table className="table-gold w-full text-xs text-left">
+                <thead>
                   <tr>
                     <th className="py-2.5 px-4">Denomination</th>
                     <th className="py-2.5 px-4">Type</th>
@@ -845,43 +943,43 @@ export function DenominationsClient({
                     <th className="py-2.5 px-4 text-right">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-border/60">
+                <tbody className="divide-y divide-[var(--gs-border)]">
                   {rateBoardItems.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-8 text-center text-muted-foreground">
+                      <td colSpan={8} className="py-8 text-center text-[var(--brown-light)]">
                         No active denominations found for this metal and purity.
                       </td>
                     </tr>
                   ) : (
                     rateBoardItems.map((item) => (
-                      <tr key={item.id} className="hover:bg-muted/20">
-                        <td className="py-3 px-4 font-semibold text-foreground">
+                      <tr key={item.id} className="hover:bg-[var(--cream)]">
+                        <td className="py-3 px-4 font-semibold text-[var(--text-primary)]">
                           {item.name}
                         </td>
                         <td className="py-3 px-4">
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
                               item.type === "BAR"
-                                ? "bg-indigo-500/10 text-indigo-500 border-indigo-500/20"
-                                : "bg-amber-500/10 text-amber-500 border-amber-500/20"
+                                ? "bg-[var(--brown)]/10 text-[var(--brown)] border-[var(--brown)]/20"
+                                : "bg-[var(--gs-primary)]/15 text-[var(--gold-dark)] border-[var(--gs-primary)]/30"
                             }`}
                           >
                             {item.type}
                           </span>
                         </td>
-                        <td className="py-3 px-4 text-right font-mono font-medium text-foreground">
+                        <td className="py-3 px-4 text-right font-mono font-medium text-[var(--text-primary)]">
                           {item.weightGrams.toFixed(3)}g
                         </td>
-                        <td className="py-3 px-4 text-right font-mono text-muted-foreground">
+                        <td className="py-3 px-4 text-right font-mono text-[var(--brown-light)]">
                           ₹{item.metalAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                         </td>
-                        <td className="py-3 px-4 text-right font-mono text-amber-500">
+                        <td className="py-3 px-4 text-right font-mono text-[var(--gold-dark)]">
                           + ₹{item.premiumAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                         </td>
                         <td className="py-3 px-4 text-right font-mono font-bold text-emerald-500 text-sm">
                           ₹{item.totalAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                         </td>
-                        <td className="py-3 px-4 text-right font-mono text-muted-foreground">
+                        <td className="py-3 px-4 text-right font-mono text-[var(--brown-light)]">
                           ₹{item.effectiveRatePerGram.toFixed(2)}
                         </td>
                         <td className="py-3 px-4 text-right">
@@ -895,7 +993,7 @@ export function DenominationsClient({
                               setCalcMode("WEIGHT");
                               setActiveTab("calculator");
                             }}
-                            className="px-2.5 py-1 rounded-lg border border-border hover:bg-muted/50 text-[11px] font-semibold text-primary transition-colors cursor-pointer"
+                            className="px-2.5 py-1 rounded-lg border border-[var(--gs-border)] hover:bg-[var(--cream-dark)] text-[11px] font-semibold text-[var(--gs-primary)] transition-colors cursor-pointer"
                           >
                             Decompose
                           </button>
@@ -919,7 +1017,7 @@ export function DenominationsClient({
               <select
                 value={catMetalFilter}
                 onChange={(e) => setCatMetalFilter(e.target.value)}
-                className="px-3 py-1.5 rounded-lg border border-input bg-background text-xs focus:outline-none focus:ring-1 focus:ring-primary"
+                className="px-3 py-1.5 rounded-lg border border-[var(--gs-border)] bg-white text-xs focus:outline-none focus:outline-none focus:border-[#C59A58] focus:ring-1 focus:ring-[#C59A58]/25"
               >
                 <option value="ALL">All Metals</option>
                 {metals.map((m) => (
@@ -929,15 +1027,15 @@ export function DenominationsClient({
                 ))}
               </select>
 
-              <div className="flex items-center gap-1 p-1 rounded-lg bg-muted/60 border border-border">
+              <div className="flex items-center gap-1 rounded-lg border border-black/10 bg-black/5 p-1">
                 {["ALL", "BAR", "COIN"].map((tp) => (
                   <button
                     key={tp}
                     onClick={() => setCatTypeFilter(tp as any)}
-                    className={`px-2.5 py-1 rounded text-xs font-medium cursor-pointer ${
+                    className={`cursor-pointer rounded px-2.5 py-1 text-xs font-bold ${
                       catTypeFilter === tp
-                        ? "bg-background text-foreground shadow-xs font-semibold"
-                        : "text-muted-foreground"
+                        ? "bg-[#C59A58] text-white shadow-sm"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                     }`}
                   >
                     {tp}
@@ -948,33 +1046,41 @@ export function DenominationsClient({
 
             <div className="flex items-center gap-2">
               <div className="relative">
-                <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--brown-light)]" />
                 <input
                   type="text"
                   value={catSearch}
                   onChange={(e) => setCatSearch(e.target.value)}
-                  className="pl-8 pr-3 py-1.5 rounded-lg border border-input bg-background text-xs focus:outline-none focus:ring-1 focus:ring-primary w-48"
+                  className="pl-8 pr-3 py-1.5 rounded-lg border border-[var(--gs-border)] bg-white text-xs focus:outline-none focus:outline-none focus:border-[#C59A58] focus:ring-1 focus:ring-[#C59A58]/25 w-48"
                 />
               </div>
 
-              <button
-                onClick={() => {
-                  setError(null);
-                  setIsAddModalOpen(true);
-                }}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition-colors shadow-sm cursor-pointer whitespace-nowrap"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Add Item
-              </button>
+              {isAdmin && (
+                <button
+                  onClick={() => {
+                    setError(null);
+                    setIsAddModalOpen(true);
+                  }}
+                  className="btn-gold flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Add Item
+                </button>
+              )}
             </div>
           </div>
 
+          {error && !isAddModalOpen && !editingItem && (
+            <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+              {error}
+            </p>
+          )}
+
           {/* Master Table */}
-          <div className="rounded-xl border border-border bg-card overflow-hidden shadow-sm">
+          <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--bg-card)] overflow-hidden shadow-sm">
             <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-muted/50 border-b border-border text-muted-foreground uppercase tracking-wider font-semibold">
+              <table className="table-gold w-full text-xs text-left">
+                <thead>
                   <tr>
                     <th className="py-3 px-4">Item Name</th>
                     <th className="py-3 px-4">Type</th>
@@ -983,58 +1089,71 @@ export function DenominationsClient({
                     <th className="py-3 px-4 text-right">Standard Weight</th>
                     <th className="py-3 px-4 text-right">Minting / Making Premium</th>
                     <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4 text-right">Edit</th>
+                    {isAdmin && <th className="py-3 px-4 text-right">Actions</th>}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-border/60">
+                <tbody className="divide-y divide-[var(--gs-border)]">
                   {filteredCatalogue.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-10 text-center text-muted-foreground">
+                      <td colSpan={isAdmin ? 8 : 7} className="py-10 text-center text-[var(--brown-light)]">
                         No denominations registered. Click &quot;Seed Standard Catalogue&quot; or &quot;Add Item&quot;.
                       </td>
                     </tr>
                   ) : (
                     filteredCatalogue.map((d) => (
-                      <tr key={d.id} className="hover:bg-muted/20">
-                        <td className="py-3 px-4 font-semibold text-foreground">
+                      <tr key={d.id} className="hover:bg-[var(--cream)]">
+                        <td className="py-3 px-4 font-semibold text-[var(--text-primary)]">
                           {d.name}
                         </td>
                         <td className="py-3 px-4">
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
                               d.type === "BAR"
-                                ? "bg-indigo-500/10 text-indigo-500 border-indigo-500/20"
-                                : "bg-amber-500/10 text-amber-500 border-amber-500/20"
+                                ? "bg-[var(--brown)]/10 text-[var(--brown)] border-[var(--brown)]/20"
+                                : "bg-[var(--gs-primary)]/15 text-[var(--gold-dark)] border-[var(--gs-primary)]/30"
                             }`}
                           >
                             {d.type}
                           </span>
                         </td>
                         <td className="py-3 px-4 font-medium">{d.metal?.name}</td>
-                        <td className="py-3 px-4 text-muted-foreground">{d.purity?.label}</td>
+                        <td className="py-3 px-4 text-[var(--brown-light)]">{d.purity?.label}</td>
                         <td className="py-3 px-4 text-right font-mono font-medium">
                           {parseFloat(d.weightGrams).toFixed(3)} g
                         </td>
-                        <td className="py-3 px-4 text-right font-mono font-bold text-amber-500">
+                        <td className="py-3 px-4 text-right font-mono font-bold text-[var(--gold-dark)]">
                           ₹{parseFloat(d.premiumAmount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                         </td>
                         <td className="py-3 px-4">
                           {d.isActive ? (
                             <span className="text-[10px] font-semibold text-emerald-500">ACTIVE</span>
                           ) : (
-                            <span className="text-[10px] font-semibold text-muted-foreground">INACTIVE</span>
+                            <span className="text-[10px] font-semibold text-[var(--brown-light)]">INACTIVE</span>
                           )}
                         </td>
-                        <td className="py-3 px-4 text-right">
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(d)}
-                            className="p-1 rounded-md hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer"
-                            title="Edit denomination"
-                          >
-                            <Edit2 className="w-3.5 h-3.5" />
-                          </button>
-                        </td>
+                        {isAdmin && (
+                          <td className="py-3 px-4 text-right">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(d)}
+                                className="p-1 rounded-md hover:bg-[var(--cream-dark)] text-[var(--brown-light)] hover:text-[var(--text-primary)] cursor-pointer"
+                                title="Edit denomination"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDelete(d)}
+                                disabled={loading}
+                                className="p-1 rounded-md hover:bg-red-50 text-[var(--brown-light)] hover:text-red-600 cursor-pointer disabled:opacity-50"
+                                title="Delete denomination"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        )}
                       </tr>
                     ))
                   )}
@@ -1267,21 +1386,31 @@ export function DenominationsClient({
               </label>
             </div>
 
-            <div className="flex justify-end gap-2 border-t border-[var(--gs-border)] pt-2">
+            <div className="flex items-center justify-between gap-2 border-t border-[var(--gs-border)] pt-2">
               <button
                 type="button"
-                onClick={() => setEditingItem(null)}
-                className="rounded-lg border border-[var(--gs-border)] px-3.5 py-1.5 font-semibold text-[var(--brown)]"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
+                onClick={() => editingItem && void handleDelete(editingItem)}
                 disabled={loading}
-                className="btn-gold rounded-lg px-3.5 py-1.5 font-semibold disabled:opacity-50"
+                className="rounded-lg border border-red-200 px-3.5 py-1.5 font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50"
               >
-                {loading ? "Saving…" : "Save Changes"}
+                Delete
               </button>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingItem(null)}
+                  className="rounded-lg border border-[var(--gs-border)] px-3.5 py-1.5 font-semibold text-[var(--brown)]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="btn-gold rounded-lg px-3.5 py-1.5 font-semibold disabled:opacity-50"
+                >
+                  {loading ? "Saving…" : "Save Changes"}
+                </button>
+              </div>
             </div>
           </form>
         </SettingsModalFrame>

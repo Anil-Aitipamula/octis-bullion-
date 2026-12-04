@@ -6,6 +6,7 @@ import {
   listDenominations,
   createDenomination,
   updateDenomination,
+  deleteDenomination,
   calculateDenominationBreakdown,
   getDenominationRateBoard,
   seedStandardDenominations,
@@ -14,6 +15,7 @@ import {
 import {
   CreateDenominationSchema,
   UpdateDenominationSchema,
+  DeleteDenominationSchema,
 } from "@/backend/validations/denomination";
 import { sanitizeErrorMessage } from "@/shared/utils/errors";
 import { serializeForClient } from "@/shared/utils/serialize";
@@ -79,6 +81,22 @@ export async function updateDenominationAction(formData: unknown) {
     return { success: true, data: serializeForClient(denom) };
   } catch (err: unknown) {
     return { success: false, error: sanitizeErrorMessage(err, "Failed to update denomination") };
+  }
+}
+
+export async function deleteDenominationAction(formData: unknown) {
+  try {
+    const user = await requireAdmin();
+    const parsed = DeleteDenominationSchema.parse(formData);
+
+    await deleteDenomination(user.id, user.role, parsed.id);
+
+    revalidatePath("/denominations");
+    revalidatePath("/settings");
+    revalidatePath("/rates");
+    return { success: true };
+  } catch (err: unknown) {
+    return { success: false, error: sanitizeErrorMessage(err, "Failed to delete denomination") };
   }
 }
 
