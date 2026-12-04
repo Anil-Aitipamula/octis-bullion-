@@ -17,7 +17,7 @@ const files = [
   "20261124110000_exchange_item_phase3.sql",
   "20261124120000_refine_phase4.sql",
   "20261124130000_bank_accounts_phase5.sql",
-  "20261124140000_rate_block_partial_fulfillment.sql",
+  "20261124140000_rate_block_partial_fulfilment.sql",
   "20261124141000_rate_block_fulfillment_history.sql",
   "20261124142000_rate_block_fulfillment_reversal.sql",
   "20261124150000_loan_and_stock_closing.sql",
