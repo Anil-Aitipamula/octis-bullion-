@@ -506,7 +506,7 @@ function EditRateModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-transparent">
       <div className="w-full max-w-md bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl p-6 shadow-2xl space-y-4">
         <div className="flex items-center justify-between border-b border-[var(--border-primary)] pb-3">
           <h3 className="text-base font-bold text-[var(--text-primary)] flex items-center gap-2">

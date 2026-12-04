@@ -1042,7 +1042,7 @@ export function DenominationsClient({
 
       {/* Add Modal */}
       {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fadeIn">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-transparent animate-fadeIn">
           <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl relative">
             <h3 className="text-base font-bold text-foreground mb-1">
               Add New Metal Denomination
@@ -1152,7 +1152,7 @@ export function DenominationsClient({
 
       {/* Edit Denomination Modal */}
       {editingItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fadeIn">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-transparent animate-fadeIn">
           <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl relative">
             <h3 className="text-base font-bold text-foreground mb-1">
               Edit Denomination

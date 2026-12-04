@@ -450,7 +450,7 @@ function AddMetalModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-transparent">
       <div className="w-full max-w-md bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl p-6 shadow-2xl space-y-4">
         <h3 className="text-base font-bold text-[var(--text-primary)]">Add New Metal</h3>
         <form onSubmit={handleSubmit} className="space-y-4 text-xs">
@@ -535,7 +535,7 @@ function EditMetalModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-transparent">
       <div className="w-full max-w-md bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl p-6 shadow-2xl space-y-4">
         <h3 className="text-base font-bold text-[var(--text-primary)]">Edit Metal: {metal.code}</h3>
         <form onSubmit={handleSubmit} className="space-y-4 text-xs">
@@ -639,7 +639,7 @@ function AddPurityModal({
     : GOLD_PURITY_OPTIONS.map((o) => ({ value: o.value, label: o.label }));
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-transparent">
       <div className="w-full max-w-md bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl p-6 shadow-2xl space-y-4">
         <h3 className="text-base font-bold text-[var(--text-primary)]">Add New Purity</h3>
         <p className="text-[11px] text-[var(--text-muted)]">
@@ -776,7 +776,7 @@ function EditPurityModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-transparent">
       <div className="w-full max-w-md bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl p-6 shadow-2xl space-y-4">
         <h3 className="text-base font-bold text-[var(--text-primary)]">Edit Purity: {purity.label}</h3>
         <form onSubmit={handleSubmit} className="space-y-4 text-xs">
