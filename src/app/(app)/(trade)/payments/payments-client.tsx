@@ -544,7 +544,6 @@ export function PaymentsClient({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search payment, party, ref..."
             className="input-gold !w-full h-9 text-xs"
             style={{ paddingLeft: "2rem" }}
           />
@@ -828,7 +827,6 @@ export function PaymentsClient({
                       min="1"
                       value={amount}
                       onChange={(e) => setAmount(e.target.value)}
-                      placeholder="e.g. 50000"
                       className="w-full pl-8 pr-3 py-2 font-mono font-bold text-sm rounded-xl bg-black/25 border border-[var(--border-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[#C59A58]"
                       required
                     />
@@ -873,7 +871,6 @@ export function PaymentsClient({
                     type="text"
                     value={referenceNumber}
                     onChange={(e) => setReferenceNumber(e.target.value)}
-                    placeholder="e.g. UTR-987241"
                     className="w-full px-3 py-2 rounded-xl bg-black/25 border border-[var(--border-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[#C59A58]"
                   />
                 </div>
@@ -925,7 +922,6 @@ export function PaymentsClient({
                               [item.note]: parseInt(e.target.value) || 0,
                             })
                           }
-                          placeholder="0"
                           className="w-full py-1 text-center font-mono font-bold text-xs rounded-lg bg-black/40 border border-white/10 focus:outline-none focus:border-[#C59A58]"
                         />
                       </div>
@@ -983,7 +979,6 @@ export function PaymentsClient({
                   rows={2}
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  placeholder="e.g. Part payment against invoice, full settlement"
                   className="w-full px-3 py-2 rounded-xl bg-black/25 border border-[var(--border-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[#C59A58]"
                 />
               </div>
@@ -1170,7 +1165,6 @@ export function PaymentsClient({
                 type="text"
                 value={cancelReason}
                 onChange={(e) => setCancelReason(e.target.value)}
-                placeholder="e.g. Wrong amount entered"
                 className="w-full px-3 py-2 rounded-xl bg-black/25 border border-[var(--border-primary)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-red-500"
                 required
               />

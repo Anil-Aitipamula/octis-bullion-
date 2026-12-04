@@ -10,6 +10,7 @@ import {
 } from "@/backend/services/denomination-service";
 import { requireUser } from "@/backend/auth/session";
 import { ensureSaleSchema } from "@/backend/db/ensure-sale";
+import { ensureSaleItemSchema } from "@/backend/db/ensure-sale-item";
 import { Metal, Purity, RateBlock, Sale } from "@/backend/db";
 import { SalesClient } from "./sales-client";
 
@@ -19,9 +20,13 @@ export const metadata = {
 
 export default async function SalesPage() {
   const user = await requireUser();
-  await ensureSaleSchema();
+  await Promise.all([ensureSaleSchema(), ensureSaleItemSchema()]);
 
-  await seedStandardDenominations(user.id);
+  try {
+    await seedStandardDenominations(user.id);
+  } catch (err) {
+    console.error("seedStandardDenominations failed", err);
+  }
 
   const [salesRaw, metals, counterparties, rateBlocks, bankAccounts, denominations] =
     await Promise.all([
@@ -37,7 +42,10 @@ export default async function SalesPage() {
         order: [["createdAt", "DESC"]],
       }),
       listBankAccounts(false),
-      listDenominations({ isActive: true }),
+      listDenominations({ isActive: true }).catch((err) => {
+        console.error("listDenominations failed", err);
+        return [];
+      }),
     ]);
   const sales = await attachSalePaymentSummaries(salesRaw);
 

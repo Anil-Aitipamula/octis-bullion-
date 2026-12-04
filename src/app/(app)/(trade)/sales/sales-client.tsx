@@ -425,7 +425,6 @@ export function SalesClient({
           <Search className="pointer-events-none absolute left-2.5 top-1/2 z-10 h-3.5 w-3.5 -translate-y-1/2 text-[var(--brown-light)]" />
           <input
             type="text"
-            placeholder="Search invoice or buyer"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="input-gold !w-full h-9 text-xs"
@@ -835,7 +834,6 @@ export function SalesClient({
                 rows={3}
                 value={cancelReason}
                 onChange={(e) => setCancelReason(e.target.value)}
-                placeholder="e.g. Order cancelled by buyer, return of bullion, payment failure"
                 className="w-full p-2.5 text-xs rounded-xl bg-[var(--bg-input)] border border-[var(--border-primary)] text-[var(--text-primary)]"
               />
             </div>
@@ -1634,7 +1632,6 @@ function NewSaleModal({
                 value={itemCode}
                 onChange={(e) => setItemCode(e.target.value)}
                 className={field}
-                placeholder="e.g. BAR-100g"
               />
             </div>
             <div className="min-w-0 sm:col-span-2">
@@ -1644,7 +1641,6 @@ function NewSaleModal({
                 value={itemName}
                 onChange={(e) => setItemName(e.target.value)}
                 className={field}
-                placeholder="e.g. 100g Cast Bar"
               />
             </div>
             <div className="min-w-0">
@@ -1731,7 +1727,6 @@ function NewSaleModal({
               <label className={lbl} style={lblColor}>Weight (g)</label>
               <input
                 type="text"
-                placeholder="0.0000"
                 value={weightGrams}
                 onChange={(e) => setWeightGrams(e.target.value)}
                 className={`${field} font-mono ${
@@ -1753,7 +1748,6 @@ function NewSaleModal({
               </label>
               <input
                 type="text"
-                placeholder={rateType === "FIXED" ? "0.00" : "Optional"}
                 value={ratePerGram}
                 onChange={(e) => setRatePerGram(e.target.value)}
                 className={`${field} font-mono`}
@@ -1763,7 +1757,6 @@ function NewSaleModal({
               <label className={lbl} style={lblColor}>Making / premium (₹)</label>
               <input
                 type="text"
-                placeholder="Stored only"
                 value={makingCharge}
                 onChange={(e) => setMakingCharge(e.target.value)}
                 className={`${field} font-mono`}
@@ -1773,19 +1766,19 @@ function NewSaleModal({
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
             <div className="min-w-0">
               <label className={lbl} style={lblColor}>Booking / g</label>
-              <input type="text" value={bookingRate} onChange={(e) => setBookingRate(e.target.value)} placeholder="Optional" className={`${field} font-mono`} />
+              <input type="text" value={bookingRate} onChange={(e) => setBookingRate(e.target.value)} className={`${field} font-mono`} />
             </div>
             <div className="min-w-0">
               <label className={lbl} style={lblColor}>Origin</label>
-              <input type="text" value={origin} onChange={(e) => setOrigin(e.target.value)} placeholder="Optional" className={field} />
+              <input type="text" value={origin} onChange={(e) => setOrigin(e.target.value)} className={field} />
             </div>
             <div className="min-w-0">
               <label className={lbl} style={lblColor}>Discount (₹)</label>
-              <input type="text" value={discountAmount} onChange={(e) => setDiscountAmount(e.target.value)} placeholder="0.00" className={`${field} font-mono`} />
+              <input type="text" value={discountAmount} onChange={(e) => setDiscountAmount(e.target.value)} className={`${field} font-mono`} />
             </div>
             <div className="min-w-0">
               <label className={lbl} style={lblColor}>Other (₹)</label>
-              <input type="text" value={otherCharges} onChange={(e) => setOtherCharges(e.target.value)} placeholder="0.00" className={`${field} font-mono`} />
+              <input type="text" value={otherCharges} onChange={(e) => setOtherCharges(e.target.value)} className={`${field} font-mono`} />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
@@ -1795,15 +1788,15 @@ function NewSaleModal({
             </div>
             <div className="min-w-0">
               <label className={lbl} style={lblColor}>Unit</label>
-              <input type="text" value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="pc" className={field} />
+              <input type="text" value={unit} onChange={(e) => setUnit(e.target.value)} className={field} />
             </div>
             <div className="min-w-0">
               <label className={lbl} style={lblColor}>Calc. wt (g)</label>
-              <input type="text" value={calculatedWeight} onChange={(e) => setCalculatedWeight(e.target.value)} placeholder="Stored" className={`${field} font-mono`} />
+              <input type="text" value={calculatedWeight} onChange={(e) => setCalculatedWeight(e.target.value)} className={`${field} font-mono`} />
             </div>
             <div className="min-w-0">
               <label className={lbl} style={lblColor}>TDS (₹)</label>
-              <input type="text" value={tdsAmount} onChange={(e) => setTdsAmount(e.target.value)} placeholder="Stored" className={`${field} font-mono`} />
+              <input type="text" value={tdsAmount} onChange={(e) => setTdsAmount(e.target.value)} className={`${field} font-mono`} />
             </div>
           </div>
 
@@ -1920,7 +1913,6 @@ function NewSaleModal({
             <label className={lbl} style={lblColor}>Notes</label>
             <input
               type="text"
-              placeholder="Optional"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               className={field}
@@ -2565,7 +2557,6 @@ function FixSaleRateModal({
             <input
               type="text"
               autoFocus
-              placeholder="e.g. 7450.00"
               value={fixedRate}
               onChange={(e) => setFixedRate(e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-primary)] text-sm text-[var(--text-primary)] font-mono font-bold focus:border-amber-500 focus:outline-hidden"
@@ -2587,7 +2578,6 @@ function FixSaleRateModal({
             </label>
             <input
               type="text"
-              placeholder="e.g. Rate locked per customer call"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-primary)] text-xs text-[var(--text-primary)] focus:border-[#C59A58] focus:outline-hidden"
