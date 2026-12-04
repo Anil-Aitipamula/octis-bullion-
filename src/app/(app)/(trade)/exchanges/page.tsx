@@ -94,10 +94,14 @@ export default async function ExchangesPage() {
               ((entry as { paymentMode?: string | null }).paymentMode as
                 | "CASH"
                 | "BANK_TRANSFER"
+                | "OTHER"
                 | "UPI"
                 | "RTGS_NEFT"
                 | null) || "CASH",
             bankAccountId: (entry as { bankAccountId?: string | null }).bankAccountId || "",
+            amountPaid: (entry as { amountPaid?: string }).amountPaid || "0",
+            settlementDue: (entry as { settlementDue?: string }).settlementDue || "0",
+            paymentStatus: (entry as { paymentStatus?: "PENDING" | "PARTIAL" | "PAID" }).paymentStatus,
             status: entry.status,
             cancelReason: entry.cancelReason || "",
             items: (entry.items || []).map((item) => ({

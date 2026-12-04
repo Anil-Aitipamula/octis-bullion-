@@ -13,6 +13,7 @@ import {
 } from "@/shared/print/bill-print-css";
 import type { TaxInvoiceBillData } from "@/shared/print/tax-invoice";
 import type { ShopPrintProfile } from "@/frontend/components/payments/payment-voucher-bill";
+import { DEFAULT_SHOP_PRINT_PROFILE } from "@/shared/print/shop-print-profile";
 
 const BILL_FONT = 'Arial, Helvetica, "Segoe UI", sans-serif';
 const DATE_ONLY_ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -31,10 +32,8 @@ const thStyle: CSSProperties = {
 };
 
 const DEFAULT_PROFILE: ShopPrintProfile = {
-  store_name: "OCTIS BULLION TRADE",
-  tagline: "Bullion Trade Desk",
-  footer_text: "PREMIUM BULLION TRADE",
-  terms_footer_note: "E&O.E :: For Terms & Conditions SEE Overleaf.",
+  ...DEFAULT_SHOP_PRINT_PROFILE,
+  footer_text: DEFAULT_SHOP_PRINT_PROFILE.footer_text || "PREMIUM BULLION TRADE",
 };
 
 function formatBillDate(source: string | Date | null | undefined): string {

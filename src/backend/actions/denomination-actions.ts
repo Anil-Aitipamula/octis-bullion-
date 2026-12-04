@@ -49,6 +49,7 @@ export async function createDenominationAction(formData: unknown) {
     });
 
     revalidatePath("/denominations");
+    revalidatePath("/settings");
     revalidatePath("/rates");
     return { success: true, data: serializeForClient(denom) };
   } catch (err: unknown) {

@@ -38,6 +38,8 @@ type Props = {
   }) => void;
   disabled?: boolean;
   labelStyle?: CSSProperties;
+  /** Hide delivery select (e.g. Exchange settlement has no delivery status). */
+  showDelivery?: boolean;
 };
 
 /**
@@ -61,6 +63,7 @@ export function CashBankSettlementFields({
   onSettlementChange,
   disabled,
   labelStyle = { color: "#8b4513" },
+  showDelivery = true,
 }: Props) {
   const settlement = useMemo(
     () =>
@@ -219,23 +222,25 @@ export function CashBankSettlementFields({
         </div>
       </div>
 
-      <div className="min-w-0">
-        <label className="mb-1 block text-xs font-bold uppercase" style={labelStyle}>
-          Delivery
-        </label>
-        <select
-          value={deliveryStatus}
-          disabled={disabled}
-          onChange={(e) => onDeliveryStatusChange(e.target.value as InvoiceDeliveryStatus)}
-          className="input-gold w-full text-sm"
-        >
-          {INVOICE_DELIVERY_STATUS_OPTIONS.map((o) => (
-            <option key={o.key} value={o.key}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-      </div>
+      {showDelivery && (
+        <div className="min-w-0">
+          <label className="mb-1 block text-xs font-bold uppercase" style={labelStyle}>
+            Delivery
+          </label>
+          <select
+            value={deliveryStatus}
+            disabled={disabled}
+            onChange={(e) => onDeliveryStatusChange(e.target.value as InvoiceDeliveryStatus)}
+            className="input-gold w-full text-sm"
+          >
+            {INVOICE_DELIVERY_STATUS_OPTIONS.map((o) => (
+              <option key={o.key} value={o.key}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
     </div>
   );
 }

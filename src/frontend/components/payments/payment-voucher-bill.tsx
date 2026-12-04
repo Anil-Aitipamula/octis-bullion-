@@ -13,6 +13,12 @@ import {
   type BillPrintMargins,
 } from "@/shared/print/bill-print-css";
 import type { PaymentVoucherBill } from "@/shared/print/map-payment-voucher-to-bill";
+import {
+  DEFAULT_SHOP_PRINT_PROFILE,
+  type ShopPrintProfile,
+} from "@/shared/print/shop-print-profile";
+
+export type { ShopPrintProfile };
 
 const BILL_FONT = 'Arial, Helvetica, "Segoe UI", sans-serif';
 const DATE_ONLY_ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -29,21 +35,9 @@ const thStyle: CSSProperties = {
   textAlign: "center",
 };
 
-export type ShopPrintProfile = {
-  store_name: string;
-  tagline?: string;
-  address?: string;
-  phone?: string;
-  gstin?: string;
-  bank_details?: string;
-  terms_footer_note?: string;
-  footer_text?: string;
-};
-
 const DEFAULT_PROFILE: ShopPrintProfile = {
-  store_name: "OCTIS BULLION TRADE",
-  tagline: "Bullion Trade Desk",
-  footer_text: "THANK YOU",
+  ...DEFAULT_SHOP_PRINT_PROFILE,
+  footer_text: DEFAULT_SHOP_PRINT_PROFILE.footer_text || "THANK YOU",
 };
 
 function formatBillDate(source: string | Date | null | undefined): string {

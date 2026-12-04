@@ -62,26 +62,58 @@ export const SaveExchangeSchema = z.object({
   sellDiscount: optionalDecimal("Sell discount"),
   sellCharges: optionalDecimal("Sell charges"),
   sellReceipt: optionalDecimal("Sell receipt"),
-  paymentMode: z.enum(["CASH", "BANK_TRANSFER", "UPI", "RTGS_NEFT"]).optional().default("CASH"),
+  paymentMode: z
+    .enum(["CASH", "BANK_TRANSFER", "OTHER", "UPI", "RTGS_NEFT"])
+    .optional()
+    .default("CASH"),
   bankAccountId: z.string().optional().nullable(),
+  cashAmount: optionalDecimal("Cash amount"),
+  bankAmount: optionalDecimal("Bank amount"),
   items: z.array(ExchangeItemSchema).min(1, "Add at least one item"),
 }).superRefine((data, ctx) => {
   const paid = Number(data.purchaseReceipt || 0);
   const received = Number(data.sellReceipt || 0);
-  const hasMoney =
+  const cash = Number(data.cashAmount || 0);
+  const bank = Number(data.bankAmount || 0);
+  const hasDue =
     (Number.isFinite(paid) && paid > 0) || (Number.isFinite(received) && received > 0);
-  if (hasMoney && !data.counterpartyId) {
+  const hasInstallment =
+    (Number.isFinite(cash) && cash > 0) || (Number.isFinite(bank) && bank > 0);
+  if ((hasDue || hasInstallment) && !data.counterpartyId) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       message: "Select a customer/vendor when Exchange has cash or bank settlement.",
       path: ["counterpartyId"],
     });
   }
-  const mode = data.paymentMode || "CASH";
-  if (hasMoney && ["BANK_TRANSFER", "UPI", "RTGS_NEFT"].includes(mode) && !data.bankAccountId) {
+  if (hasInstallment && Number.isFinite(bank) && bank > 0 && !data.bankAccountId) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: "Select a bank account for bank settlement.",
+      message: "Select a bank account for the bank settlement leg.",
+      path: ["bankAccountId"],
+    });
+  }
+});
+
+export const ExchangeCashBankSchema = z.object({
+  exchangeId: z.string().min(1),
+  cashAmount: optionalDecimal("Cash amount"),
+  bankAmount: optionalDecimal("Bank amount"),
+  bankAccountId: z.string().optional().nullable(),
+}).superRefine((data, ctx) => {
+  const cash = Number(data.cashAmount || 0);
+  const bank = Number(data.bankAmount || 0);
+  if ((!Number.isFinite(cash) || cash <= 0) && (!Number.isFinite(bank) || bank <= 0)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Enter a cash or bank amount.",
+      path: ["cashAmount"],
+    });
+  }
+  if (Number.isFinite(bank) && bank > 0 && !data.bankAccountId) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Select a bank account for the bank settlement leg.",
       path: ["bankAccountId"],
     });
   }

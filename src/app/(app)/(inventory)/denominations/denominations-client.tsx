@@ -28,6 +28,7 @@ import {
   seedStandardDenominationsAction,
 } from "@/backend/actions/denomination-actions";
 import { MetalPurityField } from "@/frontend/components/ui/metal-purity-field";
+import { SettingsModalFrame } from "@/frontend/components/ui/settings-modal-frame";
 import { defaultPurityId, type PurityRow } from "@/shared/purity/match";
 
 interface DenominationItem {
@@ -317,6 +318,7 @@ export function DenominationsClient({
 
   const openEditModal = (d: DenominationItem) => {
     const metal = metals.find((m) => m.id === d.metalId);
+    setError(null);
     setEditPurities(metal?.purities || []);
     setEditForm({
       metalId: d.metalId,
@@ -956,7 +958,10 @@ export function DenominationsClient({
               </div>
 
               <button
-                onClick={() => setIsAddModalOpen(true)}
+                onClick={() => {
+                  setError(null);
+                  setIsAddModalOpen(true);
+                }}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition-colors shadow-sm cursor-pointer whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -1042,236 +1047,244 @@ export function DenominationsClient({
 
       {/* Add Modal */}
       {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-transparent animate-fadeIn">
-          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl relative">
-            <h3 className="text-base font-bold text-foreground mb-1">
-              Add New Metal Denomination
-            </h3>
-            <p className="text-xs text-muted-foreground mb-4">
-              Register a minted coin or cast bar in the system catalogue
-            </p>
+        <SettingsModalFrame onClose={() => setIsAddModalOpen(false)}>
+          <h3 className="mb-1 text-base font-bold text-[var(--text-primary)]">
+            Add New Metal Denomination
+          </h3>
+          <p className="mb-4 text-xs text-[var(--text-muted)]">
+            Register a minted coin or cast bar in the system catalogue
+          </p>
 
-            <form onSubmit={handleAddSubmit} className="space-y-4 text-xs">
+          {error && (
+            <p className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+              {error}
+            </p>
+          )}
+
+          <form onSubmit={handleAddSubmit} className="space-y-4 text-xs">
+            <div>
+              <label className="mb-1 block font-semibold text-[var(--brown)]">Denomination Name *</label>
+              <input
+                type="text"
+                required
+                value={addForm.name}
+                onChange={(e) => setAddForm({ ...addForm, name: e.target.value })}
+                className="w-full rounded-lg border border-[var(--gs-border)] bg-white px-3 py-2 text-[var(--text-primary)]"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block font-semibold mb-1">Denomination Name *</label>
-                <input
-                  type="text"
+                <label className="mb-1 block font-semibold text-[var(--brown)]">Metal</label>
+                <select
+                  value={addForm.metalId}
+                  onChange={(e) => setAddForm({ ...addForm, metalId: e.target.value })}
+                  className="w-full rounded-lg border border-[var(--gs-border)] bg-white px-3 py-2 text-[var(--text-primary)]"
+                >
+                  {metals.map((m) => (
+                    <option key={m.id} value={m.id}>{m.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-[var(--brown)]">Purity</label>
+                <MetalPurityField
+                  metalId={addForm.metalId}
+                  metalCode={addMetal?.code}
+                  purities={addPurities}
+                  value={addForm.purityId}
+                  onChange={(id) => setAddForm({ ...addForm, purityId: id })}
+                  onPuritiesChange={setAddPurities}
+                  className="w-full rounded-lg border border-[var(--gs-border)] bg-white px-3 py-2 text-[var(--text-primary)]"
                   required
-                  value={addForm.name}
-                  onChange={(e) => setAddForm({ ...addForm, name: e.target.value })}
-                  className="w-full px-3 py-2 rounded-lg border border-input bg-background"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="mb-1 block font-semibold text-[var(--brown)]">Type</label>
+                <select
+                  value={addForm.type}
+                  onChange={(e) => setAddForm({ ...addForm, type: e.target.value as "BAR" | "COIN" })}
+                  className="w-full rounded-lg border border-[var(--gs-border)] bg-white px-3 py-2 text-[var(--text-primary)]"
+                >
+                  <option value="COIN">COIN</option>
+                  <option value="BAR">BAR</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-[var(--brown)]">Weight (g) *</label>
+                <input
+                  type="number"
+                  step="0.001"
+                  required
+                  value={addForm.weightGrams}
+                  onChange={(e) => setAddForm({ ...addForm, weightGrams: e.target.value })}
+                  className="w-full rounded-lg border border-[var(--gs-border)] bg-white px-3 py-2 font-mono text-[var(--text-primary)]"
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold mb-1">Metal</label>
-                  <select
-                    value={addForm.metalId}
-                    onChange={(e) => setAddForm({ ...addForm, metalId: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-input bg-background"
-                  >
-                    {metals.map((m) => (
-                      <option key={m.id} value={m.id}>{m.name}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-semibold mb-1">Purity</label>
-                  <MetalPurityField
-                    metalId={addForm.metalId}
-                    metalCode={addMetal?.code}
-                    purities={addPurities}
-                    value={addForm.purityId}
-                    onChange={(id) => setAddForm({ ...addForm, purityId: id })}
-                    onPuritiesChange={setAddPurities}
-                    className="w-full px-3 py-2 rounded-lg border border-input bg-background"
-                    required
-                  />
-                </div>
+              <div>
+                <label className="mb-1 block font-semibold text-[var(--brown)]">Premium (₹)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={addForm.premiumAmount}
+                  onChange={(e) => setAddForm({ ...addForm, premiumAmount: e.target.value })}
+                  className="w-full rounded-lg border border-[var(--gs-border)] bg-white px-3 py-2 font-mono text-[var(--text-primary)]"
+                />
               </div>
+            </div>
 
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="block font-semibold mb-1">Type</label>
-                  <select
-                    value={addForm.type}
-                    onChange={(e) => setAddForm({ ...addForm, type: e.target.value as any })}
-                    className="w-full px-3 py-2 rounded-lg border border-input bg-background"
-                  >
-                    <option value="COIN">COIN</option>
-                    <option value="BAR">BAR</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-semibold mb-1">Weight (g) *</label>
-                  <input
-                    type="number"
-                    step="0.001"
-                    required
-                    value={addForm.weightGrams}
-                    onChange={(e) => setAddForm({ ...addForm, weightGrams: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-input bg-background font-mono"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-semibold mb-1">Premium (₹)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={addForm.premiumAmount}
-                    onChange={(e) => setAddForm({ ...addForm, premiumAmount: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-input bg-background font-mono"
-                  />
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2 border-t border-border">
-                <button
-                  type="button"
-                  onClick={() => setIsAddModalOpen(false)}
-                  className="px-3.5 py-1.5 rounded-lg border border-border"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="px-3.5 py-1.5 rounded-lg bg-primary text-primary-foreground font-semibold"
-                >
-                  Save Item
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+            <div className="flex justify-end gap-2 border-t border-[var(--gs-border)] pt-2">
+              <button
+                type="button"
+                onClick={() => setIsAddModalOpen(false)}
+                className="rounded-lg border border-[var(--gs-border)] px-3.5 py-1.5 font-semibold text-[var(--brown)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={loading}
+                className="btn-gold rounded-lg px-3.5 py-1.5 font-semibold disabled:opacity-50"
+              >
+                {loading ? "Saving…" : "Save Item"}
+              </button>
+            </div>
+          </form>
+        </SettingsModalFrame>
       )}
 
       {/* Edit Denomination Modal */}
       {editingItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-transparent animate-fadeIn">
-          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl relative">
-            <h3 className="text-base font-bold text-foreground mb-1">
-              Edit Denomination
-            </h3>
-            <p className="text-xs text-muted-foreground mb-4">
-              Update name, metal, purity, type, weight, premium, and status
-            </p>
+        <SettingsModalFrame onClose={() => setEditingItem(null)}>
+          <h3 className="mb-1 text-base font-bold text-[var(--text-primary)]">
+            Edit Denomination
+          </h3>
+          <p className="mb-4 text-xs text-[var(--text-muted)]">
+            Update name, metal, purity, type, weight, premium, and status
+          </p>
 
-            <form onSubmit={handleEditSubmit} className="space-y-4 text-xs">
+          {error && (
+            <p className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+              {error}
+            </p>
+          )}
+
+          <form onSubmit={handleEditSubmit} className="space-y-4 text-xs">
+            <div>
+              <label className="mb-1 block font-semibold text-[var(--brown)]">Denomination Name *</label>
+              <input
+                type="text"
+                required
+                value={editForm.name}
+                onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                className="w-full rounded-lg border border-[var(--gs-border)] bg-white px-3 py-2 text-[var(--text-primary)]"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block font-semibold mb-1">Denomination Name *</label>
-                <input
-                  type="text"
+                <label className="mb-1 block font-semibold text-[var(--brown)]">Metal</label>
+                <select
+                  value={editForm.metalId}
+                  onChange={(e) => setEditForm({ ...editForm, metalId: e.target.value })}
+                  className="w-full rounded-lg border border-[var(--gs-border)] bg-white px-3 py-2 text-[var(--text-primary)]"
+                >
+                  {metals.map((m) => (
+                    <option key={m.id} value={m.id}>{m.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-[var(--brown)]">Purity</label>
+                <MetalPurityField
+                  metalId={editForm.metalId}
+                  metalCode={editMetal?.code}
+                  purities={editPurities}
+                  value={editForm.purityId}
+                  onChange={(id) => setEditForm({ ...editForm, purityId: id })}
+                  onPuritiesChange={setEditPurities}
+                  className="w-full rounded-lg border border-[var(--gs-border)] bg-white px-3 py-2 text-[var(--text-primary)]"
                   required
-                  value={editForm.name}
-                  onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
-                  className="w-full px-3 py-2 rounded-lg border border-input bg-background"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="mb-1 block font-semibold text-[var(--brown)]">Type</label>
+                <select
+                  value={editForm.type}
+                  onChange={(e) =>
+                    setEditForm({ ...editForm, type: e.target.value as "BAR" | "COIN" })
+                  }
+                  className="w-full rounded-lg border border-[var(--gs-border)] bg-white px-3 py-2 text-[var(--text-primary)]"
+                >
+                  <option value="COIN">COIN</option>
+                  <option value="BAR">BAR</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-[var(--brown)]">Weight (g) *</label>
+                <input
+                  type="number"
+                  step="0.001"
+                  required
+                  value={editForm.weightGrams}
+                  onChange={(e) => setEditForm({ ...editForm, weightGrams: e.target.value })}
+                  className="w-full rounded-lg border border-[var(--gs-border)] bg-white px-3 py-2 font-mono text-[var(--text-primary)]"
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold mb-1">Metal</label>
-                  <select
-                    value={editForm.metalId}
-                    onChange={(e) => setEditForm({ ...editForm, metalId: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-input bg-background"
-                  >
-                    {metals.map((m) => (
-                      <option key={m.id} value={m.id}>{m.name}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-semibold mb-1">Purity</label>
-                  <MetalPurityField
-                    metalId={editForm.metalId}
-                    metalCode={editMetal?.code}
-                    purities={editPurities}
-                    value={editForm.purityId}
-                    onChange={(id) => setEditForm({ ...editForm, purityId: id })}
-                    onPuritiesChange={setEditPurities}
-                    className="w-full px-3 py-2 rounded-lg border border-input bg-background"
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="block font-semibold mb-1">Type</label>
-                  <select
-                    value={editForm.type}
-                    onChange={(e) =>
-                      setEditForm({ ...editForm, type: e.target.value as "BAR" | "COIN" })
-                    }
-                    className="w-full px-3 py-2 rounded-lg border border-input bg-background"
-                  >
-                    <option value="COIN">COIN</option>
-                    <option value="BAR">BAR</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-semibold mb-1">Weight (g) *</label>
-                  <input
-                    type="number"
-                    step="0.001"
-                    required
-                    value={editForm.weightGrams}
-                    onChange={(e) => setEditForm({ ...editForm, weightGrams: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-input bg-background font-mono"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-semibold mb-1">Premium (₹)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={editForm.premiumAmount}
-                    onChange={(e) => setEditForm({ ...editForm, premiumAmount: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-input bg-background font-mono"
-                  />
-                </div>
-              </div>
-
               <div>
-                <label className="inline-flex items-center gap-2 font-semibold">
-                  <input
-                    type="checkbox"
-                    checked={editForm.isActive}
-                    onChange={(e) => setEditForm({ ...editForm, isActive: e.target.checked })}
-                    className="rounded border-input"
-                  />
-                  Active in catalogue
-                </label>
+                <label className="mb-1 block font-semibold text-[var(--brown)]">Premium (₹)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={editForm.premiumAmount}
+                  onChange={(e) => setEditForm({ ...editForm, premiumAmount: e.target.value })}
+                  className="w-full rounded-lg border border-[var(--gs-border)] bg-white px-3 py-2 font-mono text-[var(--text-primary)]"
+                />
               </div>
+            </div>
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-border">
-                <button
-                  type="button"
-                  onClick={() => setEditingItem(null)}
-                  className="px-3.5 py-1.5 rounded-lg border border-border"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="px-3.5 py-1.5 rounded-lg bg-primary text-primary-foreground font-semibold"
-                >
-                  Save Changes
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+            <div>
+              <label className="inline-flex items-center gap-2 font-semibold text-[var(--brown)]">
+                <input
+                  type="checkbox"
+                  checked={editForm.isActive}
+                  onChange={(e) => setEditForm({ ...editForm, isActive: e.target.checked })}
+                  className="rounded border-[var(--gs-border)]"
+                />
+                Active in catalogue
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-[var(--gs-border)] pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingItem(null)}
+                className="rounded-lg border border-[var(--gs-border)] px-3.5 py-1.5 font-semibold text-[var(--brown)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={loading}
+                className="btn-gold rounded-lg px-3.5 py-1.5 font-semibold disabled:opacity-50"
+              >
+                {loading ? "Saving…" : "Save Changes"}
+              </button>
+            </div>
+          </form>
+        </SettingsModalFrame>
       )}
     </div>
   );

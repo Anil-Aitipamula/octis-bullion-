@@ -24,7 +24,12 @@ async function main() {
 
   console.log("🌱 Seeding App Settings...");
   const settings = [
-    { key: "company.name", value: "Bullion Trade Desk" },
+    { key: "company.name", value: "Vibhava Gold" },
+    {
+      key: "company.address",
+      value:
+        "Shop no:3, Raja gopalachari street, opp Krishna Residency hotel, AMC complex, Governorpet, Vijayawada",
+    },
     { key: "system.currency", value: "INR" },
     { key: "system.timezone", value: "Asia/Kolkata" },
   ];

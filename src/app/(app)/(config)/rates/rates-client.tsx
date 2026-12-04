@@ -21,6 +21,7 @@ import {
 } from "@/backend/actions/rate-actions";
 import { formatCurrency, formatDate } from "@/shared/utils/helpers";
 import { calculateLandedCost } from "@/shared/domain/landed-cost";
+import { SettingsModalFrame } from "@/frontend/components/ui/settings-modal-frame";
 import { any } from "zod";
 
 interface RateRow {
@@ -506,16 +507,16 @@ function EditRateModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-transparent">
-      <div className="w-full max-w-md bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl p-6 shadow-2xl space-y-4">
+    <SettingsModalFrame onClose={onClose}>
+      <div className="space-y-4">
         <div className="flex items-center justify-between border-b border-[var(--border-primary)] pb-3">
-          <h3 className="text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
-            <TrendingUp className="w-4 h-4 text-[#C59A58]" />
+          <h3 className="flex items-center gap-2 text-base font-bold text-[var(--text-primary)]">
+            <TrendingUp className="h-4 w-4 text-[#C59A58]" />
             <span>
               Update {data.metalName} ({data.purityLabel})
             </span>
           </h3>
-          <button onClick={onClose} className="text-xs text-[var(--text-muted)] hover:underline">
+          <button type="button" onClick={onClose} className="text-xs text-[var(--text-muted)] hover:underline">
             Cancel
           </button>
         </div>
@@ -523,7 +524,7 @@ function EditRateModal({
         <form onSubmit={handleSubmit} className="space-y-4 text-xs">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block mb-1 font-semibold text-[var(--text-secondary)]">
+              <label className="mb-1 block font-semibold text-[var(--text-secondary)]">
                 Shop Buying Rate (₹/g) *
               </label>
               <input
@@ -533,11 +534,11 @@ function EditRateModal({
                 value={buyRate}
                 onChange={(e) => setBuyRate(e.target.value)}
                 placeholder="e.g. 7150.00"
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-primary)] font-mono text-[var(--text-primary)]"
+                className="w-full rounded-xl border border-[var(--border-primary)] bg-white px-3 py-2 font-mono text-[var(--text-primary)]"
               />
             </div>
             <div>
-              <label className="block mb-1 font-semibold text-[var(--text-secondary)]">
+              <label className="mb-1 block font-semibold text-[var(--text-secondary)]">
                 Shop Selling Rate (₹/g) *
               </label>
               <input
@@ -546,14 +547,14 @@ function EditRateModal({
                 value={sellRate}
                 onChange={(e) => setSellRate(e.target.value)}
                 placeholder="e.g. 7250.00"
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-primary)] font-mono text-[var(--text-primary)] font-bold text-[#C59A58]"
+                className="w-full rounded-xl border border-[var(--border-primary)] bg-white px-3 py-2 font-mono font-bold text-[#C59A58]"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block mb-1 font-semibold text-[var(--text-secondary)]">
+              <label className="mb-1 block font-semibold text-[var(--text-secondary)]">
                 Retail Margin (₹/g)
               </label>
               <input
@@ -561,11 +562,11 @@ function EditRateModal({
                 value={marginPerGram}
                 onChange={(e) => setMarginPerGram(e.target.value)}
                 placeholder="e.g. 50.00"
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-primary)] font-mono text-[var(--text-primary)]"
+                className="w-full rounded-xl border border-[var(--border-primary)] bg-white px-3 py-2 font-mono text-[var(--text-primary)]"
               />
             </div>
             <div>
-              <label className="block mb-1 font-semibold text-[var(--text-secondary)]">
+              <label className="mb-1 block font-semibold text-[var(--text-secondary)]">
                 MCX Benchmark (Optional)
               </label>
               <input
@@ -573,30 +574,30 @@ function EditRateModal({
                 value={mcxBenchmarkRate}
                 onChange={(e) => setMcxBenchmarkRate(e.target.value)}
                 placeholder="e.g. 76000/10g"
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-primary)] font-mono text-[var(--text-primary)]"
+                className="w-full rounded-xl border border-[var(--border-primary)] bg-white px-3 py-2 font-mono text-[var(--text-primary)]"
               />
             </div>
           </div>
 
-          <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border-primary)]">
+          <div className="flex justify-end gap-2 border-t border-[var(--border-primary)] pt-2">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-xs rounded-xl border border-[var(--border-primary)] font-semibold text-[var(--text-secondary)] hover:bg-black/5"
+              className="rounded-xl border border-[var(--border-primary)] px-4 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:bg-black/5"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={loading}
-              className="px-4 py-2 text-xs rounded-xl bg-[#C59A58] text-white font-bold hover:bg-[#af813a] disabled:opacity-50 flex items-center gap-2 shadow-sm"
+              className="flex items-center gap-2 rounded-xl bg-[#C59A58] px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#af813a] disabled:opacity-50"
             >
-              {loading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               Save Rates
             </button>
           </div>
         </form>
       </div>
-    </div>
+    </SettingsModalFrame>
   );
 }

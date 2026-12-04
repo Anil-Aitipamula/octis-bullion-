@@ -22,6 +22,7 @@ import {
   togglePurityActiveAction,
 } from "@/backend/actions/master-actions";
 import { ensureStandardPuritiesAction } from "@/backend/actions/purity-actions";
+import { SettingsModalFrame } from "@/frontend/components/ui/settings-modal-frame";
 import {
   GOLD_PURITY_OPTIONS,
   finenessFraction,
@@ -450,8 +451,8 @@ function AddMetalModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-transparent">
-      <div className="w-full max-w-md bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl p-6 shadow-2xl space-y-4">
+    <SettingsModalFrame onClose={onClose}>
+      <div className="space-y-4">
         <h3 className="text-base font-bold text-[var(--text-primary)]">Add New Metal</h3>
         <form onSubmit={handleSubmit} className="space-y-4 text-xs">
           <div>
@@ -506,7 +507,7 @@ function AddMetalModal({
           </div>
         </form>
       </div>
-    </div>
+    </SettingsModalFrame>
   );
 }
 
@@ -535,8 +536,8 @@ function EditMetalModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-transparent">
-      <div className="w-full max-w-md bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl p-6 shadow-2xl space-y-4">
+    <SettingsModalFrame onClose={onClose}>
+      <div className="space-y-4">
         <h3 className="text-base font-bold text-[var(--text-primary)]">Edit Metal: {metal.code}</h3>
         <form onSubmit={handleSubmit} className="space-y-4 text-xs">
           <div>
@@ -568,7 +569,7 @@ function EditMetalModal({
           </div>
         </form>
       </div>
-    </div>
+    </SettingsModalFrame>
   );
 }
 
@@ -639,8 +640,8 @@ function AddPurityModal({
     : GOLD_PURITY_OPTIONS.map((o) => ({ value: o.value, label: o.label }));
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-transparent">
-      <div className="w-full max-w-md bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl p-6 shadow-2xl space-y-4">
+    <SettingsModalFrame onClose={onClose}>
+      <div className="space-y-4">
         <h3 className="text-base font-bold text-[var(--text-primary)]">Add New Purity</h3>
         <p className="text-[11px] text-[var(--text-muted)]">
           Gold Shop lists: gold 24K / 22K / 18K… · silver 999 / 92.5 · or Custom.
@@ -739,7 +740,7 @@ function AddPurityModal({
           </div>
         </form>
       </div>
-    </div>
+    </SettingsModalFrame>
   );
 }
 
@@ -776,8 +777,8 @@ function EditPurityModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-transparent">
-      <div className="w-full max-w-md bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl p-6 shadow-2xl space-y-4">
+    <SettingsModalFrame onClose={onClose}>
+      <div className="space-y-4">
         <h3 className="text-base font-bold text-[var(--text-primary)]">Edit Purity: {purity.label}</h3>
         <form onSubmit={handleSubmit} className="space-y-4 text-xs">
           <div>
@@ -837,6 +838,6 @@ function EditPurityModal({
           </div>
         </form>
       </div>
-    </div>
+    </SettingsModalFrame>
   );
 }

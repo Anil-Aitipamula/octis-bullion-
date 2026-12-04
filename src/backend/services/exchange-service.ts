@@ -20,22 +20,33 @@ import {
   Counterparty,
   StockMovement,
   Payment,
-  BankAccount,
-  BankLedger,
   runTransaction,
 } from "@/backend/db";
 import { ensureExchangeSchema } from "@/backend/db/ensure-exchange";
 import { writeAudit } from "./audit-service";
 import { assertMetalActive, assertPurityActive } from "./master-service";
 import { assertSufficientStock, UnauthorizedError } from "./stock-service";
-import { modeRequiresBankAccount } from "./bank-account-service";
-import { cancelPostedPaymentsInTransaction } from "./payment-service";
+import {
+  cancelPostedPaymentsInTransaction,
+  createPaymentInTransaction,
+} from "./payment-service";
 import type { Role } from "@/backend/db/types";
-import { generateVoucherNumber, resolveVoucherNumber } from "@/shared/voucher/generate-voucher-number";
+import { resolveVoucherNumber } from "@/shared/voucher/generate-voucher-number";
 import { VOUCHER_PREFIX } from "@/shared/voucher/prefixes";
 import type { ExchangeMode, ExchangeEntryAttributes } from "@/backend/db/models/ExchangeEntry";
+import { validateCashBankSettlement } from "@/shared/utils/cash-bank-settlement";
+import {
+  paymentStatusFromAmounts,
+  type InvoicePaymentStatus,
+} from "@/shared/utils/invoice-settlement";
 
-type SettlementPaymentMode = "CASH" | "BANK_TRANSFER" | "UPI" | "RTGS_NEFT";
+type SettlementPaymentMode = "CASH" | "BANK_TRANSFER" | "OTHER" | "UPI" | "RTGS_NEFT";
+
+export type ExchangeCashBankInput = {
+  cashAmount?: string;
+  bankAmount?: string;
+  bankAccountId?: string | null;
+};
 
 export interface ExchangeLineInput {
   itemCode?: string;
@@ -78,6 +89,37 @@ export interface SaveExchangeInput {
   paymentMode?: SettlementPaymentMode;
   bankAccountId?: string;
   items: ExchangeLineInput[];
+}
+
+function exchangePaymentRef(exchangeId: string) {
+  return `EX-${exchangeId}`;
+}
+
+async function sumExchangePayments(exchangeId: string, t?: Transaction) {
+  const rows = await Payment.findAll({
+    where: { referenceNumber: exchangePaymentRef(exchangeId), status: "POSTED" },
+    transaction: t,
+  });
+  return rows.reduce((sum, row) => sum.plus(row.amount || 0), new Decimal(0));
+}
+
+function settlementDue(entry: {
+  sellReceipt?: string | number | null;
+  purchaseReceipt?: string | number | null;
+  mode?: ExchangeMode;
+}) {
+  const sell = new Decimal(entry.sellReceipt || 0);
+  const purchase = new Decimal(entry.purchaseReceipt || 0);
+  if (sell.gt(0) && purchase.gt(0)) {
+    // Prefer net: one direction only for cash/bank installment UI.
+    const net = sell.minus(purchase);
+    if (net.gt(0)) return { amount: net, type: "PAYMENT_RECEIVED" as const };
+    if (net.lt(0)) return { amount: net.abs(), type: "PAYMENT_MADE" as const };
+    return { amount: new Decimal(0), type: "PAYMENT_RECEIVED" as const };
+  }
+  if (sell.gt(0)) return { amount: sell, type: "PAYMENT_RECEIVED" as const };
+  if (purchase.gt(0)) return { amount: purchase, type: "PAYMENT_MADE" as const };
+  return { amount: new Decimal(0), type: "PAYMENT_RECEIVED" as const };
 }
 
 interface PreparedLine {
@@ -155,9 +197,6 @@ function moneyFields(input: SaveExchangeInput) {
     throw new Error("Select a customer/vendor when Exchange has cash or bank settlement.");
   }
   const paymentMode: SettlementPaymentMode = input.paymentMode || "CASH";
-  if (hasMoney && modeRequiresBankAccount(paymentMode) && !input.bankAccountId?.trim()) {
-    throw new Error("Select a bank account for bank / UPI / RTGS settlement on Exchange.");
-  }
   return {
     makingAmount: optionalDecimal(input.makingAmount, 2, "Making amount")?.toFixed(2) ?? null,
     purchaseRate: optionalDecimal(input.purchaseRate, 4, "Purchase rate")?.toFixed(4) ?? null,
@@ -168,9 +207,7 @@ function moneyFields(input: SaveExchangeInput) {
     sellCharges: optionalDecimal(input.sellCharges, 2, "Sell charges")?.toFixed(2) ?? null,
     sellReceipt: sellReceipt?.toFixed(2) ?? null,
     paymentMode,
-    bankAccountId: hasMoney && modeRequiresBankAccount(paymentMode)
-      ? input.bankAccountId!.trim()
-      : null,
+    bankAccountId: input.bankAccountId?.trim() || null,
   };
 }
 
@@ -194,10 +231,46 @@ export async function listExchanges() {
     include,
     order: [["date", "DESC"], ["createdAt", "DESC"]],
   });
-  return rows.map((row) => {
+  const plains = rows.map((row) => {
     const plain = row.get({ plain: true }) as ExchangeEntryAttributes;
     plain.items = (plain.items || []).slice().sort((a, b) => a.lineNumber - b.lineNumber);
     return plain;
+  });
+  return withExchangePaymentStatus(plains);
+}
+
+export async function withExchangePaymentStatus<
+  T extends {
+    id: string;
+    sellReceipt?: string | number | null;
+    purchaseReceipt?: string | number | null;
+    mode: ExchangeMode;
+  },
+>(
+  rows: T[],
+): Promise<Array<T & { amountPaid: string; paymentStatus: InvoicePaymentStatus; settlementDue: string }>> {
+  if (rows.length === 0) return [];
+  const refs = rows.map((row) => exchangePaymentRef(row.id));
+  const payments = await Payment.findAll({
+    where: { referenceNumber: refs, status: "POSTED" },
+    attributes: ["referenceNumber", "amount"],
+  });
+  const paidMap = new Map<string, Decimal>();
+  for (const payment of payments) {
+    const ref = String(payment.referenceNumber || "");
+    const id = ref.startsWith("EX-") ? ref.slice(3) : "";
+    if (!id) continue;
+    paidMap.set(id, (paidMap.get(id) || new Decimal(0)).plus(payment.amount || 0));
+  }
+  return rows.map((row) => {
+    const due = settlementDue(row).amount;
+    const amountPaid = (paidMap.get(row.id) || new Decimal(0)).toFixed(2);
+    return {
+      ...row,
+      amountPaid,
+      settlementDue: due.toFixed(2),
+      paymentStatus: paymentStatusFromAmounts(due, amountPaid),
+    };
   });
 }
 
@@ -304,81 +377,80 @@ function postedFineWeight(item: ExchangeItem) {
   return fine;
 }
 
-async function nextPaymentNumber(
-  type: "PAYMENT_MADE" | "PAYMENT_RECEIVED",
+async function postExchangeCashLegs(
   t: Transaction,
-  txnDate?: string | Date | null,
+  entry: ExchangeEntry,
+  actorId: string,
+  input: ExchangeCashBankInput = {},
 ) {
-  const prefix =
-    type === "PAYMENT_RECEIVED"
-      ? VOUCHER_PREFIX.PAYMENT_RECEIVED
-      : VOUCHER_PREFIX.PAYMENT_MADE;
-  return generateVoucherNumber(prefix, txnDate, { transaction: t });
-}
+  const due = settlementDue(entry);
+  if (due.amount.lte(0)) return;
 
-async function postExchangeCash(t: Transaction, entry: ExchangeEntry, actorId: string) {
-  const legs: Array<{ type: "PAYMENT_MADE" | "PAYMENT_RECEIVED"; amount: Decimal }> = [];
-  const paid = new Decimal(entry.purchaseReceipt || 0);
-  const received = new Decimal(entry.sellReceipt || 0);
-  if ((entry.mode === "PURCHASE" || entry.mode === "EXCHANGE") && paid.greaterThan(0)) {
-    legs.push({ type: "PAYMENT_MADE", amount: paid });
+  const cash = new Decimal(input.cashAmount || 0);
+  const bank = new Decimal(input.bankAmount || 0);
+  if (cash.lte(0) && bank.lte(0)) {
+    // Pending / partial later — metal posts without money legs.
+    return;
   }
-  if ((entry.mode === "SELL" || entry.mode === "EXCHANGE") && received.greaterThan(0)) {
-    legs.push({ type: "PAYMENT_RECEIVED", amount: received });
-  }
-  if (legs.length === 0) return;
 
   if (!entry.counterpartyId) {
     throw new Error("Select a customer/vendor when Exchange has cash or bank settlement.");
   }
 
-  const paymentMode: SettlementPaymentMode =
-    (entry.paymentMode as SettlementPaymentMode | null) || "CASH";
-  let bankAccount: BankAccount | null = null;
-  if (modeRequiresBankAccount(paymentMode)) {
-    if (!entry.bankAccountId) {
-      throw new Error("Select a bank account for bank / UPI / RTGS settlement on Exchange.");
-    }
-    bankAccount = await BankAccount.findOne({
-      where: { id: entry.bankAccountId, isActive: true },
-      transaction: t,
-      lock: t.LOCK.UPDATE,
-    });
-    if (!bankAccount) throw new Error("Selected bank account is unavailable.");
+  const alreadyPaid = await sumExchangePayments(entry.id, t);
+  const settlement = validateCashBankSettlement({
+    invoiceTotal: due.amount,
+    cashAmount: input.cashAmount || "0",
+    bankAmount: input.bankAmount || "0",
+    alreadyPaid,
+  });
+
+  const bankAccountId =
+    settlement.bank.gt(0)
+      ? (input.bankAccountId || entry.bankAccountId || "").trim() || null
+      : null;
+  if (settlement.bank.gt(0) && !bankAccountId) {
+    throw new Error("Select a bank account for the bank settlement leg.");
   }
 
-  for (const leg of legs) {
-    const payment = await Payment.create({
-      paymentNumber: await nextPaymentNumber(leg.type, t, entry.date),
-      type: leg.type,
+  const noteBase = `Against exchange ${entry.voucherNumber}`;
+  if (settlement.cash.gt(0)) {
+    await createPaymentInTransaction(t, {
+      type: due.type,
       counterpartyId: entry.counterpartyId,
-      partyName: entry.partyName,
+      amount: settlement.cash.toFixed(2),
+      paymentMode: "CASH",
       date: entry.date,
-      amount: leg.amount.toFixed(2),
-      paymentMode,
-      bankAccountId: bankAccount?.id || null,
-      referenceNumber: `EX-${entry.id}`,
-      status: "POSTED",
-      notes: `${paymentMode === "CASH" ? "Cash" : "Bank"} on exchange ${entry.voucherNumber}`,
+      referenceNumber: exchangePaymentRef(entry.id),
+      notes: `${noteBase} · Cash`,
       createdById: actorId,
-    }, { transaction: t });
-    if (bankAccount) {
-      await BankLedger.create(
-        {
-          bankAccountId: bankAccount.id,
-          paymentId: payment.id,
-          entryType: "POSTING",
-          direction: leg.type === "PAYMENT_RECEIVED" ? "CREDIT" : "DEBIT",
-          amount: leg.amount.toFixed(2),
-          entryDate: entry.date,
-        },
-        { transaction: t },
-      );
-    }
+    });
   }
+  if (settlement.bank.gt(0)) {
+    await createPaymentInTransaction(t, {
+      type: due.type,
+      counterpartyId: entry.counterpartyId,
+      amount: settlement.bank.toFixed(2),
+      paymentMode: "BANK_TRANSFER",
+      bankAccountId: bankAccountId!,
+      date: entry.date,
+      referenceNumber: exchangePaymentRef(entry.id),
+      notes: `${noteBase} · Bank`,
+      createdById: actorId,
+    });
+  }
+
+  entry.paymentMode = settlement.paymentMode;
+  entry.bankAccountId = bankAccountId;
+  await entry.save({ transaction: t });
 }
 
-export async function postExchange(actorId: string, _actorRole: Role, exchangeId: string) {
+export async function postExchange(
+  actorId: string,
+  _actorRole: Role,
+  exchangeId: string,
+  cashBank: ExchangeCashBankInput = {},
+) {
   await ensureExchangeSchema();
   return runTransaction(async (t) => {
     const entry = await ExchangeEntry.findByPk(exchangeId, { transaction: t, lock: t.LOCK.UPDATE });
@@ -505,7 +577,7 @@ export async function postExchange(actorId: string, _actorRole: Role, exchangeId
       );
     }
 
-    await postExchangeCash(t, entry, actorId);
+    await postExchangeCashLegs(t, entry, actorId, cashBank);
 
     entry.status = "POSTED";
     await entry.save({ transaction: t });
@@ -519,6 +591,38 @@ export async function postExchange(actorId: string, _actorRole: Role, exchangeId
       prevState: { status: "DRAFT" },
       nextState: { status: "POSTED", mode: entry.mode },
       description: `Exchange posted: ${entry.voucherNumber} (${entry.mode})`,
+    });
+    return reload(entry.id, t);
+  });
+}
+
+/** Add a cash/bank installment on a posted exchange (Sale/Purchase-style partial pay). */
+export async function recordExchangePayment(
+  actorId: string,
+  _actorRole: Role,
+  exchangeId: string,
+  cashBank: ExchangeCashBankInput,
+) {
+  await ensureExchangeSchema();
+  return runTransaction(async (t) => {
+    const entry = await ExchangeEntry.findByPk(exchangeId, { transaction: t, lock: t.LOCK.UPDATE });
+    if (!entry) throw new Error("Exchange not found.");
+    if (entry.status !== "POSTED") {
+      throw new Error("Only a posted exchange can take a follow-up payment.");
+    }
+    await postExchangeCashLegs(t, entry, actorId, cashBank);
+    await writeAudit(t, {
+      action: "UPDATE",
+      entityType: "Exchange",
+      entityId: entry.id,
+      actorId,
+      metalId: entry.metalId,
+      purityId: entry.purityId || undefined,
+      nextState: {
+        cashAmount: cashBank.cashAmount || "0",
+        bankAmount: cashBank.bankAmount || "0",
+      },
+      description: `Exchange payment recorded: ${entry.voucherNumber}`,
     });
     return reload(entry.id, t);
   });

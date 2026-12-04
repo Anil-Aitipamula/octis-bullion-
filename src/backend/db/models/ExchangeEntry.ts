@@ -28,7 +28,7 @@ export interface ExchangeEntryAttributes {
   sellCharges?: number | string | null;
   sellReceipt?: number | string | null;
   /** Settlement money mode for purchaseReceipt / sellReceipt legs. */
-  paymentMode?: "CASH" | "BANK_TRANSFER" | "UPI" | "RTGS_NEFT" | null;
+  paymentMode?: "CASH" | "BANK_TRANSFER" | "OTHER" | "UPI" | "RTGS_NEFT" | null;
   bankAccountId?: string | null;
   status: "DRAFT" | "POSTED" | "CANCELLED";
   cancelReason?: string | null;
@@ -94,7 +94,7 @@ export class ExchangeEntry
   declare sellDiscount: number | string | null;
   declare sellCharges: number | string | null;
   declare sellReceipt: number | string | null;
-  declare paymentMode: "CASH" | "BANK_TRANSFER" | "UPI" | "RTGS_NEFT" | null;
+  declare paymentMode: "CASH" | "BANK_TRANSFER" | "OTHER" | "UPI" | "RTGS_NEFT" | null;
   declare bankAccountId: string | null;
   declare status: "DRAFT" | "POSTED" | "CANCELLED";
   declare cancelReason: string | null;
@@ -133,7 +133,7 @@ ExchangeEntry.init(
     sellCharges: { type: DataTypes.DECIMAL(16, 2), allowNull: true },
     sellReceipt: { type: DataTypes.DECIMAL(16, 2), allowNull: true },
     paymentMode: {
-      type: DataTypes.ENUM("CASH", "BANK_TRANSFER", "UPI", "RTGS_NEFT"),
+      type: DataTypes.STRING(32),
       allowNull: true,
       defaultValue: "CASH",
     },

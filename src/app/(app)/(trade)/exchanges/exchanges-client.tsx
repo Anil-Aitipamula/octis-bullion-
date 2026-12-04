@@ -11,6 +11,11 @@ import {
   FileText,
   CheckCircle,
   Clock,
+  XCircle,
+  Pencil,
+  Printer,
+  Send,
+  Ban,
 } from "lucide-react";
 import { formatCurrency, formatGrams, formatDate } from "@/shared/utils/helpers";
 import { getPartyDualBalanceAction } from "@/backend/actions/settlement-actions";
@@ -19,6 +24,7 @@ import {
   postExchangeAction,
   deleteExchangeDraftAction,
   cancelExchangeAction,
+  recordExchangePaymentAction,
 } from "@/backend/actions/exchange-actions";
 import { GsKpiCard, GsKpiGrid } from "@/frontend/components/ui/gs-kpi";
 import { DateFilterBar, useUrlDateRange } from "@/frontend/components/ui/date-filter-bar";
@@ -31,6 +37,15 @@ import { VOUCHER_PREFIX } from "@/shared/voucher/prefixes";
 import { PartyCustomerSelectRow } from "@/frontend/components/parties/party-customer-select-row";
 import { InvoicePrintDialog } from "@/frontend/components/invoices/invoice-print-dialog";
 import { mapExchangeToTaxInvoice, type TaxInvoiceBillData } from "@/shared/print/tax-invoice";
+import { calculateCashBankSettlement } from "@/shared/utils/cash-bank-settlement";
+import { CashBankSettlementFields } from "@/frontend/components/trade/cash-bank-settlement-fields";
+import {
+  INVOICE_PAYMENT_STATUS_OPTIONS,
+  paymentStatusFromAmounts,
+  type InvoiceDeliveryStatus,
+  type InvoicePaymentStatus,
+} from "@/shared/utils/invoice-settlement";
+import { isBankPurchase, paymentOptionLabel } from "@/shared/utils/purchase-summary";
 
 type Mode = "EXCHANGE" | "PURCHASE" | "SELL";
 
@@ -98,8 +113,11 @@ interface ExchangeRow {
   sellDiscount: string;
   sellCharges: string;
   sellReceipt: string;
-  paymentMode: "CASH" | "BANK_TRANSFER" | "UPI" | "RTGS_NEFT";
+  paymentMode: "CASH" | "BANK_TRANSFER" | "OTHER" | "UPI" | "RTGS_NEFT";
   bankAccountId: string;
+  amountPaid?: string;
+  settlementDue?: string;
+  paymentStatus?: InvoicePaymentStatus;
   status: "DRAFT" | "POSTED" | "CANCELLED";
   cancelReason: string;
   items: ItemRow[];
@@ -154,6 +172,30 @@ function moneyFromFine(fineGrams: Decimal, rate: string, discount: string, charg
   return fineGrams.times(r).minus(d).plus(c).toDecimalPlaces(2).toFixed(2);
 }
 
+/** Making + wastage + additional (₹) — voucher charges outside metal fine. */
+function chargesMoney(making: string, wastage: string, additional: string) {
+  return (safeDecimal(making) || new Decimal(0))
+    .plus(safeDecimal(wastage) || 0)
+    .plus(safeDecimal(additional) || 0)
+    .toDecimalPlaces(2);
+}
+
+function applyChargesToMetal(
+  metalMoney: string,
+  charges: Decimal,
+  side: "sell" | "purchase",
+): { sell: string; purchase: string } {
+  const metal = safeDecimal(metalMoney);
+  if (metal == null) return { sell: "", purchase: "" };
+  if (side === "sell") {
+    return { sell: metal.plus(charges).toDecimalPlaces(2).toFixed(2), purchase: "" };
+  }
+  const net = metal.minus(charges);
+  if (net.gt(0)) return { sell: "", purchase: net.toDecimalPlaces(2).toFixed(2) };
+  if (net.lt(0)) return { sell: net.abs().toDecimalPlaces(2).toFixed(2), purchase: "" };
+  return { sell: "", purchase: "" };
+}
+
 const emptyItem = (): ItemRow => ({
   itemCode: "",
   itemName: "",
@@ -178,6 +220,39 @@ function sumField(rows: ItemRow[], field: "grossWeight" | "fineWeight") {
     if (!Number.isFinite(value)) return sum;
     return sum.plus(value);
   }, new Decimal(0));
+}
+
+function exchangeTxnLabel(mode: Mode) {
+  if (mode === "PURCHASE") return "Purchase";
+  if (mode === "SELL") return "Sell";
+  return "Exchange";
+}
+
+function exchangeRateDisplay(entry: ExchangeRow) {
+  const sellDue = safeDecimal(entry.sellReceipt);
+  if (sellDue && sellDue.gt(0) && entry.sellRate.trim()) return entry.sellRate;
+  if (entry.purchaseRate.trim()) return entry.purchaseRate;
+  if (entry.sellRate.trim()) return entry.sellRate;
+  return "";
+}
+
+function exchangeTotalDisplay(entry: ExchangeRow) {
+  const due = safeDecimal(entry.settlementDue);
+  if (due && due.gt(0)) return due.toFixed(2);
+  const sell = safeDecimal(entry.sellReceipt);
+  if (sell && sell.gt(0)) return sell.toFixed(2);
+  const purchase = safeDecimal(entry.purchaseReceipt);
+  if (purchase && purchase.gt(0)) return purchase.toFixed(2);
+  return "";
+}
+
+function exchangeMakingDisplay(entry: ExchangeRow) {
+  if (entry.makingAmount.trim()) return entry.makingAmount;
+  const fromItems = entry.items.reduce((sum, row) => {
+    const value = safeDecimal(row.makingCharges);
+    return value ? sum.plus(value) : sum;
+  }, new Decimal(0));
+  return fromItems.gt(0) ? fromItems.toFixed(2) : "";
 }
 
 export function ExchangesClient({
@@ -229,8 +304,13 @@ export function ExchangesClient({
   const [sellDiscount, setSellDiscount] = useState("");
   const [sellCharges, setSellCharges] = useState("");
   const [sellReceipt, setSellReceipt] = useState("");
-  const [paymentMode, setPaymentMode] = useState<"CASH" | "BANK_TRANSFER" | "UPI" | "RTGS_NEFT">("CASH");
+  const [paymentMode, setPaymentMode] = useState<"CASH" | "BANK_TRANSFER" | "OTHER" | "UPI" | "RTGS_NEFT">("CASH");
   const [bankAccountId, setBankAccountId] = useState("");
+  const [cashAmount, setCashAmount] = useState("");
+  const [bankAmount, setBankAmount] = useState("");
+  const [bankAccountError, setBankAccountError] = useState<string | null>(null);
+  const [deliveryStatus, setDeliveryStatus] = useState<InvoiceDeliveryStatus>("DELIVERED");
+  const [alreadyPaid, setAlreadyPaid] = useState("0");
   const [position, setPosition] = useState<{
     gold: string;
     metal: string;
@@ -259,16 +339,22 @@ export function ExchangesClient({
     );
   }, [metalId, metal]);
 
-  const locked = status === "POSTED" || status === "CANCELLED";
+  const metalLocked = status === "POSTED" || status === "CANCELLED";
+  const paymentLocked = status === "CANCELLED";
+  const locked = metalLocked;
   const grossTotal = useMemo(() => sumField(items, "grossWeight"), [items]);
   const fineTotal = useMemo(() => sumField(items, "fineWeight"), [items]);
   const fineEntered = items.some((row) => row.fineWeight.trim() !== "");
+  const voucherCharges = useMemo(
+    () => chargesMoney(makingAmount, wastage, additionalCharges),
+    [makingAmount, wastage, additionalCharges],
+  );
 
   /**
    * EXCHANGE gap (items fine vs Ex. fine weight):
    *   items fine < Ex. fine → shortfall → Sell only
    *   items fine > Ex. fine → excess → Purchase only
-   *   equal (or Ex. fine blank) → nothing opens
+   *   equal (or Ex. fine blank) → charges-only Sell when making/wastage/additional &gt; 0
    */
   const exchangeGap = useMemo(() => {
     if (mode !== "EXCHANGE") {
@@ -290,22 +376,71 @@ export function ExchangesClient({
   }, [mode, fineTotal, fineEntered, targetFineWeight]);
 
   useEffect(() => {
-    if (locked || mode !== "EXCHANGE") return;
-    if (exchangeGap.kind === "shortfall") {
-      const next = moneyFromFine(exchangeGap.grams, sellRate, sellDiscount, sellCharges);
-      if (next !== "" && next !== sellReceipt) setSellReceipt(next);
-      if (purchaseReceipt !== "" && purchaseReceipt !== "0.00") setPurchaseReceipt("");
-    } else if (exchangeGap.kind === "excess") {
-      const next = moneyFromFine(exchangeGap.grams, purchaseRate, purchaseDiscount);
-      if (next !== "" && next !== purchaseReceipt) setPurchaseReceipt(next);
-      if (sellReceipt !== "" && sellReceipt !== "0.00") setSellReceipt("");
-    } else {
-      // equal / none — no Sell or Purchase settlement
-      if (sellReceipt !== "" && sellReceipt !== "0.00") setSellReceipt("");
-      if (purchaseReceipt !== "" && purchaseReceipt !== "0.00") setPurchaseReceipt("");
+    if (metalLocked) return;
+    const charges = voucherCharges;
+
+    if (mode === "EXCHANGE") {
+      if (exchangeGap.kind === "shortfall") {
+        const metal = moneyFromFine(exchangeGap.grams, sellRate, sellDiscount, sellCharges);
+        const next = metal === ""
+          ? (charges.gt(0) ? { sell: charges.toFixed(2), purchase: "" } : null)
+          : applyChargesToMetal(metal, charges, "sell");
+        if (!next) return;
+        if (next.sell !== sellReceipt) setSellReceipt(next.sell);
+        if (purchaseReceipt !== "" && purchaseReceipt !== "0.00") setPurchaseReceipt("");
+      } else if (exchangeGap.kind === "excess") {
+        const metal = moneyFromFine(exchangeGap.grams, purchaseRate, purchaseDiscount);
+        const next = metal === ""
+          ? (charges.gt(0) ? { sell: charges.toFixed(2), purchase: "" } : null)
+          : applyChargesToMetal(metal, charges, "purchase");
+        if (!next) return;
+        if (next.purchase !== purchaseReceipt) setPurchaseReceipt(next.purchase);
+        if (next.sell !== sellReceipt) setSellReceipt(next.sell);
+      } else if (charges.gt(0)) {
+        const sell = charges.toFixed(2);
+        if (sell !== sellReceipt) setSellReceipt(sell);
+        if (purchaseReceipt !== "" && purchaseReceipt !== "0.00") setPurchaseReceipt("");
+      } else {
+        if (sellReceipt !== "" && sellReceipt !== "0.00") setSellReceipt("");
+        if (purchaseReceipt !== "" && purchaseReceipt !== "0.00") setPurchaseReceipt("");
+      }
+      return;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- sync cash from gap × rate only
-  }, [exchangeGap.kind, exchangeGap.grams.toString(), sellRate, sellDiscount, sellCharges, purchaseRate, purchaseDiscount, mode, locked]);
+
+    if (mode === "SELL") {
+      const metal = moneyFromFine(fineTotal, sellRate, sellDiscount, sellCharges);
+      const next = metal === ""
+        ? (charges.gt(0) ? { sell: charges.toFixed(2), purchase: "" } : null)
+        : applyChargesToMetal(metal, charges, "sell");
+      if (!next) return;
+      if (next.sell !== sellReceipt) setSellReceipt(next.sell);
+      if (purchaseReceipt !== "" && purchaseReceipt !== "0.00") setPurchaseReceipt("");
+      return;
+    }
+
+    if (mode === "PURCHASE") {
+      const metal = moneyFromFine(fineTotal, purchaseRate, purchaseDiscount);
+      const next = metal === ""
+        ? (charges.gt(0) ? { sell: charges.toFixed(2), purchase: "" } : null)
+        : applyChargesToMetal(metal, charges, "purchase");
+      if (!next) return;
+      if (next.purchase !== purchaseReceipt) setPurchaseReceipt(next.purchase);
+      if (next.sell !== sellReceipt) setSellReceipt(next.sell);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- sync cash from gap × rate + charges
+  }, [
+    exchangeGap.kind,
+    exchangeGap.grams.toString(),
+    sellRate,
+    sellDiscount,
+    sellCharges,
+    purchaseRate,
+    purchaseDiscount,
+    mode,
+    metalLocked,
+    voucherCharges.toString(),
+    fineTotal.toString(),
+  ]);
 
   function resetForm() {
     const today = new Date().toISOString().slice(0, 10);
@@ -340,6 +475,11 @@ export function ExchangesClient({
     setSellReceipt("");
     setPaymentMode("CASH");
     setBankAccountId("");
+    setCashAmount("");
+    setBankAmount("");
+    setBankAccountError(null);
+    setDeliveryStatus("DELIVERED");
+    setAlreadyPaid("0");
     setPosition(null);
     setError("");
     setOpen(true);
@@ -427,6 +567,11 @@ export function ExchangesClient({
     setSellReceipt(entry.sellReceipt);
     setPaymentMode(entry.paymentMode || "CASH");
     setBankAccountId(entry.bankAccountId || "");
+    setCashAmount("");
+    setBankAmount("");
+    setBankAccountError(null);
+    setAlreadyPaid(entry.amountPaid || "0");
+    setDeliveryStatus("DELIVERED");
     setError("");
     setOpen(true);
     if (entry.counterpartyId) void loadBalance(entry.counterpartyId);
@@ -534,9 +679,11 @@ export function ExchangesClient({
       sellRate,
       sellDiscount,
       sellCharges,
-      sellReceipt: mode === "PURCHASE" ? "" : sellReceipt,
+      sellReceipt: mode === "PURCHASE" && !sellReceipt ? "" : sellReceipt,
       paymentMode,
-      bankAccountId: paymentMode === "CASH" ? null : bankAccountId || null,
+      bankAccountId: bankAccountId || null,
+      cashAmount,
+      bankAmount,
       items: rows.map((row, index) => {
         const rowMetalId = row.metalId || metalId;
         const rowMetal = metals.find((option) => option.id === rowMetalId);
@@ -565,14 +712,43 @@ export function ExchangesClient({
     };
   }
 
+  const settlementInvoiceTotal = useMemo(() => {
+    const sell = safeDecimal(sellReceipt) || new Decimal(0);
+    const purchase = safeDecimal(purchaseReceipt) || new Decimal(0);
+    if (sell.gt(0) && purchase.gt(0)) return sell.minus(purchase).abs().toFixed(2);
+    if (sell.gt(0)) return sell.toFixed(2);
+    if (purchase.gt(0)) return purchase.toFixed(2);
+    return "0";
+  }, [sellReceipt, purchaseReceipt]);
+
+  const liveSettlement = useMemo(
+    () =>
+      calculateCashBankSettlement({
+        invoiceTotal: settlementInvoiceTotal,
+        cashAmount,
+        bankAmount,
+        alreadyPaid,
+      }),
+    [settlementInvoiceTotal, cashAmount, bankAmount, alreadyPaid],
+  );
+
   function save(postAfter: boolean) {
     const rows = items.length > 0 ? items : (draft.grossWeight.trim() ? [draft] : []);
     if (rows.length === 0) {
       setError("Add at least one item.");
       return;
     }
+    if (postAfter && liveSettlement.bank.gt(0) && !bankAccountId.trim()) {
+      setBankAccountError("Select a bank account for the bank settlement leg.");
+      setError("Select a bank account for the bank settlement leg.");
+      return;
+    }
     startTransition(async () => {
-      const saved = await saveExchangeAction(payload(rows));
+      const body = {
+        ...payload(rows),
+        paymentMode: liveSettlement.paymentMode,
+      };
+      const saved = await saveExchangeAction(body);
       if (!saved.success || !saved.data) {
         setError(saved.error || "Save failed");
         return;
@@ -583,10 +759,42 @@ export function ExchangesClient({
         router.refresh();
         return;
       }
-      const posted = await postExchangeAction(saved.data.id);
+      const posted = await postExchangeAction(saved.data.id, {
+        cashAmount,
+        bankAmount,
+        bankAccountId: bankAccountId || null,
+      });
       if (!posted.success) {
         setError(posted.error || "Saved as draft, but posting failed");
         router.refresh();
+        return;
+      }
+      setError("");
+      setOpen(false);
+      router.refresh();
+    });
+  }
+
+  function savePostedPayment() {
+    if (!editingId) return;
+    if (liveSettlement.amountPaid.lte(0)) {
+      setError("Enter a cash or bank amount.");
+      return;
+    }
+    if (liveSettlement.bank.gt(0) && !bankAccountId.trim()) {
+      setBankAccountError("Select a bank account for the bank settlement leg.");
+      setError("Select a bank account for the bank settlement leg.");
+      return;
+    }
+    startTransition(async () => {
+      const result = await recordExchangePaymentAction({
+        exchangeId: editingId,
+        cashAmount,
+        bankAmount,
+        bankAccountId: bankAccountId || null,
+      });
+      if (!result.success) {
+        setError(result.error || "Payment failed");
         return;
       }
       setError("");
@@ -632,10 +840,20 @@ export function ExchangesClient({
   }, [entries]);
 
   if (open) {
+    const sellDue = (safeDecimal(sellReceipt) || new Decimal(0)).gt(0);
+    const purchaseDue = (safeDecimal(purchaseReceipt) || new Decimal(0)).gt(0);
     const showPurchase =
-      mode === "PURCHASE" || (mode === "EXCHANGE" && exchangeGap.kind === "excess");
+      purchaseDue ||
+      mode === "PURCHASE" ||
+      (mode === "EXCHANGE" && exchangeGap.kind === "excess");
     const showSell =
-      mode === "SELL" || (mode === "EXCHANGE" && exchangeGap.kind === "shortfall");
+      sellDue ||
+      mode === "SELL" ||
+      (mode === "EXCHANGE" &&
+        (exchangeGap.kind === "shortfall" ||
+          ((exchangeGap.kind === "equal" || exchangeGap.kind === "none") &&
+            voucherCharges.gt(0))));
+    const showMoney = showPurchase || showSell || sellDue || purchaseDue || voucherCharges.gt(0);
 
     return (
       <div className="-mx-1 flex min-h-[calc(100dvh-7rem)] flex-col rounded-2xl border border-[var(--gs-border)] bg-[#fefdfb]">
@@ -643,7 +861,8 @@ export function ExchangesClient({
           className="flex min-h-0 flex-1 flex-col"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!locked) save(false);
+            if (status === "POSTED") savePostedPayment();
+            else if (!metalLocked) save(false);
           }}
         >
           {/* Compact header */}
@@ -998,10 +1217,10 @@ export function ExchangesClient({
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   <label className="min-w-0">
                     <span className={labelClass} style={labelStyle}>
-                      Making charges
+                      Making charges (₹)
                     </span>
                     <input
-                      disabled={locked}
+                      disabled={metalLocked}
                       value={makingAmount}
                       onChange={(event) => setMakingAmount(event.target.value)}
                       className={`${fieldSm} font-mono`}
@@ -1009,10 +1228,10 @@ export function ExchangesClient({
                   </label>
                   <label className="min-w-0">
                     <span className={labelClass} style={labelStyle}>
-                      Wastage
+                      Wastage (₹)
                     </span>
                     <input
-                      disabled={locked}
+                      disabled={metalLocked}
                       value={wastage}
                       onChange={(event) => setWastage(event.target.value)}
                       className={`${fieldSm} font-mono`}
@@ -1020,10 +1239,10 @@ export function ExchangesClient({
                   </label>
                   <label className="min-w-0">
                     <span className={labelClass} style={labelStyle}>
-                      Additional charges
+                      Additional charges (₹)
                     </span>
                     <input
-                      disabled={locked}
+                      disabled={metalLocked}
                       value={additionalCharges}
                       onChange={(event) => setAdditionalCharges(event.target.value)}
                       className={`${fieldSm} font-mono`}
@@ -1139,56 +1358,46 @@ export function ExchangesClient({
                   ]}
                 />
               )}
-              {(showPurchase || showSell) && (
-                <section
-                  className="space-y-2 rounded-xl border p-3"
-                  style={{ background: "#fdf8f0", borderColor: "#e8c990" }}
-                >
-                  <h3 className="text-xs font-bold uppercase" style={{ color: "#9a7209" }}>
-                    Settlement money
-                  </h3>
-                  <label>
-                    <span className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
-                      Cash / Bank
-                    </span>
-                    <select
-                      disabled={locked}
-                      value={paymentMode}
-                      onChange={(event) => {
-                        const next = event.target.value as typeof paymentMode;
-                        setPaymentMode(next);
-                        if (next === "CASH") setBankAccountId("");
-                      }}
-                      className="input-gold input-gold-sm"
-                    >
-                      <option value="CASH">Cash</option>
-                      <option value="BANK_TRANSFER">Bank transfer</option>
-                      <option value="UPI">UPI</option>
-                      <option value="RTGS_NEFT">RTGS / NEFT</option>
-                    </select>
-                  </label>
-                  {paymentMode !== "CASH" && (
-                    <label>
-                      <span className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
-                        Bank account *
+              {showMoney && (
+                <section className="space-y-2">
+                  {voucherCharges.gt(0) && (
+                    <p className="rounded-lg border border-[var(--gs-border)] bg-white/80 px-3 py-2 text-[11px] text-[var(--brown)]">
+                      Charges included: making {formatCurrency(makingAmount || "0")}
+                      {" · "}wastage {formatCurrency(wastage || "0")}
+                      {" · "}additional {formatCurrency(additionalCharges || "0")}
+                      {" = "}
+                      <span className="font-mono font-bold">
+                        {formatCurrency(voucherCharges.toFixed(2))}
                       </span>
-                      <select
-                        disabled={locked}
-                        value={bankAccountId}
-                        onChange={(event) => setBankAccountId(event.target.value)}
-                        className="input-gold input-gold-sm"
-                      >
-                        <option value="">-- Select account --</option>
-                        {bankAccounts.map((account) => (
-                          <option key={account.id} value={account.id}>
-                            {account.accountName} · {account.bankName} ({account.accountReference})
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    </p>
                   )}
+                  <CashBankSettlementFields
+                    invoiceTotal={settlementInvoiceTotal}
+                    alreadyPaid={alreadyPaid}
+                    deliveryStatus={deliveryStatus}
+                    onDeliveryStatusChange={setDeliveryStatus}
+                    cashAmount={cashAmount}
+                    onCashAmountChange={setCashAmount}
+                    bankAmount={bankAmount}
+                    onBankAmountChange={(v) => {
+                      setBankAmount(v);
+                      setBankAccountError(null);
+                    }}
+                    bankAccountId={bankAccountId}
+                    onBankAccountIdChange={(v) => {
+                      setBankAccountId(v);
+                      setBankAccountError(null);
+                    }}
+                    bankAccounts={bankAccounts}
+                    bankAccountError={bankAccountError}
+                    disabled={paymentLocked}
+                    showDelivery={false}
+                    labelStyle={{ color: "#8b4513" }}
+                    onSettlementChange={(info) => setPaymentMode(info.paymentMode)}
+                  />
                   <p className="text-[10px] text-[var(--text-muted)]">
-                    Settlement posts a real Payment. Party is required when receipt amount is set.
+                    Cash / bank like Sale &amp; Purchase. Leave blank to keep pending; enter less than
+                    due for partial. Party is required when a receipt amount is set.
                   </p>
                 </section>
               )}
@@ -1215,7 +1424,7 @@ export function ExchangesClient({
             >
               Cancel
             </button>
-            {!locked && (
+            {!metalLocked && (
               <>
                 <button
                   type="submit"
@@ -1233,6 +1442,16 @@ export function ExchangesClient({
                   Post Exchange
                 </button>
               </>
+            )}
+            {status === "POSTED" && !paymentLocked && (
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() => savePostedPayment()}
+                className="btn-gold flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold disabled:opacity-50 sm:w-auto"
+              >
+                Save payment
+              </button>
             )}
             {status === "DRAFT" && editingId && (
               <button
@@ -1423,142 +1642,248 @@ export function ExchangesClient({
           </span>
         </div>
         <div className="overflow-x-auto">
-          <table className="table-gold w-full text-left text-xs">
+          <table className="table-gold w-full min-w-[60rem] text-left text-[11px]">
             <thead>
               <tr>
-                <th className="px-3 py-2 font-semibold">Date</th>
-                <th className="px-3 py-2 font-semibold">Voucher</th>
-                <th className="px-3 py-2 font-semibold">Party</th>
-                <th className="px-3 py-2 font-semibold">Metal</th>
-                <th className="px-3 py-2 font-semibold">Mode</th>
-                <th className="px-3 py-2 text-right font-semibold">Gross</th>
-                <th className="px-3 py-2 text-right font-semibold">Fine</th>
-                <th className="px-3 py-2 font-semibold">Status</th>
-                <th className="px-3 py-2 text-right font-semibold">Actions</th>
+                <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Date</th>
+                <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Voucher</th>
+                <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Party</th>
+                <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Metal</th>
+                <th className="whitespace-nowrap px-2 py-1.5 text-right font-semibold">Wt</th>
+                <th className="whitespace-nowrap px-2 py-1.5 text-right font-semibold">Rate/g</th>
+                <th className="whitespace-nowrap px-2 py-1.5 text-right font-semibold">Making</th>
+                <th className="whitespace-nowrap px-2 py-1.5 text-right font-semibold">Total</th>
+                <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Mode</th>
+                <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Payment</th>
+                <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Delivery</th>
+                <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Ledger</th>
+                <th className="whitespace-nowrap px-2 py-1.5 text-right font-semibold">Actions</th>
               </tr>
             </thead>
             <tbody>
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="p-8 text-center text-[var(--text-muted)]">
+                  <td colSpan={13} className="p-8 text-center text-xs text-[var(--text-muted)]">
                     No exchange vouchers found. Add an exchange to get started.
                   </td>
                 </tr>
               ) : (
-                filtered.map((entry) => (
-                  <tr
-                    key={entry.id}
-                    className={`border-t border-[var(--gs-border)] transition-colors hover:bg-[var(--cream)]/60 ${
-                      entry.status === "CANCELLED" ? "bg-red-500/5 opacity-60" : ""
-                    }`}
-                  >
-                    <td className="px-3 py-2 text-[var(--text-secondary)]">
-                      {formatDate(entry.date)}
-                    </td>
-                    <td className="px-3 py-2 font-mono font-bold text-[var(--gs-primary)]">
-                      {entry.voucherNumber}
-                    </td>
-                    <td className="px-3 py-2 font-semibold text-[var(--text-primary)]">
-                      {entry.partyName}
-                    </td>
-                    <td className="px-3 py-2">
-                      <span className="font-semibold text-[var(--text-primary)]">{entry.metalName}</span>
-                      {entry.purityLabel ? (
-                        <span className="text-[var(--text-muted)]"> ({entry.purityLabel})</span>
-                      ) : null}
-                    </td>
-                    <td className="px-3 py-2 text-[var(--text-secondary)]">{entry.mode}</td>
-                    <td className="px-3 py-2 text-right font-mono font-semibold text-amber-800">
-                      {formatGrams(entry.grossWeight)}
-                    </td>
-                    <td className="px-3 py-2 text-right font-mono text-[var(--text-secondary)]">
-                      {entry.fineWeight ? formatGrams(entry.fineWeight) : "—"}
-                    </td>
-                    <td className="px-3 py-2">
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                          entry.status === "POSTED"
-                            ? "bg-green-500/10 text-green-700"
+                filtered.map((entry) => {
+                  const rate = exchangeRateDisplay(entry);
+                  const total = exchangeTotalDisplay(entry);
+                  const making = exchangeMakingDisplay(entry);
+                  const payStatus =
+                    entry.paymentStatus ||
+                    paymentStatusFromAmounts(total || "0", entry.amountPaid || "0");
+                  const wt = entry.fineWeight || entry.grossWeight;
+                  return (
+                    <tr
+                      key={entry.id}
+                      onClick={() => entry.status !== "CANCELLED" && loadEntry(entry)}
+                      className={`border-t border-[var(--gs-border)] transition-colors ${
+                        entry.status === "CANCELLED"
+                          ? "bg-red-500/5 opacity-60"
+                          : "cursor-pointer hover:bg-[var(--cream)]/60"
+                      }`}
+                    >
+                      <td className="whitespace-nowrap px-2 py-2 text-[var(--text-secondary)]">
+                        {formatDate(entry.date)}
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-2 font-mono text-[11px] font-bold text-[var(--gs-primary)]">
+                        {entry.voucherNumber}
+                      </td>
+                      <td
+                        className="max-w-[7.5rem] truncate px-2 py-2 font-semibold text-[var(--text-primary)]"
+                        title={entry.partyName}
+                      >
+                        {entry.partyName}
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-2">
+                        <span className="font-semibold text-[var(--text-primary)]">
+                          {entry.metalName}
+                        </span>
+                        {entry.purityLabel ? (
+                          <span className="text-[var(--text-muted)]"> · {entry.purityLabel}</span>
+                        ) : null}
+                        <span className="mt-0.5 block text-[9px] font-bold uppercase text-[var(--brown-light)]">
+                          {exchangeTxnLabel(entry.mode)}
+                        </span>
+                      </td>
+                      <td
+                        className="whitespace-nowrap px-2 py-2 text-right font-mono font-semibold text-amber-800"
+                        title={`Gross ${formatGrams(entry.grossWeight)}`}
+                      >
+                        {formatGrams(wt)}
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-2 text-right font-mono text-[var(--text-secondary)]">
+                        {rate ? formatCurrency(rate) : "—"}
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-2 text-right font-mono text-[var(--text-secondary)]">
+                        {making ? formatCurrency(making) : "—"}
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-2 text-right font-mono font-bold text-green-800">
+                        {total ? formatCurrency(total) : "—"}
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-2">
+                        <span
+                          className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                            isBankPurchase(entry.paymentMode) || entry.paymentMode === "OTHER"
+                              ? "bg-[var(--brown)]/10 text-[var(--brown)]"
+                              : entry.paymentMode === "CASH"
+                                ? "bg-emerald-500/10 text-emerald-700"
+                                : "bg-[var(--cream-dark)] text-[var(--text-secondary)]"
+                          }`}
+                          title={paymentOptionLabel(entry.paymentMode || "CASH")}
+                        >
+                          {paymentOptionLabel(entry.paymentMode || "CASH")}
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-2">
+                        {entry.status === "CANCELLED" ? (
+                          <span className="text-[10px] font-bold text-red-600">Cancelled</span>
+                        ) : !(Number(total || 0) > 0) ? (
+                          <span className="text-[10px] text-[var(--text-muted)]">—</span>
+                        ) : (
+                          <span
+                            className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                              payStatus === "PAID"
+                                ? "bg-emerald-500/15 text-emerald-700"
+                                : payStatus === "PARTIAL"
+                                  ? "bg-amber-500/15 text-amber-800"
+                                  : "bg-[var(--cream-dark)] text-[var(--text-muted)]"
+                            }`}
+                            title="Auto from cash + bank receipts vs settlement due"
+                          >
+                            {INVOICE_PAYMENT_STATUS_OPTIONS.find((o) => o.key === payStatus)
+                              ?.shortLabel || payStatus}
+                          </span>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-2">
+                        {entry.status === "CANCELLED" ? (
+                          <span className="text-[10px] font-bold text-red-600">—</span>
+                        ) : (
+                          <span
+                            className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                              entry.status === "POSTED"
+                                ? "bg-emerald-500/15 text-emerald-700"
+                                : "bg-[var(--cream-dark)] text-[var(--text-muted)]"
+                            }`}
+                            title="Metal posts when the exchange is posted"
+                          >
+                            {entry.status === "POSTED" ? "Delivered" : "Pending"}
+                          </span>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-2">
+                        <span
+                          className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                            entry.status === "POSTED"
+                              ? "border border-green-500/20 bg-green-500/10 text-green-600"
+                              : entry.status === "DRAFT"
+                                ? "border border-amber-500/20 bg-amber-500/10 text-amber-600"
+                                : "border border-red-500/20 bg-red-500/10 text-red-600"
+                          }`}
+                        >
+                          {entry.status === "POSTED" ? (
+                            <CheckCircle className="h-3 w-3 shrink-0" />
+                          ) : entry.status === "DRAFT" ? (
+                            <Clock className="h-3 w-3 shrink-0" />
+                          ) : (
+                            <XCircle className="h-3 w-3 shrink-0" />
+                          )}
+                          {entry.status === "POSTED"
+                            ? "Posted"
                             : entry.status === "DRAFT"
-                              ? "bg-amber-500/10 text-amber-700"
-                              : "bg-red-500/10 text-red-700"
-                        }`}
+                              ? "Draft"
+                              : "Cancel"}
+                        </span>
+                      </td>
+                      <td
+                        className="whitespace-nowrap px-2 py-2 text-right"
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        {entry.status}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2 text-right whitespace-nowrap space-x-2">
-                      {entry.status !== "CANCELLED" && (
-                        <button
-                          type="button"
-                          className="inline-flex items-center gap-0.5 font-semibold text-[var(--brown)]"
-                          onClick={() => printExchangeInvoice(entry)}
-                          title="Print exchange invoice"
-                        >
-                          <FileText className="h-3.5 w-3.5" />
-                          Invoice
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="font-semibold text-[var(--gs-primary)]"
-                        onClick={() => loadEntry(entry)}
-                      >
-                        Open
-                      </button>
-                      {entry.status === "DRAFT" && (
-                        <button
-                          type="button"
-                          className="font-semibold text-[var(--brown)]"
-                          onClick={() =>
-                            startTransition(async () => {
-                              const result = await postExchangeAction(entry.id);
-                              if (!result.success) {
-                                setError(result.error || "Post failed");
-                              } else {
-                                setError("");
+                        <div className="inline-flex items-center justify-end gap-0.5">
+                          {entry.status !== "CANCELLED" && (
+                            <button
+                              type="button"
+                              disabled={pending}
+                              onClick={() => printExchangeInvoice(entry)}
+                              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--brown)] hover:bg-[var(--cream-dark)] disabled:opacity-40"
+                              title="Print exchange invoice"
+                            >
+                              <Printer className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => loadEntry(entry)}
+                            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--brown)] hover:bg-[var(--cream-dark)]"
+                            title="Open exchange"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          {entry.status === "DRAFT" && (
+                            <button
+                              type="button"
+                              disabled={pending}
+                              onClick={() =>
+                                startTransition(async () => {
+                                  const result = await postExchangeAction(entry.id);
+                                  if (!result.success) {
+                                    setError(result.error || "Post failed");
+                                  } else {
+                                    setError("");
+                                  }
+                                  router.refresh();
+                                })
                               }
-                              router.refresh();
-                            })
-                          }
-                        >
-                          Post
-                        </button>
-                      )}
-                      {entry.status === "DRAFT" && (
-                        <button
-                          type="button"
-                          className="font-semibold text-red-500"
-                          onClick={() =>
-                            startTransition(async () => {
-                              const result = await deleteExchangeDraftAction(entry.id);
-                              if (!result.success) {
-                                setError(result.error || "Delete failed");
-                              } else {
-                                setError("");
+                              className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md border border-green-500/30 bg-green-500/10 px-1.5 text-[9px] font-bold text-green-600 hover:bg-green-500/20"
+                              title="Post to ledger"
+                            >
+                              <Send className="h-3 w-3 shrink-0" />
+                              Post
+                            </button>
+                          )}
+                          {entry.status === "DRAFT" && (
+                            <button
+                              type="button"
+                              disabled={pending}
+                              onClick={() =>
+                                startTransition(async () => {
+                                  const result = await deleteExchangeDraftAction(entry.id);
+                                  if (!result.success) {
+                                    setError(result.error || "Delete failed");
+                                  } else {
+                                    setError("");
+                                  }
+                                  router.refresh();
+                                })
                               }
-                              router.refresh();
-                            })
-                          }
-                        >
-                          Delete
-                        </button>
-                      )}
-                      {entry.status === "POSTED" && role === "ADMIN" && (
-                        <button
-                          type="button"
-                          className="font-semibold text-red-500"
-                          onClick={() => {
-                            setCancelId(entry.id);
-                            setCancelReason("");
-                          }}
-                        >
-                          Delete
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))
+                              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-red-500/30 bg-red-500/10 text-red-500 hover:bg-red-500/20"
+                              title="Delete draft"
+                            >
+                              <Ban className="h-3 w-3" />
+                            </button>
+                          )}
+                          {entry.status === "POSTED" && role === "ADMIN" && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCancelId(entry.id);
+                                setCancelReason("");
+                              }}
+                              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-red-500/30 bg-red-500/10 text-red-500 hover:bg-red-500/20"
+                              title="Cancel exchange"
+                            >
+                              <Ban className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -1694,7 +2019,9 @@ function CalcPanel({
       <p className="font-mono text-xs font-bold text-[var(--text-primary)]">
         {amount && amount !== "" ? formatCurrency(amount) : "—"}
       </p>
-      <p className="text-[10px] text-[var(--text-muted)]">Amount = fine × rate (− discount + charges)</p>
+      <p className="text-[10px] text-[var(--text-muted)]">
+        Amount = fine × rate (− discount + sell charges) ± making / wastage / additional
+      </p>
     </section>
   );
 }

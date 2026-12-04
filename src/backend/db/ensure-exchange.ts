@@ -106,7 +106,7 @@ export function ensureExchangeSchema() {
       }
 
       for (const [column, definition] of [
-        ["paymentMode", "ENUM('CASH','BANK_TRANSFER','UPI','RTGS_NEFT') NULL DEFAULT 'CASH'"],
+        ["paymentMode", "VARCHAR(32) NULL DEFAULT 'CASH'"],
         ["bankAccountId", "VARCHAR(191) NULL"],
       ] as const) {
         const [rows] = await sequelize.query(
@@ -114,6 +114,19 @@ export function ensureExchangeSchema() {
         );
         if (Number((rows as { n: number }[])[0]?.n || 0) === 0) {
           await sequelize.query(`ALTER TABLE exchange_entry ADD COLUMN ${column} ${definition}`);
+        }
+      }
+      // Allow OTHER (cash+bank split) on older ENUM columns.
+      {
+        const [rows] = await sequelize.query(
+          `SELECT COLUMN_TYPE AS columnType FROM information_schema.COLUMNS
+           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'exchange_entry' AND COLUMN_NAME = 'paymentMode'`,
+        );
+        const columnType = String((rows as { columnType: string }[])[0]?.columnType || "");
+        if (columnType.startsWith("enum(") && !columnType.includes("OTHER")) {
+          await sequelize.query(
+            `ALTER TABLE exchange_entry MODIFY paymentMode VARCHAR(32) NULL DEFAULT 'CASH'`,
+          );
         }
       }
 
