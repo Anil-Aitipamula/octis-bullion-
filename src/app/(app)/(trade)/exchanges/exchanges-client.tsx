@@ -870,7 +870,6 @@ export function ExchangesClient({
                           <input
                             value={draft.itemName}
                             onChange={(event) => updateDraftField("itemName", event.target.value)}
-                            placeholder="e.g. Chain, Ring"
                             className={fieldSm}
                           />
                         </label>
@@ -903,7 +902,6 @@ export function ExchangesClient({
                           <input
                             value={draft.grossWeight}
                             onChange={(event) => updateDraftField("grossWeight", event.target.value)}
-                            placeholder="0.000"
                             className={`${fieldSm} font-mono`}
                           />
                         </label>
@@ -914,7 +912,6 @@ export function ExchangesClient({
                           <input
                             value={draft.touch}
                             onChange={(event) => updateDraftField("touch", event.target.value)}
-                            placeholder="%"
                             className={`${fieldSm} font-mono`}
                           />
                         </label>
@@ -925,7 +922,6 @@ export function ExchangesClient({
                           <input
                             value={draft.point}
                             onChange={(event) => updateDraftField("point", event.target.value)}
-                            placeholder="+/- adj"
                             title="Purity adjustment added to Purity (use negative to deduct)"
                             className={`${fieldSm} font-mono`}
                           />
@@ -937,7 +933,6 @@ export function ExchangesClient({
                           <input
                             value={draft.actualTouch}
                             onChange={(event) => updateDraftField("actualTouch", event.target.value)}
-                            placeholder="%"
                             className={`${fieldSm} font-mono`}
                           />
                         </label>
@@ -948,7 +943,6 @@ export function ExchangesClient({
                           <input
                             value={draft.fineWeight}
                             onChange={(event) => updateDraftField("fineWeight", event.target.value)}
-                            placeholder="auto"
                             className={`${fieldSm} font-mono`}
                           />
                         </label>
@@ -988,7 +982,6 @@ export function ExchangesClient({
                         disabled={locked}
                         value={targetFineWeight}
                         onChange={(event) => setTargetFineWeight(event.target.value)}
-                        placeholder={fineEntered ? fineTotal.toFixed(4) : "Required fine"}
                         className={`${fieldSm} font-mono`}
                       />
                     </label>
@@ -1011,7 +1004,6 @@ export function ExchangesClient({
                       disabled={locked}
                       value={makingAmount}
                       onChange={(event) => setMakingAmount(event.target.value)}
-                      placeholder="₹"
                       className={`${fieldSm} font-mono`}
                     />
                   </label>
@@ -1034,7 +1026,6 @@ export function ExchangesClient({
                       disabled={locked}
                       value={additionalCharges}
                       onChange={(event) => setAdditionalCharges(event.target.value)}
-                      placeholder="₹"
                       className={`${fieldSm} font-mono`}
                     />
                   </label>
@@ -1284,7 +1275,6 @@ export function ExchangesClient({
                 value={cancelReason}
                 onChange={(event) => setCancelReason(event.target.value)}
                 className="input-gold min-h-24 text-sm"
-                placeholder="Reason"
               />
               <div className="flex justify-end gap-2">
                 <button
@@ -1396,7 +1386,6 @@ export function ExchangesClient({
           <Search className="pointer-events-none absolute left-2.5 top-1/2 z-10 h-3.5 w-3.5 -translate-y-1/2 text-[var(--brown-light)]" />
           <input
             type="text"
-            placeholder="Search voucher, party..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="input-gold !w-full h-9 text-xs"
@@ -1584,7 +1573,6 @@ export function ExchangesClient({
               value={cancelReason}
               onChange={(event) => setCancelReason(event.target.value)}
               className="input-gold min-h-24 text-sm"
-              placeholder="Reason"
             />
             <div className="flex justify-end gap-2">
               <button
