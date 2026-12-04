@@ -16,6 +16,7 @@
     "ci": "npm run lint && npm run typecheck && npm run test:pure && npm run build",
     "db:sync": "npx tsx scripts/seed-mysql.ts",
     "db:seed": "npx tsx scripts/seed-mysql.ts",
+    "db:provision-client": "node scripts/provision-client-db.mjs",
     "db:schema:postgres": "node scripts/export-postgres-schema.mjs",
     "db:migrate:dry-run": "tsx scripts/migrate-mysql-to-postgres.ts",
     "typecheck": "tsc --noEmit"

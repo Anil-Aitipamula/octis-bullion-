@@ -64,11 +64,11 @@ You do **not** need a second terminal or a separate API port. `npm run dev` star
 ### 6. Default Credentials (after seed)
 
 ```
-Email:    admin@bullion.local
-Password: bullion@admin123
+Admin:  admin@vibhavagold.com  /  VibhavaGold@Admin1
+Staff:  staff@vibhavagold.com  /  VibhavaGold@Staff1
 ```
 
-> **Change these immediately in production.**
+> **Change these immediately after client handoff.**
 
 ## Scripts
 

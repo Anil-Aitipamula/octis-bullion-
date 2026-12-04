@@ -9,6 +9,7 @@ if (!url?.startsWith("postgres")) {
 }
 
 const dir = path.join(process.cwd(), "supabase", "migrations");
+/** Ordered apply list (not pure filename sort — e.g. 20260301 runs after Dec exchange charges). */
 const files = [
   "20261123120000_initial_schema.sql",
   "20261123120100_row_level_security.sql",
@@ -16,7 +17,7 @@ const files = [
   "20261124110000_exchange_item_phase3.sql",
   "20261124120000_refine_phase4.sql",
   "20261124130000_bank_accounts_phase5.sql",
-  "20261124140000_rate_block_partial_fulfilment.sql",
+  "20261124140000_rate_block_partial_fulfillment.sql",
   "20261124141000_rate_block_fulfillment_history.sql",
   "20261124142000_rate_block_fulfillment_reversal.sql",
   "20261124150000_loan_and_stock_closing.sql",
@@ -29,7 +30,27 @@ const files = [
   "20261202130000_refine_source.sql",
   "20261202140000_purchase_sale_fulfillment.sql",
   "20261202150000_schema_drift_fix.sql",
+  "20261203120000_purchase_making_charge.sql",
+  "20261204120000_item_denomination_fields.sql",
 ];
+
+const onDisk = fs
+  .readdirSync(dir)
+  .filter((name) => name.endsWith(".sql"))
+  .sort();
+const missingFromList = onDisk.filter((name) => !files.includes(name));
+const missingFromDisk = files.filter((name) => !onDisk.includes(name));
+if (missingFromDisk.length) {
+  console.error("Migration files listed but not on disk:", missingFromDisk.join(", "));
+  process.exit(1);
+}
+if (missingFromList.length) {
+  console.error(
+    "SQL files in supabase/migrations not listed in apply order:",
+    missingFromList.join(", "),
+  );
+  process.exit(1);
+}
 
 const client = new Client({
   connectionString: url,
