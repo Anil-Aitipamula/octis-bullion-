@@ -71,6 +71,18 @@ function paymentModeLabel(mode?: string | null): string {
   return m;
 }
 
+/** Intra-state print split: CGST = SGST = gstAmount / 2; pct each = gstPct / 2. */
+function gstPrintSplit(gstPct: Decimal, gstAmount: Decimal) {
+  const halfAmt = gstAmount.dividedBy(2).toDecimalPlaces(2);
+  const halfPct = gstPct.dividedBy(2).toDecimalPlaces(2);
+  return {
+    cgst_amount: halfAmt.toNumber(),
+    sgst_amount: gstAmount.minus(halfAmt).toDecimalPlaces(2).toNumber(),
+    cgst_pct: halfPct.toNumber(),
+    sgst_pct: halfPct.toNumber(),
+  };
+}
+
 export function mapSaleToTaxInvoice(opts: {
   invoiceNumber: string;
   date: string | Date | null;
@@ -102,11 +114,16 @@ export function mapSaleToTaxInvoice(opts: {
     makingCharge?: string | number | null;
     otherCharges?: string | number | null;
     discountAmount?: string | number | null;
+    gstPct?: string | number | null;
+    gstAmount?: string | number | null;
     totalAmount?: string | number;
     quantity?: string | number | null;
   }>;
 }): TaxInvoiceBillData {
   const lines: TaxInvoiceLine[] = [];
+  let taxable = new Decimal(0);
+  let gstTotal = new Decimal(0);
+  let gstPctAcc = new Decimal(0);
   const sourceItems = opts.items?.length
     ? opts.items
     : opts.header
@@ -132,7 +149,12 @@ export function mapSaleToTaxInvoice(opts: {
       makingCharge: item.makingCharge,
       otherCharges: item.otherCharges,
       discountAmount: item.discountAmount,
+      gstPct: item.gstPct,
+      gstAmount: item.gstAmount,
     });
+    taxable = taxable.plus(billing.subtotal);
+    gstTotal = gstTotal.plus(billing.gstAmount);
+    if (billing.gstPct.gt(gstPctAcc)) gstPctAcc = billing.gstPct;
     const weight = num(item.weightGrams);
     const metalBits = [item.metalName, item.purityLabel].filter(Boolean).join(" ");
     const name = (item.itemName || "").trim() || metalBits || "Bullion";
@@ -143,8 +165,8 @@ export function mapSaleToTaxInvoice(opts: {
       : metalBits && item.itemName
         ? ` (${metalBits})`
         : "";
-    const amount = billing.lineTotal.gt(0)
-      ? billing.lineTotal.toNumber()
+    const amount = billing.subtotal.gt(0)
+      ? billing.subtotal.toNumber()
       : num(item.totalAmount);
     lines.push({
       description: `${name}${codePart}${weightPart}`.trim(),
@@ -156,8 +178,10 @@ export function mapSaleToTaxInvoice(opts: {
     });
   }
 
-  const grossFromLines = lines.reduce((s, l) => s + l.amount, 0);
-  const gross = grossFromLines > 0 ? grossFromLines : num(opts.totalAmount);
+  const net = taxable.plus(gstTotal);
+  const gross = net.gt(0) ? net.toNumber() : num(opts.totalAmount);
+  const taxableValue = taxable.gt(0) ? taxable.toNumber() : gross;
+  const split = gstPrintSplit(gstPctAcc, gstTotal);
   const settlement = invoicePrintSettlement({
     invoiceTotal: opts.totalAmount,
     amountPaid: opts.amountPaid,
@@ -179,11 +203,8 @@ export function mapSaleToTaxInvoice(opts: {
     items: lines,
     total_pcs: lines.reduce((s, l) => s + l.pcs, 0),
     gross_amount: gross,
-    taxable_value: gross,
-    cgst_amount: 0,
-    sgst_amount: 0,
-    cgst_pct: 0,
-    sgst_pct: 0,
+    taxable_value: taxableValue,
+    ...split,
     net_payable: gross,
     metal_exchange_amount: 0,
     balance_after_adjustments: gross,
@@ -215,14 +236,24 @@ export function mapPurchaseToTaxInvoice(opts: {
   weightGrams?: string | number;
   ratePerGram?: string | number;
   makingCharge?: string | number | null;
+  discountAmount?: string | number | null;
+  gstPct?: string | number | null;
+  gstAmount?: string | number | null;
 }): TaxInvoiceBillData {
   const weight = num(opts.weightGrams);
   const rate = num(opts.ratePerGram);
-  const making = money(opts.makingCharge);
-  const metalAmount =
-    weight > 0 && rate > 0 ? new Decimal(weight).times(rate).toDecimalPlaces(2) : new Decimal(0);
-  const amount = metalAmount.plus(making).toDecimalPlaces(2);
-  const gross = amount.gt(0) ? amount.toNumber() : num(opts.totalAmount);
+  const billing = calculateSaleLineBilling({
+    weightGrams: opts.weightGrams,
+    ratePerGram: opts.ratePerGram,
+    makingCharge: opts.makingCharge,
+    discountAmount: opts.discountAmount,
+    gstPct: opts.gstPct,
+    gstAmount: opts.gstAmount,
+  });
+  const taxable = billing.subtotal;
+  const net = billing.lineTotal;
+  const gross = net.gt(0) ? net.toNumber() : num(opts.totalAmount);
+  const split = gstPrintSplit(billing.gstPct, billing.gstAmount);
   const metalBits = [opts.metalName, opts.purityLabel].filter(Boolean).join(" ");
   const name = (opts.itemName || "").trim() || metalBits || "Bullion";
   const code = (opts.itemCode || "").trim();
@@ -258,17 +289,14 @@ export function mapPurchaseToTaxInvoice(opts: {
         pcs: 1,
         hsn: hsnForMetal(opts.metalName || opts.metalCode),
         rate,
-        amount: gross,
+        amount: taxable.gt(0) ? taxable.toNumber() : gross,
         weightGrams: weight > 0 ? weight : undefined,
       },
     ],
     total_pcs: 1,
     gross_amount: gross,
-    taxable_value: gross,
-    cgst_amount: 0,
-    sgst_amount: 0,
-    cgst_pct: 0,
-    sgst_pct: 0,
+    taxable_value: taxable.gt(0) ? taxable.toNumber() : gross,
+    ...split,
     net_payable: gross,
     metal_exchange_amount: 0,
     balance_after_adjustments: gross,
@@ -294,6 +322,8 @@ export function mapExchangeToTaxInvoice(opts: {
   targetFineWeight?: string | number;
   purchaseReceipt?: string | number | null;
   sellReceipt?: string | number | null;
+  gstPct?: string | number | null;
+  gstAmount?: string | number | null;
   items?: Array<{
     itemName?: string | null;
     itemCode?: string | null;
@@ -344,13 +374,19 @@ export function mapExchangeToTaxInvoice(opts: {
   const purchase = money(opts.purchaseReceipt);
   const sell = money(opts.sellReceipt);
   const net = sell.minus(purchase);
-  const gross = lines.reduce((s, l) => s + l.amount, 0) || Math.abs(net.toNumber());
+  const gstAmt = money(opts.gstAmount);
+  const gstPct = money(opts.gstPct);
+  const due = Decimal.max(sell, purchase);
+  const taxable = Decimal.max(due.minus(gstAmt), 0);
+  const split = gstPrintSplit(gstPct, gstAmt);
+  const gross = lines.reduce((s, l) => s + l.amount, 0) || Math.abs(net.toNumber()) || due.toNumber();
   const received = sell.gt(0) ? sell : purchase;
   const exchangeNote = [
     fineNote(opts.fineWeight, "Received fine"),
     fineNote(opts.targetFineWeight, "Ex. fine"),
     purchase.gt(0) ? `Purchase settlement ₹${purchase.toFixed(2)}` : null,
     sell.gt(0) ? `Sell settlement ₹${sell.toFixed(2)}` : null,
+    gstAmt.gt(0) ? `GST ₹${gstAmt.toFixed(2)}` : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -366,13 +402,10 @@ export function mapExchangeToTaxInvoice(opts: {
     payment_mode_label: paymentModeLabel(opts.paymentMode),
     items: lines,
     total_pcs: lines.reduce((s, l) => s + l.pcs, 0),
-    gross_amount: gross,
-    taxable_value: gross,
-    cgst_amount: 0,
-    sgst_amount: 0,
-    cgst_pct: 0,
-    sgst_pct: 0,
-    net_payable: Math.abs(net.toNumber()) || gross,
+    gross_amount: due.gt(0) ? due.toNumber() : gross,
+    taxable_value: taxable.gt(0) ? taxable.toNumber() : gross,
+    ...split,
+    net_payable: due.gt(0) ? due.toNumber() : Math.abs(net.toNumber()) || gross,
     metal_exchange_amount: purchase.gt(0) ? -purchase.toNumber() : 0,
     balance_after_adjustments: Math.abs(net.toNumber()) || gross,
     cash_amount: String(opts.paymentMode || "").toUpperCase() === "CASH" ? received.toNumber() : 0,

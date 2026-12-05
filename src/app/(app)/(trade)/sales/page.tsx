@@ -123,6 +123,10 @@ export default async function SalesPage() {
       totalAmount: String(item.totalAmount),
       makingCharge: item.makingCharge != null ? String(item.makingCharge) : null,
       bookingRatePerGram: item.bookingRatePerGram != null ? String(item.bookingRatePerGram) : null,
+      discountAmount: item.discountAmount != null ? String(item.discountAmount) : null,
+      otherCharges: item.otherCharges != null ? String(item.otherCharges) : null,
+      gstPct: item.gstPct != null ? String(item.gstPct) : null,
+      gstAmount: item.gstAmount != null ? String(item.gstAmount) : null,
       metal: item.metal
         ? { id: item.metal.id, name: item.metal.name, code: item.metal.code }
         : { id: item.metalId, name: "", code: "" },

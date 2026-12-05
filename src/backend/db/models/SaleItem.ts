@@ -18,6 +18,8 @@ export interface SaleItemAttributes {
   origin?: string | null;
   discountAmount?: number | string | null;
   otherCharges?: number | string | null;
+  gstPct?: number | string | null;
+  gstAmount?: number | string | null;
   quantity?: number | string | null;
   unit?: string | null;
   calculatedWeight?: number | string | null;
@@ -39,6 +41,8 @@ export type SaleItemCreationAttributes = Optional<
   | "origin"
   | "discountAmount"
   | "otherCharges"
+  | "gstPct"
+  | "gstAmount"
   | "quantity"
   | "unit"
   | "calculatedWeight"
@@ -67,6 +71,8 @@ export class SaleItem
   declare origin: string | null;
   declare discountAmount: number | string | null;
   declare otherCharges: number | string | null;
+  declare gstPct: number | string | null;
+  declare gstAmount: number | string | null;
   declare quantity: number | string | null;
   declare unit: string | null;
   declare calculatedWeight: number | string | null;
@@ -139,6 +145,14 @@ SaleItem.init(
       allowNull: true,
     },
     otherCharges: {
+      type: DataTypes.DECIMAL(16, 2),
+      allowNull: true,
+    },
+    gstPct: {
+      type: DataTypes.DECIMAL(5, 2),
+      allowNull: true,
+    },
+    gstAmount: {
       type: DataTypes.DECIMAL(16, 2),
       allowNull: true,
     },

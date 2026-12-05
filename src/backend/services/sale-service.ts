@@ -74,6 +74,8 @@ export interface SaleItemInput {
   origin?: string;
   discountAmount?: string;
   otherCharges?: string;
+  gstPct?: string;
+  gstAmount?: string;
   quantity?: string;
   unit?: string;
   calculatedWeight?: string;
@@ -126,6 +128,8 @@ interface PreparedLine {
   origin: string | null;
   discountAmount: Decimal | null;
   otherCharges: Decimal | null;
+  gstPct: Decimal | null;
+  gstAmount: Decimal | null;
   quantity: Decimal | null;
   unit: string | null;
   calculatedWeight: Decimal | null;
@@ -189,12 +193,19 @@ function prepareLines(input: CreateSaleInput, isUnfixed: boolean): PreparedLine[
       : null;
     const discount = optionalStoredAmount(line.discountAmount, "Discount");
     const charges = optionalStoredAmount(line.otherCharges, "Other charges");
+    const gstPct = optionalStoredAmount(line.gstPct, "GST %");
+    const gstAmountExplicit =
+      line.gstAmount != null && String(line.gstAmount).trim() !== ""
+        ? optionalStoredAmount(line.gstAmount, "GST amount")
+        : undefined;
     const billing = calculateSaleLineBilling({
       weightGrams: weight,
       ratePerGram: rate,
       makingCharge: making,
       otherCharges: charges,
       discountAmount: discount,
+      gstPct,
+      gstAmount: gstAmountExplicit === undefined ? undefined : gstAmountExplicit,
     });
     return {
       itemCode: line.itemCode?.trim() || null,
@@ -210,6 +221,8 @@ function prepareLines(input: CreateSaleInput, isUnfixed: boolean): PreparedLine[
       origin: line.origin?.trim() || null,
       discountAmount: discount,
       otherCharges: charges,
+      gstPct: billing.gstPct.gt(0) ? billing.gstPct : null,
+      gstAmount: billing.gstAmount.gt(0) ? billing.gstAmount : null,
       quantity: optionalStoredAmount(line.quantity, "Quantity", 4),
       unit: line.unit?.trim() || null,
       calculatedWeight: optionalStoredAmount(line.calculatedWeight, "Calculated weight", 4),
@@ -355,6 +368,8 @@ export async function createSale(
         origin: line.origin,
         discountAmount: line.discountAmount ? line.discountAmount.toFixed(2) : null,
         otherCharges: line.otherCharges ? line.otherCharges.toFixed(2) : null,
+        gstPct: line.gstPct ? line.gstPct.toFixed(2) : null,
+        gstAmount: line.gstAmount ? line.gstAmount.toFixed(2) : null,
         quantity: line.quantity ? line.quantity.toFixed(4) : null,
         unit: line.unit,
         calculatedWeight: line.calculatedWeight ? line.calculatedWeight.toFixed(4) : null,
@@ -456,6 +471,8 @@ export async function createAndPostSale(
         origin: line.origin,
         discountAmount: line.discountAmount ? line.discountAmount.toFixed(2) : null,
         otherCharges: line.otherCharges ? line.otherCharges.toFixed(2) : null,
+        gstPct: line.gstPct ? line.gstPct.toFixed(2) : null,
+        gstAmount: line.gstAmount ? line.gstAmount.toFixed(2) : null,
         quantity: line.quantity ? line.quantity.toFixed(4) : null,
         unit: line.unit,
         calculatedWeight: line.calculatedWeight ? line.calculatedWeight.toFixed(4) : null,
@@ -842,6 +859,8 @@ export async function fixSaleRate(
       makingCharge: lineItem?.makingCharge ?? sale.makingCharge,
       otherCharges: lineItem?.otherCharges,
       discountAmount: lineItem?.discountAmount,
+      gstPct: lineItem?.gstPct,
+      gstAmount: lineItem?.gstAmount,
     }).lineTotal;
     const oldRate = new Decimal(items[0] ? items[0].ratePerGram : sale.ratePerGram);
     const provisional = sale.provisionalRate != null && String(sale.provisionalRate) !== ""
@@ -945,6 +964,8 @@ export interface UpdateSaleServiceInput {
   weightGrams?: string;
   ratePerGram?: string;
   makingCharge?: string | null;
+  gstPct?: string | null;
+  gstAmount?: string | null;
   rateType?: "FIXED" | "UNFIXED";
   paymentMode?: PaymentMode;
   notes?: string | null;
@@ -1231,6 +1252,18 @@ export async function updateSale(
     // Sync single sale_item + bill total
     if (!multiItem) {
       const line = items[0];
+      if (line) {
+        if (input.gstPct !== undefined) {
+          const pct = input.gstPct ? new Decimal(input.gstPct) : new Decimal(0);
+          if (pct.lt(0) || pct.gt(100)) throw new Error("GST % must be between 0 and 100.");
+          line.gstPct = pct.gt(0) ? pct.toFixed(2) : null;
+        }
+        if (input.gstAmount !== undefined) {
+          const gst = input.gstAmount ? new Decimal(input.gstAmount) : new Decimal(0);
+          if (gst.lt(0)) throw new Error("GST amount cannot be negative.");
+          line.gstAmount = gst.gt(0) ? gst.toFixed(2) : null;
+        }
+      }
       const weight = new Decimal(sale.weightGrams);
       const rate = new Decimal(sale.ratePerGram || 0);
       const making = sale.makingCharge;
@@ -1240,6 +1273,13 @@ export async function updateSale(
         makingCharge: making,
         otherCharges: line?.otherCharges,
         discountAmount: line?.discountAmount,
+        gstPct: line?.gstPct,
+        gstAmount:
+          input.gstAmount !== undefined
+            ? line?.gstAmount
+            : input.gstPct !== undefined
+              ? undefined
+              : line?.gstAmount,
       });
       sale.totalAmount = billing.lineTotal.toFixed(2);
       if (line) {
@@ -1248,6 +1288,8 @@ export async function updateSale(
         line.weightGrams = sale.weightGrams;
         line.ratePerGram = sale.ratePerGram;
         line.makingCharge = sale.makingCharge;
+        line.gstPct = billing.gstPct.gt(0) ? billing.gstPct.toFixed(2) : null;
+        line.gstAmount = billing.gstAmount.gt(0) ? billing.gstAmount.toFixed(2) : null;
         line.totalAmount = billing.lineTotal.toFixed(2);
         await line.save({ transaction: t });
       }

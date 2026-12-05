@@ -108,6 +108,8 @@ export function ensureExchangeSchema() {
       for (const [column, definition] of [
         ["paymentMode", "VARCHAR(32) NULL DEFAULT 'CASH'"],
         ["bankAccountId", "VARCHAR(191) NULL"],
+        ["gstPct", "DECIMAL(5,2) NULL"],
+        ["gstAmount", "DECIMAL(16,2) NULL"],
       ] as const) {
         const [rows] = await sequelize.query(
           `SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'exchange_entry' AND COLUMN_NAME = '${column}'`

@@ -86,6 +86,8 @@ export interface SaveExchangeInput {
   sellDiscount?: string;
   sellCharges?: string;
   sellReceipt?: string;
+  gstPct?: string;
+  gstAmount?: string;
   paymentMode?: SettlementPaymentMode;
   bankAccountId?: string;
   items: ExchangeLineInput[];
@@ -206,6 +208,8 @@ function moneyFields(input: SaveExchangeInput) {
     sellDiscount: optionalDecimal(input.sellDiscount, 2, "Sell discount")?.toFixed(2) ?? null,
     sellCharges: optionalDecimal(input.sellCharges, 2, "Sell charges")?.toFixed(2) ?? null,
     sellReceipt: sellReceipt?.toFixed(2) ?? null,
+    gstPct: optionalDecimal(input.gstPct, 2, "GST %")?.toFixed(2) ?? null,
+    gstAmount: optionalDecimal(input.gstAmount, 2, "GST amount")?.toFixed(2) ?? null,
     paymentMode,
     bankAccountId: input.bankAccountId?.trim() || null,
   };

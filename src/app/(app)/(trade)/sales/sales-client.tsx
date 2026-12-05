@@ -56,6 +56,7 @@ import { calculateCashBankSettlement } from "@/shared/utils/cash-bank-settlement
 import { GsKpiCard, GsKpiGrid } from "@/frontend/components/ui/gs-kpi";
 import { PartyCustomerSelectRow } from "@/frontend/components/parties/party-customer-select-row";
 import { CashBankSettlementFields } from "@/frontend/components/trade/cash-bank-settlement-fields";
+import { BillBreakupPanel, GstFields } from "@/frontend/components/trade/bill-breakup-panel";
 import { InvoicePrintDialog } from "@/frontend/components/invoices/invoice-print-dialog";
 import { mapSaleToTaxInvoice, type TaxInvoiceBillData } from "@/shared/print/tax-invoice";
 import { DateFilterBar, useUrlDateRange } from "@/frontend/components/ui/date-filter-bar";
@@ -93,6 +94,8 @@ interface SaleLineView {
   origin?: string | null;
   discountAmount?: string | null;
   otherCharges?: string | null;
+  gstPct?: string | null;
+  gstAmount?: string | null;
   metal?: { id: string; name: string; code: string };
   purity?: { id: string; label: string; fineness: string };
 }
@@ -110,6 +113,8 @@ interface DraftLine {
   origin: string;
   discountAmount: string;
   otherCharges: string;
+  gstPct: string;
+  gstAmount: string;
   quantity: string;
   unit: string;
   calculatedWeight: string;
@@ -282,6 +287,8 @@ export function SalesClient({
             makingCharge: item.makingCharge,
             otherCharges: item.otherCharges,
             discountAmount: item.discountAmount,
+            gstPct: item.gstPct,
+            gstAmount: item.gstAmount,
             totalAmount: item.totalAmount,
           })),
         }),
@@ -981,6 +988,8 @@ function NewSaleModal({
   const [origin, setOrigin] = useState("");
   const [discountAmount, setDiscountAmount] = useState("");
   const [otherCharges, setOtherCharges] = useState("");
+  const [gstPct, setGstPct] = useState("");
+  const [gstAmount, setGstAmount] = useState("");
   const [quantity, setQuantity] = useState("");
   const [unit, setUnit] = useState("pc");
   const [calculatedWeight, setCalculatedWeight] = useState("");
@@ -1004,6 +1013,8 @@ function NewSaleModal({
       origin: "",
       discountAmount: "",
       otherCharges: "",
+      gstPct: "",
+      gstAmount: "",
       quantity: "",
       unit: "pc",
       calculatedWeight: "",
@@ -1119,6 +1130,8 @@ function NewSaleModal({
     origin,
     discountAmount,
     otherCharges,
+    gstPct,
+    gstAmount,
     quantity,
     unit,
     calculatedWeight,
@@ -1150,6 +1163,8 @@ function NewSaleModal({
       makingCharge: line.makingCharge,
       otherCharges: line.otherCharges,
       discountAmount: line.discountAmount,
+      gstPct: line.gstPct,
+      gstAmount: line.gstAmount.trim() === "" ? undefined : line.gstAmount,
     }).lineTotal;
 
   const committedLines = lines;
@@ -1184,6 +1199,8 @@ function NewSaleModal({
     setOrigin("");
     setDiscountAmount("");
     setOtherCharges("");
+    setGstPct("");
+    setGstAmount("");
     setQuantity("");
     setUnit("pc");
     setCalculatedWeight("");
@@ -1316,6 +1333,8 @@ function NewSaleModal({
         origin: line.origin.trim() || undefined,
         discountAmount: line.discountAmount.trim() || undefined,
         otherCharges: line.otherCharges.trim() || undefined,
+        gstPct: line.gstPct.trim() || undefined,
+        gstAmount: line.gstAmount.trim() || undefined,
         quantity: line.quantity.trim() || undefined,
         unit: line.unit.trim() || undefined,
         calculatedWeight: line.calculatedWeight.trim() || undefined,
@@ -1375,6 +1394,8 @@ function NewSaleModal({
               makingCharge: line.makingCharge,
               otherCharges: line.otherCharges,
               discountAmount: line.discountAmount,
+              gstPct: line.gstPct,
+              gstAmount: line.gstAmount,
               quantity: line.quantity || "1",
             };
           }),
@@ -1585,6 +1606,8 @@ function NewSaleModal({
                               setOrigin(line.origin);
                               setDiscountAmount(line.discountAmount);
                               setOtherCharges(line.otherCharges);
+                              setGstPct(line.gstPct);
+                              setGstAmount(line.gstAmount);
                               setQuantity(line.quantity);
                               setUnit(line.unit || "pc");
                               setCalculatedWeight(line.calculatedWeight);
@@ -1781,6 +1804,24 @@ function NewSaleModal({
               <input type="text" value={otherCharges} onChange={(e) => setOtherCharges(e.target.value)} className={`${field} font-mono`} />
             </div>
           </div>
+          <GstFields
+            gstPct={gstPct}
+            gstAmount={gstAmount}
+            taxable={calculateSaleLineBilling({
+              weightGrams,
+              ratePerGram,
+              makingCharge,
+              otherCharges,
+              discountAmount,
+              gstPct: "0",
+              gstAmount: "0",
+            }).subtotal}
+            onPctChange={(pct, computed) => {
+              setGstPct(pct);
+              setGstAmount(computed);
+            }}
+            onAmountChange={setGstAmount}
+          />
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
             <div className="min-w-0">
               <label className={lbl} style={lblColor}>Qty</label>
@@ -1810,32 +1851,26 @@ function NewSaleModal({
             </button>
           </div>
 
-          <div className="flex items-center justify-between rounded-lg border border-green-300 bg-green-50 px-2.5 py-2">
-            <span className="text-[11px] font-semibold text-green-800">
-              {rateType === "FIXED" ? "Sale total" : "Provisional total"}
-            </span>
-            <span className="font-mono text-xs font-bold text-green-800">
-              {rateType === "UNFIXED" && totalAmount.lte(0) ? "Awaiting fix" : formatCurrency(previewTotal)}
-            </span>
-          </div>
+          {rateType === "UNFIXED" && totalAmount.lte(0) ? (
+            <div className="flex items-center justify-between rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-2">
+              <span className="text-[11px] font-semibold text-amber-800">Provisional total</span>
+              <span className="font-mono text-xs font-bold text-amber-800">Awaiting fix</span>
+            </div>
+          ) : (
+            <BillBreakupPanel
+              title={rateType === "FIXED" ? "Sale total" : "Provisional total"}
+              metalAmount={metalAmount}
+              makingCharge={totalMaking}
+              otherCharges={totalOther}
+              discountAmount={totalDiscount}
+              subtotal={bill.subtotal}
+              gstPct={bill.gstPct}
+              gstAmount={bill.gstAmount}
+              grandTotal={bill.grandTotal}
+            />
+          )}
 
-          <div className="grid grid-cols-2 gap-1.5 text-[10px] sm:grid-cols-3 lg:grid-cols-6">
-            <div className="rounded-md border border-[var(--gs-border)] bg-[var(--cream)] px-2 py-1">
-              <span className="block text-[var(--brown-light)]">Metal</span>
-              <span className="font-mono font-bold">{metalAmount.gt(0) ? formatCurrency(metalAmount.toFixed(2)) : "—"}</span>
-            </div>
-            <div className="rounded-md border border-[var(--gs-border)] bg-[var(--cream)] px-2 py-1">
-              <span className="block text-[var(--brown-light)]">Making</span>
-              <span className="font-mono">{totalMaking.gt(0) ? formatCurrency(totalMaking.toFixed(2)) : "—"}</span>
-            </div>
-            <div className="rounded-md border border-[var(--gs-border)] bg-[var(--cream)] px-2 py-1">
-              <span className="block text-[var(--brown-light)]">Other</span>
-              <span className="font-mono">{totalOther.gt(0) ? formatCurrency(totalOther.toFixed(2)) : "—"}</span>
-            </div>
-            <div className="rounded-md border border-[var(--gs-border)] bg-[var(--cream)] px-2 py-1">
-              <span className="block text-[var(--brown-light)]">Discount</span>
-              <span className="font-mono">{totalDiscount.gt(0) ? formatCurrency(totalDiscount.toFixed(2)) : "—"}</span>
-            </div>
+          <div className="grid grid-cols-2 gap-1.5 text-[10px] sm:grid-cols-2">
             <div className="rounded-md border border-[var(--gs-border)] bg-[var(--cream)] px-2 py-1">
               <span className="block text-[var(--brown-light)]">Weight</span>
               <span className="font-mono font-bold">{formatGrams(totalWeight.toFixed(4))}</span>
@@ -2057,6 +2092,8 @@ function EditSaleModal({
   const [weightGrams, setWeightGrams] = useState(sale.weightGrams);
   const [ratePerGram, setRatePerGram] = useState(sale.ratePerGram);
   const [makingCharge, setMakingCharge] = useState(sale.makingCharge || "");
+  const [gstPct, setGstPct] = useState(sale.items?.[0]?.gstPct || "");
+  const [gstAmount, setGstAmount] = useState(sale.items?.[0]?.gstAmount || "");
   const [notes, setNotes] = useState(sale.notes || "");
   const [deliveryStatus, setDeliveryStatus] = useState<InvoiceDeliveryStatus>(
     deliveryStatusFromFlag(!!sale.deliveryDone),
@@ -2083,6 +2120,8 @@ function EditSaleModal({
     makingCharge,
     otherCharges: sale.items?.[0]?.otherCharges,
     discountAmount: sale.items?.[0]?.discountAmount,
+    gstPct,
+    gstAmount: gstAmount.trim() === "" ? undefined : gstAmount,
   });
   const previewTotal = multiItem
     ? sale.totalAmount
@@ -2157,6 +2196,10 @@ function EditSaleModal({
       weightGrams: isDraft && !multiItem ? weightGrams : undefined,
       ratePerGram: !rateLocked && isDraft && !multiItem ? ratePerGram : undefined,
       makingCharge: !multiItem ? makingCharge.trim() || null : undefined,
+      gstPct: !multiItem ? gstPct.trim() || null : undefined,
+      gstAmount: !multiItem
+        ? gstAmount.trim() || (lineBilling.gstAmount.gt(0) ? lineBilling.gstAmount.toFixed(2) : null)
+        : undefined,
       paymentMode: settlement.paymentMode,
       notes: notes.trim() || null,
       deliveryDone: deliveryStatus === "DELIVERED",
@@ -2196,6 +2239,16 @@ function EditSaleModal({
       amountPaid: settlement.totalPaid.toFixed(2),
       buyerName: buyerName.trim() || sale.buyerName,
       buyerContact: buyerContact.trim() || sale.buyerContact,
+      items: sale.items?.map((item, idx) =>
+        idx === 0 && !multiItem
+          ? {
+              ...item,
+              gstPct: lineBilling.gstPct.gt(0) ? lineBilling.gstPct.toFixed(2) : null,
+              gstAmount: lineBilling.gstAmount.gt(0) ? lineBilling.gstAmount.toFixed(2) : null,
+              totalAmount: previewTotal,
+            }
+          : item,
+      ),
     } as SaleRow);
   };
 
@@ -2388,12 +2441,31 @@ function EditSaleModal({
             </div>
           </div>
 
-          <div className="flex w-full items-center justify-between rounded-xl border border-green-300 bg-green-50 px-3.5 py-3">
-            <span className="font-semibold text-green-800">Sale total (metal + making + other − discount)</span>
-            <span className="font-mono text-sm font-bold text-green-800">
-              {formatCurrency(previewTotal)}
-            </span>
-          </div>
+          {!multiItem && (
+            <GstFields
+              gstPct={gstPct}
+              gstAmount={gstAmount}
+              taxable={lineBilling.subtotal}
+              disabled={locked}
+              onPctChange={(pct, computed) => {
+                setGstPct(pct);
+                setGstAmount(computed);
+              }}
+              onAmountChange={setGstAmount}
+            />
+          )}
+
+          <BillBreakupPanel
+            title="Sale total"
+            metalAmount={multiItem ? undefined : lineBilling.metalAmount}
+            makingCharge={multiItem ? sale.makingCharge : lineBilling.makingCharge}
+            otherCharges={multiItem ? undefined : lineBilling.otherCharges}
+            discountAmount={multiItem ? undefined : lineBilling.discountAmount}
+            subtotal={multiItem ? undefined : lineBilling.subtotal}
+            gstPct={multiItem ? undefined : lineBilling.gstPct}
+            gstAmount={multiItem ? undefined : lineBilling.gstAmount}
+            grandTotal={previewTotal}
+          />
 
           <CashBankSettlementFields
             invoiceTotal={previewTotal}

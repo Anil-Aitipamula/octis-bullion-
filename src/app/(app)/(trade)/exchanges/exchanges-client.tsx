@@ -39,6 +39,8 @@ import { InvoicePrintDialog } from "@/frontend/components/invoices/invoice-print
 import { mapExchangeToTaxInvoice, type TaxInvoiceBillData } from "@/shared/print/tax-invoice";
 import { calculateCashBankSettlement } from "@/shared/utils/cash-bank-settlement";
 import { CashBankSettlementFields } from "@/frontend/components/trade/cash-bank-settlement-fields";
+import { BillBreakupPanel, GstFields } from "@/frontend/components/trade/bill-breakup-panel";
+import { resolveGstAmount } from "@/shared/utils/sale-billing";
 import {
   INVOICE_PAYMENT_STATUS_OPTIONS,
   paymentStatusFromAmounts,
@@ -113,6 +115,8 @@ interface ExchangeRow {
   sellDiscount: string;
   sellCharges: string;
   sellReceipt: string;
+  gstPct: string;
+  gstAmount: string;
   paymentMode: "CASH" | "BANK_TRANSFER" | "OTHER" | "UPI" | "RTGS_NEFT";
   bankAccountId: string;
   amountPaid?: string;
@@ -194,6 +198,32 @@ function applyChargesToMetal(
   if (net.gt(0)) return { sell: "", purchase: net.toDecimalPlaces(2).toFixed(2) };
   if (net.lt(0)) return { sell: net.abs().toDecimalPlaces(2).toFixed(2), purchase: "" };
   return { sell: "", purchase: "" };
+}
+
+/** Add GST ₹ onto the settlement side that carries due. */
+function applyGstToReceipts(
+  next: { sell: string; purchase: string },
+  gst: Decimal,
+): { sell: string; purchase: string } {
+  if (gst.lte(0)) return next;
+  const sell = safeDecimal(next.sell) || new Decimal(0);
+  const purchase = safeDecimal(next.purchase) || new Decimal(0);
+  if (sell.gt(0) && purchase.lte(0)) {
+    return { sell: sell.plus(gst).toDecimalPlaces(2).toFixed(2), purchase: "" };
+  }
+  if (purchase.gt(0) && sell.lte(0)) {
+    return { sell: "", purchase: purchase.plus(gst).toDecimalPlaces(2).toFixed(2) };
+  }
+  if (sell.gte(purchase)) {
+    return {
+      sell: sell.plus(gst).toDecimalPlaces(2).toFixed(2),
+      purchase: next.purchase,
+    };
+  }
+  return {
+    sell: next.sell,
+    purchase: purchase.plus(gst).toDecimalPlaces(2).toFixed(2),
+  };
 }
 
 const emptyItem = (): ItemRow => ({
@@ -293,6 +323,8 @@ export function ExchangesClient({
   const [makingAmount, setMakingAmount] = useState("");
   const [wastage, setWastage] = useState("");
   const [additionalCharges, setAdditionalCharges] = useState("");
+  const [gstPct, setGstPct] = useState("");
+  const [gstAmount, setGstAmount] = useState("");
   const [items, setItems] = useState<ItemRow[]>([]);
   const [draft, setDraft] = useState<ItemRow>(emptyItem());
   const [editIndex, setEditIndex] = useState<number | null>(null);
@@ -375,9 +407,59 @@ export function ExchangesClient({
     return { kind: "excess" as const, grams: itemsFine.minus(target), baki: "0.000" };
   }, [mode, fineTotal, fineEntered, targetFineWeight]);
 
+  const settlementTaxablePreview = useMemo(() => {
+    // Pre-GST due estimate for GST % auto-calc (metal/charges path mirrored lightly).
+    const charges = voucherCharges;
+    let pre = new Decimal(0);
+    if (mode === "SELL" || (mode === "EXCHANGE" && exchangeGap.kind === "shortfall")) {
+      const metal = moneyFromFine(
+        mode === "SELL" ? fineTotal : exchangeGap.grams,
+        sellRate,
+        sellDiscount,
+        sellCharges,
+      );
+      pre = (safeDecimal(metal) || new Decimal(0)).plus(charges);
+    } else if (mode === "PURCHASE" || (mode === "EXCHANGE" && exchangeGap.kind === "excess")) {
+      const metal = moneyFromFine(
+        mode === "PURCHASE" ? fineTotal : exchangeGap.grams,
+        purchaseRate,
+        purchaseDiscount,
+      );
+      pre = Decimal.max((safeDecimal(metal) || new Decimal(0)).minus(charges), 0);
+    } else if (mode === "EXCHANGE" && charges.gt(0)) {
+      pre = charges;
+    }
+    return Decimal.max(pre, 0).toDecimalPlaces(2);
+  }, [
+    mode,
+    exchangeGap.kind,
+    exchangeGap.grams,
+    fineTotal,
+    sellRate,
+    sellDiscount,
+    sellCharges,
+    purchaseRate,
+    purchaseDiscount,
+    voucherCharges,
+  ]);
+
+  const resolvedGst = resolveGstAmount(
+    settlementTaxablePreview,
+    gstPct,
+    gstAmount.trim() === "" ? undefined : gstAmount,
+  );
+
   useEffect(() => {
     if (metalLocked) return;
     const charges = voucherCharges;
+    const gst = resolvedGst.gstAmount;
+
+    const commit = (next: { sell: string; purchase: string } | null) => {
+      if (!next) return;
+      const withGst = applyGstToReceipts(next, gst);
+      if (withGst.sell !== sellReceipt) setSellReceipt(withGst.sell);
+      if (withGst.purchase !== purchaseReceipt) setPurchaseReceipt(withGst.purchase);
+    };
 
     if (mode === "EXCHANGE") {
       if (exchangeGap.kind === "shortfall") {
@@ -385,21 +467,15 @@ export function ExchangesClient({
         const next = metal === ""
           ? (charges.gt(0) ? { sell: charges.toFixed(2), purchase: "" } : null)
           : applyChargesToMetal(metal, charges, "sell");
-        if (!next) return;
-        if (next.sell !== sellReceipt) setSellReceipt(next.sell);
-        if (purchaseReceipt !== "" && purchaseReceipt !== "0.00") setPurchaseReceipt("");
+        commit(next);
       } else if (exchangeGap.kind === "excess") {
         const metal = moneyFromFine(exchangeGap.grams, purchaseRate, purchaseDiscount);
         const next = metal === ""
           ? (charges.gt(0) ? { sell: charges.toFixed(2), purchase: "" } : null)
           : applyChargesToMetal(metal, charges, "purchase");
-        if (!next) return;
-        if (next.purchase !== purchaseReceipt) setPurchaseReceipt(next.purchase);
-        if (next.sell !== sellReceipt) setSellReceipt(next.sell);
-      } else if (charges.gt(0)) {
-        const sell = charges.toFixed(2);
-        if (sell !== sellReceipt) setSellReceipt(sell);
-        if (purchaseReceipt !== "" && purchaseReceipt !== "0.00") setPurchaseReceipt("");
+        commit(next);
+      } else if (charges.gt(0) || gst.gt(0)) {
+        commit({ sell: charges.toFixed(2), purchase: "" });
       } else {
         if (sellReceipt !== "" && sellReceipt !== "0.00") setSellReceipt("");
         if (purchaseReceipt !== "" && purchaseReceipt !== "0.00") setPurchaseReceipt("");
@@ -412,9 +488,7 @@ export function ExchangesClient({
       const next = metal === ""
         ? (charges.gt(0) ? { sell: charges.toFixed(2), purchase: "" } : null)
         : applyChargesToMetal(metal, charges, "sell");
-      if (!next) return;
-      if (next.sell !== sellReceipt) setSellReceipt(next.sell);
-      if (purchaseReceipt !== "" && purchaseReceipt !== "0.00") setPurchaseReceipt("");
+      commit(next);
       return;
     }
 
@@ -423,11 +497,9 @@ export function ExchangesClient({
       const next = metal === ""
         ? (charges.gt(0) ? { sell: charges.toFixed(2), purchase: "" } : null)
         : applyChargesToMetal(metal, charges, "purchase");
-      if (!next) return;
-      if (next.purchase !== purchaseReceipt) setPurchaseReceipt(next.purchase);
-      if (next.sell !== sellReceipt) setSellReceipt(next.sell);
+      commit(next);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- sync cash from gap × rate + charges
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- sync cash from gap × rate + charges + GST
   }, [
     exchangeGap.kind,
     exchangeGap.grams.toString(),
@@ -440,6 +512,7 @@ export function ExchangesClient({
     metalLocked,
     voucherCharges.toString(),
     fineTotal.toString(),
+    resolvedGst.gstAmount.toString(),
   ]);
 
   function resetForm() {
@@ -462,6 +535,8 @@ export function ExchangesClient({
     setMakingAmount("");
     setWastage("");
     setAdditionalCharges("");
+    setGstPct("");
+    setGstAmount("");
     setItems([]);
     setDraft(emptyItem());
     setEditIndex(null);
@@ -500,6 +575,8 @@ export function ExchangesClient({
         targetFineWeight: entry.targetFineWeight,
         purchaseReceipt: entry.purchaseReceipt,
         sellReceipt: entry.sellReceipt,
+        gstPct: entry.gstPct,
+        gstAmount: entry.gstAmount,
         items: entry.items.map((item) => ({
           itemName: item.itemName,
           itemCode: item.itemCode,
@@ -564,6 +641,8 @@ export function ExchangesClient({
     setSellRate(entry.sellRate);
     setSellDiscount(entry.sellDiscount);
     setSellCharges(entry.sellCharges);
+    setGstPct(entry.gstPct || "");
+    setGstAmount(entry.gstAmount || "");
     setSellReceipt(entry.sellReceipt);
     setPaymentMode(entry.paymentMode || "CASH");
     setBankAccountId(entry.bankAccountId || "");
@@ -680,6 +759,8 @@ export function ExchangesClient({
       sellDiscount,
       sellCharges,
       sellReceipt: mode === "PURCHASE" && !sellReceipt ? "" : sellReceipt,
+      gstPct,
+      gstAmount: gstAmount || resolvedGst.gstAmount.toFixed(2),
       paymentMode,
       bankAccountId: bankAccountId || null,
       cashAmount,
@@ -1249,6 +1330,38 @@ export function ExchangesClient({
                     />
                   </label>
                 </div>
+                <GstFields
+                  gstPct={gstPct}
+                  gstAmount={gstAmount}
+                  taxable={settlementTaxablePreview}
+                  disabled={metalLocked}
+                  onPctChange={(pct, computed) => {
+                    setGstPct(pct);
+                    setGstAmount(computed);
+                  }}
+                  onAmountChange={setGstAmount}
+                />
+                {(settlementTaxablePreview.gt(0) || resolvedGst.gstAmount.gt(0)) && (
+                  <BillBreakupPanel
+                    title="Settlement breakup"
+                    metalAmount={Decimal.max(
+                      settlementTaxablePreview.minus(voucherCharges),
+                      0,
+                    )}
+                    makingCharge={makingAmount}
+                    otherCharges={new Decimal(wastage || 0).plus(additionalCharges || 0)}
+                    otherLabel="Wastage / additional"
+                    discountAmount={
+                      mode === "SELL" || exchangeGap.kind === "shortfall"
+                        ? sellDiscount
+                        : purchaseDiscount
+                    }
+                    subtotal={settlementTaxablePreview}
+                    gstPct={resolvedGst.gstPct}
+                    gstAmount={resolvedGst.gstAmount}
+                    grandTotal={settlementTaxablePreview.plus(resolvedGst.gstAmount)}
+                  />
+                )}
               </div>
             </section>
 

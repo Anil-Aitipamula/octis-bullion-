@@ -90,6 +90,12 @@ export default async function ExchangesPage() {
             sellDiscount: entry.sellDiscount != null ? String(entry.sellDiscount) : "",
             sellCharges: entry.sellCharges != null ? String(entry.sellCharges) : "",
             sellReceipt: entry.sellReceipt != null ? String(entry.sellReceipt) : "",
+            gstPct: (entry as { gstPct?: string | number | null }).gstPct != null
+              ? String((entry as { gstPct?: string | number | null }).gstPct)
+              : "",
+            gstAmount: (entry as { gstAmount?: string | number | null }).gstAmount != null
+              ? String((entry as { gstAmount?: string | number | null }).gstAmount)
+              : "",
             paymentMode:
               ((entry as { paymentMode?: string | null }).paymentMode as
                 | "CASH"

@@ -35,6 +35,9 @@ export const CreatePurchaseSchema = z
     rateType: z.enum(["FIXED", "UNFIXED"]).default("FIXED").optional(),
     ratePerGram: z.string().optional(),
     makingCharge: z.string().optional(),
+    discountAmount: z.string().optional(),
+    gstPct: z.string().optional(),
+    gstAmount: z.string().optional(),
     paymentMode: z
       .enum(["CASH", "UPI", "BANK_TRANSFER", "CARD", "OTHER"])
       .default("CASH"),
@@ -76,6 +79,9 @@ export const UpdatePurchaseSchema = z.object({
   rateType: z.enum(["FIXED", "UNFIXED"]).optional(),
   ratePerGram: z.string().optional(),
   makingCharge: z.string().optional().nullable(),
+  discountAmount: z.string().optional().nullable(),
+  gstPct: z.string().optional().nullable(),
+  gstAmount: z.string().optional().nullable(),
   paymentMode: z
     .enum(["CASH", "UPI", "BANK_TRANSFER", "CARD", "OTHER"])
     .optional(),

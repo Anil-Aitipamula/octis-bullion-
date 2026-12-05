@@ -9,7 +9,7 @@
  * Stock effect of CANCEL: -weightGrams (PURCHASE_CANCEL movement, negative)
  *
  * Financial precision: all weight, rate, and amount fields use Decimal.
- * The totalAmount is always server-derived: weightGrams × ratePerGram.
+ * The totalAmount is server-derived: metal + making − discount + GST.
  */
 
 import Decimal from "decimal.js";
@@ -43,6 +43,10 @@ import {
 import { validateCashBankSettlement } from "@/shared/utils/cash-bank-settlement";
 import type { PostedPaymentVoucher } from "@/shared/types/payment-voucher";
 import type { Transaction } from "sequelize";
+import {
+  calculatePurchaseBilling,
+  optionalStoredMoney,
+} from "@/shared/utils/sale-billing";
 
 export type { PostedPaymentVoucher };
 
@@ -67,6 +71,12 @@ export interface CreatePurchaseInput {
   ratePerGram: string;
   /** Making charge ₹ (optional) */
   makingCharge?: string;
+  /** Discount ₹ (optional) */
+  discountAmount?: string;
+  /** GST percent (optional) */
+  gstPct?: string;
+  /** GST ₹ — blank = compute from gstPct; explicit value = override */
+  gstAmount?: string;
   paymentMode: PaymentMode;
   notes?: string;
   rateType?: "FIXED" | "UNFIXED";
@@ -79,8 +89,23 @@ export interface CreatePurchaseInput {
   bankAccountId?: string;
 }
 
-function metalPlusMaking(weight: Decimal, rate: Decimal, making: Decimal): Decimal {
-  return weight.times(rate).plus(making).toDecimalPlaces(2);
+function purchaseBillFields(input: {
+  weightGrams: string | number | Decimal;
+  ratePerGram: string | number | Decimal;
+  makingCharge?: string | number | Decimal | null;
+  discountAmount?: string | number | Decimal | null;
+  gstPct?: string | number | Decimal | null;
+  gstAmount?: string | number | Decimal | null;
+}) {
+  const billing = calculatePurchaseBilling(input);
+  return {
+    billing,
+    makingCharge: optionalStoredMoney(billing.makingCharge),
+    discountAmount: optionalStoredMoney(billing.discountAmount),
+    gstPct: billing.gstPct.gt(0) ? billing.gstPct.toFixed(2) : null,
+    gstAmount: optionalStoredMoney(billing.gstAmount),
+    totalAmount: billing.lineTotal.toFixed(2),
+  };
 }
 
 async function purchaseHasStockIn(t: Transaction, purchaseId: string): Promise<boolean> {
@@ -229,14 +254,18 @@ export async function createPurchase(
   const isUnfixed = input.rateType === "UNFIXED";
   const weight = new Decimal(input.weightGrams);
   const rate = input.ratePerGram ? new Decimal(input.ratePerGram) : new Decimal(0);
-  const making = input.makingCharge ? new Decimal(input.makingCharge) : new Decimal(0);
 
   if (weight.lessThanOrEqualTo(0)) throw new Error("Weight must be positive.");
   if (!isUnfixed && rate.lessThanOrEqualTo(0)) throw new Error("Rate must be positive.");
-  if (making.lessThan(0)) throw new Error("Making charge cannot be negative.");
 
-  // Server-derived total — metal + MC
-  const total = metalPlusMaking(weight, rate, making);
+  const bill = purchaseBillFields({
+    weightGrams: weight,
+    ratePerGram: rate,
+    makingCharge: input.makingCharge,
+    discountAmount: input.discountAmount,
+    gstPct: input.gstPct,
+    gstAmount: input.gstAmount,
+  });
   const deliveryDone = Boolean(input.deliveryDone);
   const paymentStatus: InvoicePaymentStatus = input.paymentStatus || "PENDING";
 
@@ -266,8 +295,11 @@ export async function createPurchase(
         denominationId: input.denominationId?.trim() || null,
         weightGrams: weight.toString(),
         ratePerGram: rate.toString(),
-        makingCharge: making.gt(0) ? making.toFixed(2) : null,
-        totalAmount: total.toString(),
+        makingCharge: bill.makingCharge,
+        discountAmount: bill.discountAmount,
+        gstPct: bill.gstPct,
+        gstAmount: bill.gstAmount,
+        totalAmount: bill.totalAmount,
         paymentMode: input.paymentMode,
         pendingInvoice: false,
         paymentDone: false,
@@ -319,16 +351,21 @@ export async function createAndPostPurchase(
   const isUnfixed = input.rateType === "UNFIXED";
   const weight = new Decimal(input.weightGrams);
   const rate = input.ratePerGram ? new Decimal(input.ratePerGram) : new Decimal(0);
-  const making = input.makingCharge ? new Decimal(input.makingCharge) : new Decimal(0);
 
   if (weight.lessThanOrEqualTo(0)) throw new Error("Weight must be positive.");
   if (!isUnfixed && rate.lessThanOrEqualTo(0)) throw new Error("Rate must be positive.");
-  if (making.lessThan(0)) throw new Error("Making charge cannot be negative.");
 
-  const total = metalPlusMaking(weight, rate, making);
+  const bill = purchaseBillFields({
+    weightGrams: weight,
+    ratePerGram: rate,
+    makingCharge: input.makingCharge,
+    discountAmount: input.discountAmount,
+    gstPct: input.gstPct,
+    gstAmount: input.gstAmount,
+  });
   const deliveryDone = Boolean(input.deliveryDone);
   const derivedMode = validateCashBankSettlement({
-    invoiceTotal: total,
+    invoiceTotal: bill.totalAmount,
     cashAmount: input.cashAmount,
     bankAmount: input.bankAmount,
   }).paymentMode;
@@ -358,8 +395,11 @@ export async function createAndPostPurchase(
         denominationId: input.denominationId?.trim() || null,
         weightGrams: weight.toString(),
         ratePerGram: rate.toString(),
-        makingCharge: making.gt(0) ? making.toFixed(2) : null,
-        totalAmount: total.toString(),
+        makingCharge: bill.makingCharge,
+        discountAmount: bill.discountAmount,
+        gstPct: bill.gstPct,
+        gstAmount: bill.gstAmount,
+        totalAmount: bill.totalAmount,
         paymentMode: derivedMode,
         pendingInvoice: false,
         paymentDone: false,
@@ -722,6 +762,9 @@ export interface UpdatePurchaseInput {
   /** Only applied when rate is still UNFIXED */
   ratePerGram?: string;
   makingCharge?: string | null;
+  discountAmount?: string | null;
+  gstPct?: string | null;
+  gstAmount?: string | null;
   rateType?: "FIXED" | "UNFIXED";
   paymentMode?: PaymentMode;
   notes?: string | null;
@@ -777,6 +820,21 @@ export async function updatePurchase(
       const making = input.makingCharge ? new Decimal(input.makingCharge) : new Decimal(0);
       if (making.lt(0)) throw new Error("Making charge cannot be negative.");
       purchase.makingCharge = making.gt(0) ? making.toFixed(2) : null;
+    }
+    if (input.discountAmount !== undefined) {
+      const discount = input.discountAmount ? new Decimal(input.discountAmount) : new Decimal(0);
+      if (discount.lt(0)) throw new Error("Discount cannot be negative.");
+      purchase.discountAmount = discount.gt(0) ? discount.toFixed(2) : null;
+    }
+    if (input.gstPct !== undefined) {
+      const pct = input.gstPct ? new Decimal(input.gstPct) : new Decimal(0);
+      if (pct.lt(0) || pct.gt(100)) throw new Error("GST % must be between 0 and 100.");
+      purchase.gstPct = pct.gt(0) ? pct.toFixed(2) : null;
+    }
+    if (input.gstAmount !== undefined) {
+      const gst = input.gstAmount ? new Decimal(input.gstAmount) : new Decimal(0);
+      if (gst.lt(0)) throw new Error("GST amount cannot be negative.");
+      purchase.gstAmount = gst.gt(0) ? gst.toFixed(2) : null;
     }
     if (input.paymentDone != null) {
       const paid = await sumLinkedPayments({ purchaseId: purchase.id }, t);
@@ -865,10 +923,26 @@ export async function updatePurchase(
       }
     }
 
-    const weight = new Decimal(purchase.weightGrams);
-    const rate = new Decimal(purchase.ratePerGram || 0);
-    const making = new Decimal(purchase.makingCharge || 0);
-    purchase.totalAmount = metalPlusMaking(weight, rate, making).toString();
+    const bill = purchaseBillFields({
+      weightGrams: purchase.weightGrams,
+      ratePerGram: purchase.ratePerGram || 0,
+      makingCharge: purchase.makingCharge,
+      discountAmount: purchase.discountAmount,
+      gstPct: purchase.gstPct,
+      // Recompute from % when gstAmount was not explicitly sent this edit;
+      // otherwise keep stored/override amount.
+      gstAmount:
+        input.gstAmount !== undefined
+          ? purchase.gstAmount
+          : input.gstPct !== undefined
+            ? undefined
+            : purchase.gstAmount,
+    });
+    purchase.makingCharge = bill.makingCharge;
+    purchase.discountAmount = bill.discountAmount;
+    purchase.gstPct = bill.gstPct;
+    purchase.gstAmount = bill.gstAmount;
+    purchase.totalAmount = bill.totalAmount;
 
     await purchase.save({ transaction: t });
 
@@ -971,13 +1045,22 @@ export async function fixPurchaseRate(
       throw new Error(`Rate is already fixed for purchase ${purchase.invoiceNumber}.`);
     }
 
-    const weight = new Decimal(purchase.weightGrams);
-    const making = new Decimal(purchase.makingCharge || 0);
-    const newTotal = metalPlusMaking(weight, rate, making);
+    const bill = purchaseBillFields({
+      weightGrams: purchase.weightGrams,
+      ratePerGram: rate,
+      makingCharge: purchase.makingCharge,
+      discountAmount: purchase.discountAmount,
+      gstPct: purchase.gstPct,
+      gstAmount: purchase.gstAmount,
+    });
     const oldRate = purchase.ratePerGram;
 
     purchase.ratePerGram = rate.toString();
-    purchase.totalAmount = newTotal.toString();
+    purchase.makingCharge = bill.makingCharge;
+    purchase.discountAmount = bill.discountAmount;
+    purchase.gstPct = bill.gstPct;
+    purchase.gstAmount = bill.gstAmount;
+    purchase.totalAmount = bill.totalAmount;
     purchase.rateStatus = "FIXED";
     purchase.fixedAt = new Date();
     purchase.fixedById = actorId;
@@ -994,8 +1077,12 @@ export async function fixPurchaseRate(
       metalId: purchase.metalId,
       purityId: purchase.purityId,
       prevState: { rateStatus: "UNFIXED", ratePerGram: oldRate },
-      nextState: { rateStatus: "FIXED", ratePerGram: rate.toString(), totalAmount: newTotal.toString() },
-      description: `Rate fixed for purchase ${purchase.invoiceNumber} @ ₹${rate.toFixed(2)}/g. Final Amount: ₹${newTotal.toFixed(2)}`,
+      nextState: {
+        rateStatus: "FIXED",
+        ratePerGram: rate.toString(),
+        totalAmount: bill.totalAmount,
+      },
+      description: `Rate fixed for purchase ${purchase.invoiceNumber} @ ₹${rate.toFixed(2)}/g. Final Amount: ₹${bill.totalAmount}`,
     });
 
     return purchase.get({ plain: true });

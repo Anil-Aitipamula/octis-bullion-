@@ -43,6 +43,8 @@ export const SaleItemSchema = z.object({
   origin: z.string().max(191).optional(),
   discountAmount: optionalNonNegative("Discount"),
   otherCharges: optionalNonNegative("Other charges"),
+  gstPct: optionalNonNegative("GST %"),
+  gstAmount: optionalNonNegative("GST amount"),
   quantity: optionalNonNegative("Quantity"),
   unit: z.string().max(40).optional(),
   calculatedWeight: optionalNonNegative("Calculated weight"),
@@ -151,6 +153,8 @@ export const UpdateSaleSchema = z.object({
   rateType: z.enum(["FIXED", "UNFIXED"]).optional(),
   ratePerGram: z.string().optional(),
   makingCharge: z.string().optional().nullable(),
+  gstPct: z.string().optional().nullable(),
+  gstAmount: z.string().optional().nullable(),
   paymentMode: z
     .enum(["CASH", "UPI", "BANK_TRANSFER", "CARD", "OTHER"])
     .optional(),

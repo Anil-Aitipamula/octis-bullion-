@@ -18,6 +18,12 @@ export interface PurchaseAttributes {
   totalAmount: number | string;
   /** Making / minting charge (₹), added to metal value for totalAmount */
   makingCharge?: number | string | null;
+  /** Invoice discount (₹), subtracted before GST */
+  discountAmount?: number | string | null;
+  /** GST percent applied on taxable (metal + making − discount) */
+  gstPct?: number | string | null;
+  /** GST amount (₹); may be computed from gstPct or staff override */
+  gstAmount?: number | string | null;
   paymentMode: "CASH" | "UPI" | "BANK_TRANSFER" | "CARD" | "CHEQUE" | "OTHER";
   pendingInvoice: boolean;
   /** Shop tracking: money fully settled for this purchase */
@@ -51,6 +57,9 @@ export type PurchaseCreationAttributes = Optional<
   | "supplierContact"
   | "paymentMode"
   | "makingCharge"
+  | "discountAmount"
+  | "gstPct"
+  | "gstAmount"
   | "itemCode"
   | "itemName"
   | "denominationId"
@@ -87,6 +96,9 @@ export class Purchase extends Model<PurchaseAttributes, PurchaseCreationAttribut
   declare ratePerGram: number | string;
   declare totalAmount: number | string;
   declare makingCharge: number | string | null;
+  declare discountAmount: number | string | null;
+  declare gstPct: number | string | null;
+  declare gstAmount: number | string | null;
   declare paymentMode: "CASH" | "UPI" | "BANK_TRANSFER" | "CARD" | "CHEQUE" | "OTHER";
   declare pendingInvoice: boolean;
   declare paymentDone: boolean;
@@ -167,6 +179,18 @@ Purchase.init(
       allowNull: false,
     },
     makingCharge: {
+      type: DataTypes.DECIMAL(16, 2),
+      allowNull: true,
+    },
+    discountAmount: {
+      type: DataTypes.DECIMAL(16, 2),
+      allowNull: true,
+    },
+    gstPct: {
+      type: DataTypes.DECIMAL(5, 2),
+      allowNull: true,
+    },
+    gstAmount: {
       type: DataTypes.DECIMAL(16, 2),
       allowNull: true,
     },

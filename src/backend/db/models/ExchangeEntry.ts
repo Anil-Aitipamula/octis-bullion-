@@ -27,6 +27,10 @@ export interface ExchangeEntryAttributes {
   sellDiscount?: number | string | null;
   sellCharges?: number | string | null;
   sellReceipt?: number | string | null;
+  /** GST percent on settlement taxable */
+  gstPct?: number | string | null;
+  /** GST amount (₹); computed from gstPct or staff override */
+  gstAmount?: number | string | null;
   /** Settlement money mode for purchaseReceipt / sellReceipt legs. */
   paymentMode?: "CASH" | "BANK_TRANSFER" | "OTHER" | "UPI" | "RTGS_NEFT" | null;
   bankAccountId?: string | null;
@@ -60,6 +64,8 @@ export type ExchangeEntryCreationAttributes = Optional<
   | "sellDiscount"
   | "sellCharges"
   | "sellReceipt"
+  | "gstPct"
+  | "gstAmount"
   | "paymentMode"
   | "bankAccountId"
   | "cancelReason"
@@ -94,6 +100,8 @@ export class ExchangeEntry
   declare sellDiscount: number | string | null;
   declare sellCharges: number | string | null;
   declare sellReceipt: number | string | null;
+  declare gstPct: number | string | null;
+  declare gstAmount: number | string | null;
   declare paymentMode: "CASH" | "BANK_TRANSFER" | "OTHER" | "UPI" | "RTGS_NEFT" | null;
   declare bankAccountId: string | null;
   declare status: "DRAFT" | "POSTED" | "CANCELLED";
@@ -132,6 +140,8 @@ ExchangeEntry.init(
     sellDiscount: { type: DataTypes.DECIMAL(16, 2), allowNull: true },
     sellCharges: { type: DataTypes.DECIMAL(16, 2), allowNull: true },
     sellReceipt: { type: DataTypes.DECIMAL(16, 2), allowNull: true },
+    gstPct: { type: DataTypes.DECIMAL(5, 2), allowNull: true },
+    gstAmount: { type: DataTypes.DECIMAL(16, 2), allowNull: true },
     paymentMode: {
       type: DataTypes.STRING(32),
       allowNull: true,

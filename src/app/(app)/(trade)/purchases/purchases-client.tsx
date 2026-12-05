@@ -55,6 +55,8 @@ import { calculateCashBankSettlement } from "@/shared/utils/cash-bank-settlement
 import type { PaymentMode, TransactionStatus } from "@/backend/db/types";
 import { MetalPurityField } from "@/frontend/components/ui/metal-purity-field";
 import { CashBankSettlementFields } from "@/frontend/components/trade/cash-bank-settlement-fields";
+import { BillBreakupPanel, GstFields } from "@/frontend/components/trade/bill-breakup-panel";
+import { calculatePurchaseBilling } from "@/shared/utils/sale-billing";
 import {
   PaymentVoucherSlipDialog,
   type PaymentVoucherSlip,
@@ -95,6 +97,9 @@ interface PurchaseRow {
   weightGrams: string;
   ratePerGram: string;
   makingCharge?: string | null;
+  discountAmount?: string | null;
+  gstPct?: string | null;
+  gstAmount?: string | null;
   totalAmount: string;
   amountPaid?: string;
   paymentStatus?: InvoicePaymentStatus;
@@ -251,6 +256,9 @@ export function PurchasesClient({
           weightGrams: purchase.weightGrams,
           ratePerGram: purchase.ratePerGram,
           makingCharge: purchase.makingCharge,
+          discountAmount: purchase.discountAmount,
+          gstPct: purchase.gstPct,
+          gstAmount: purchase.gstAmount,
         }),
       );
     });
@@ -888,6 +896,9 @@ function NewPurchaseModal({
   const [supplierName, setSupplierName] = useState("");
   const [supplierContact, setSupplierContact] = useState("");
   const [makingCharge, setMakingCharge] = useState("");
+  const [discountAmount, setDiscountAmount] = useState("");
+  const [gstPct, setGstPct] = useState("");
+  const [gstAmount, setGstAmount] = useState("");
   const [deliveryStatus, setDeliveryStatus] = useState<InvoiceDeliveryStatus>("PENDING");
   const [cashAmount, setCashAmount] = useState("");
   const [bankAmount, setBankAmount] = useState("");
@@ -955,13 +966,15 @@ function NewPurchaseModal({
     };
   }, [selectedSupplierId]);
 
-  const purchaseAmount = (() => {
-    const weight = new Decimal(weightGrams || 0);
-    const rate = new Decimal(ratePerGram || 0);
-    const making = new Decimal(makingCharge || 0);
-    if (weight.lte(0) && making.lte(0)) return new Decimal(0);
-    return weight.times(rate).plus(making).toDecimalPlaces(2);
-  })();
+  const purchaseBill = calculatePurchaseBilling({
+    weightGrams,
+    ratePerGram,
+    makingCharge,
+    discountAmount,
+    gstPct,
+    gstAmount: gstAmount.trim() === "" ? undefined : gstAmount,
+  });
+  const purchaseAmount = purchaseBill.lineTotal;
   const resultingCash = partyCash == null ? null : new Decimal(partyCash).minus(purchaseAmount);
 
   // When metal changes, reset purity to Gold Shop default (22K / 92.5)
@@ -995,6 +1008,9 @@ function NewPurchaseModal({
   const weightNum = parseFloat(weightGrams) || 0;
   const rateNum = parseFloat(ratePerGram) || 0;
   const makingNum = parseFloat(makingCharge) || 0;
+  const discountNum = parseFloat(discountAmount) || 0;
+  const gstPctNum = parseFloat(gstPct) || 0;
+  const gstAmtNum = parseFloat(gstAmount) || 0;
   const previewTotal = purchaseAmount.toFixed(2);
 
   const showModalError = (msg: string, bankErr?: string) => {
@@ -1050,6 +1066,9 @@ function NewPurchaseModal({
       rateType,
       ratePerGram: rateNum > 0 ? ratePerGram : "0",
       makingCharge: makingNum > 0 ? makingCharge : undefined,
+      discountAmount: discountNum > 0 ? discountAmount : undefined,
+      gstPct: gstPctNum > 0 ? gstPct : undefined,
+      gstAmount: gstAmtNum > 0 || gstAmount.trim() !== "" ? (gstAmount || purchaseBill.gstAmount.toFixed(2)) : undefined,
       paymentMode: settlement.paymentMode,
       notes: notes.trim() || undefined,
       deliveryDone: deliveryStatus === "DELIVERED",
@@ -1292,7 +1311,7 @@ function NewPurchaseModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div className="min-w-0">
               <label className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
                 Weight (Grams)
@@ -1329,19 +1348,48 @@ function NewPurchaseModal({
                 className="input-gold w-full font-mono text-sm"
               />
             </div>
+            <div className="min-w-0">
+              <label className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
+                Discount (₹)
+              </label>
+              <input
+                type="text"
+                placeholder="0.00"
+                value={discountAmount}
+                onChange={(e) => setDiscountAmount(e.target.value)}
+                className="input-gold w-full font-mono text-sm"
+              />
+            </div>
           </div>
 
-          <div className="flex w-full items-center justify-between rounded-xl border border-green-300 bg-green-50 px-3.5 py-3">
-            <span className="font-semibold text-green-800">
-              {rateType === "FIXED" ? "Purchase Total" : "Provisional Total"}
-              {makingNum > 0 ? " (metal + MC)" : ""}
-            </span>
-            <span className="font-mono text-sm font-bold text-green-800">
-              {rateType === "UNFIXED" && rateNum === 0 && makingNum === 0
-                ? "Awaiting Price Fix"
-                : formatCurrency(previewTotal)}
-            </span>
-          </div>
+          <GstFields
+            gstPct={gstPct}
+            gstAmount={gstAmount}
+            taxable={purchaseBill.subtotal}
+            onPctChange={(pct, computed) => {
+              setGstPct(pct);
+              setGstAmount(computed);
+            }}
+            onAmountChange={setGstAmount}
+          />
+
+          {rateType === "UNFIXED" && rateNum === 0 && makingNum === 0 && discountNum === 0 && gstAmtNum === 0 ? (
+            <div className="flex w-full items-center justify-between rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-3">
+              <span className="font-semibold text-amber-800">Provisional Total</span>
+              <span className="font-mono text-sm font-bold text-amber-800">Awaiting Price Fix</span>
+            </div>
+          ) : (
+            <BillBreakupPanel
+              title={rateType === "FIXED" ? "Purchase total" : "Provisional total"}
+              metalAmount={purchaseBill.metalAmount}
+              makingCharge={purchaseBill.makingCharge}
+              discountAmount={purchaseBill.discountAmount}
+              subtotal={purchaseBill.subtotal}
+              gstPct={purchaseBill.gstPct}
+              gstAmount={purchaseBill.gstAmount}
+              grandTotal={purchaseBill.lineTotal}
+            />
+          )}
 
           <CashBankSettlementFields
             invoiceTotal={previewTotal}
@@ -1500,6 +1548,9 @@ function EditPurchaseModal({
   const [weightGrams, setWeightGrams] = useState(purchase.weightGrams);
   const [ratePerGram, setRatePerGram] = useState(purchase.ratePerGram);
   const [makingCharge, setMakingCharge] = useState(purchase.makingCharge || "");
+  const [discountAmount, setDiscountAmount] = useState(purchase.discountAmount || "");
+  const [gstPct, setGstPct] = useState(purchase.gstPct || "");
+  const [gstAmount, setGstAmount] = useState(purchase.gstAmount || "");
   const [notes, setNotes] = useState(purchase.notes || "");
   const [deliveryStatus, setDeliveryStatus] = useState<InvoiceDeliveryStatus>(
     deliveryStatusFromFlag(!!purchase.deliveryDone),
@@ -1521,11 +1572,17 @@ function EditPurchaseModal({
   }, [metalId, selectedMetal]);
 
   const weightNum = parseFloat(weightGrams) || 0;
-  const rateNum = parseFloat(ratePerGram) || 0;
-  const makingNum = parseFloat(makingCharge) || 0;
+  const purchaseBill = calculatePurchaseBilling({
+    weightGrams,
+    ratePerGram,
+    makingCharge,
+    discountAmount,
+    gstPct,
+    gstAmount: gstAmount.trim() === "" ? undefined : gstAmount,
+  });
   const previewTotal =
-    weightNum > 0 || makingNum > 0
-      ? new Decimal(weightGrams || 0).times(ratePerGram || 0).plus(makingCharge || 0).toFixed(2)
+    weightNum > 0 || purchaseBill.lineTotal.gt(0)
+      ? purchaseBill.lineTotal.toFixed(2)
       : purchase.totalAmount;
 
   const applyDenomination = (id: string) => {
@@ -1614,6 +1671,9 @@ function EditPurchaseModal({
       weightGrams: isDraft ? weightGrams : undefined,
       ratePerGram: !rateLocked && isDraft ? ratePerGram : undefined,
       makingCharge: makingCharge.trim() || null,
+      discountAmount: discountAmount.trim() || null,
+      gstPct: gstPct.trim() || null,
+      gstAmount: gstAmount.trim() || null,
       paymentMode: settlement.paymentMode,
       notes: notes.trim() || null,
       deliveryDone: deliveryStatus === "DELIVERED",
@@ -1886,7 +1946,7 @@ function EditPurchaseModal({
             )}
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div className="min-w-0">
               <label className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
                 Weight (Grams)
@@ -1923,14 +1983,42 @@ function EditPurchaseModal({
                 className="input-gold w-full font-mono text-sm"
               />
             </div>
+            <div className="min-w-0">
+              <label className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
+                Discount (₹)
+              </label>
+              <input
+                type="text"
+                value={discountAmount}
+                disabled={locked}
+                onChange={(e) => setDiscountAmount(e.target.value)}
+                className="input-gold w-full font-mono text-sm"
+              />
+            </div>
           </div>
 
-          <div className="flex w-full items-center justify-between rounded-xl border border-green-300 bg-green-50 px-3.5 py-3">
-            <span className="font-semibold text-green-800">Purchase Total (metal + MC)</span>
-            <span className="font-mono text-sm font-bold text-green-800">
-              {formatCurrency(previewTotal)}
-            </span>
-          </div>
+          <GstFields
+            gstPct={gstPct}
+            gstAmount={gstAmount}
+            taxable={purchaseBill.subtotal}
+            disabled={locked}
+            onPctChange={(pct, computed) => {
+              setGstPct(pct);
+              setGstAmount(computed);
+            }}
+            onAmountChange={setGstAmount}
+          />
+
+          <BillBreakupPanel
+            title="Purchase total"
+            metalAmount={purchaseBill.metalAmount}
+            makingCharge={purchaseBill.makingCharge}
+            discountAmount={purchaseBill.discountAmount}
+            subtotal={purchaseBill.subtotal}
+            gstPct={purchaseBill.gstPct}
+            gstAmount={purchaseBill.gstAmount}
+            grandTotal={previewTotal}
+          />
 
           <CashBankSettlementFields
             invoiceTotal={previewTotal}

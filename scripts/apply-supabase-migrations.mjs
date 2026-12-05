@@ -32,6 +32,7 @@ const files = [
   "20261202150000_schema_drift_fix.sql",
   "20261203120000_purchase_making_charge.sql",
   "20261204120000_item_denomination_fields.sql",
+  "20261205120000_gst_discount_fields.sql",
 ];
 
 const onDisk = fs

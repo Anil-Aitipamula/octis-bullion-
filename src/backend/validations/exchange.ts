@@ -62,6 +62,8 @@ export const SaveExchangeSchema = z.object({
   sellDiscount: optionalDecimal("Sell discount"),
   sellCharges: optionalDecimal("Sell charges"),
   sellReceipt: optionalDecimal("Sell receipt"),
+  gstPct: optionalDecimal("GST %"),
+  gstAmount: optionalDecimal("GST amount"),
   paymentMode: z
     .enum(["CASH", "BANK_TRANSFER", "OTHER", "UPI", "RTGS_NEFT"])
     .optional()
