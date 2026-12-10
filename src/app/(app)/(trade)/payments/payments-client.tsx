@@ -439,9 +439,12 @@ export function PaymentsClient({
     setDenoms({ 500: 0, 200: 0, 100: 0, 50: 0, 20: 0, 10: 0, coins: 0 });
   };
 
-  const openVoucher = (kind: VoucherKind) => {
-    resetForm();
+  const applyVoucherKind = (kind: VoucherKind) => {
     setVoucherKind(kind);
+    setCounterpartyId("");
+    setLinkedPurchaseId("");
+    setLinkedSaleId("");
+    setPartyPosition(null);
     if (kind === VOUCHER_KIND.SHOP_EXPENSE) {
       setFormType("PAYMENT_MADE");
     } else if (kind === VOUCHER_KIND.CAPITAL_IN) {
@@ -449,6 +452,11 @@ export function PaymentsClient({
     } else if (kind === VOUCHER_KIND.CAPITAL_OUT) {
       setFormType("PAYMENT_MADE");
     }
+  };
+
+  const openVoucher = (kind: VoucherKind) => {
+    resetForm();
+    applyVoucherKind(kind);
     setShowCreateModal(true);
   };
 
@@ -806,7 +814,7 @@ export function PaymentsClient({
       {/* ==================== CREATE PAYMENT MODAL ==================== */}
       {showCreateModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fadeIn">
-          <div className="bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl w-full max-w-xl max-h-[90vh] overflow-y-auto p-6 space-y-5">
+          <div className="bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-5">
             <div className="flex items-center justify-between pb-3 border-b border-[var(--border-primary)]">
               <div className="flex items-center gap-2">
                 <div
@@ -842,19 +850,47 @@ export function PaymentsClient({
               </button>
             </div>
 
-            {/* Type Switcher — party vouchers only */}
+            {/* Voucher kind — party / shop expense / capital / drawing */}
+            <div className="grid grid-cols-2 gap-2 p-1 rounded-xl border border-[var(--gs-border)] bg-[var(--cream)] text-[11px] font-bold sm:grid-cols-4">
+              {(
+                [
+                  { id: VOUCHER_KIND.PARTY, label: "Party" },
+                  { id: VOUCHER_KIND.SHOP_EXPENSE, label: "Shop Expense" },
+                  { id: VOUCHER_KIND.CAPITAL_IN, label: "Capital In" },
+                  { id: VOUCHER_KIND.CAPITAL_OUT, label: "Drawing" },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => applyVoucherKind(tab.id)}
+                  className={`rounded-lg px-2 py-2 transition cursor-pointer ${
+                    voucherKind === tab.id
+                      ? "bg-[var(--gs-primary)] text-white shadow-sm"
+                      : "text-[var(--brown-light)] hover:bg-[var(--cream-dark)] hover:text-[var(--brown)]"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Direction — party vouchers only */}
             {voucherKind === VOUCHER_KIND.PARTY && (
-              <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-white/5 border border-white/10 text-xs font-semibold">
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-xl border border-[var(--gs-border)] bg-[var(--cream)] text-xs font-semibold">
                 <button
                   type="button"
                   onClick={() => {
                     setFormType("PAYMENT_RECEIVED");
                     setCounterpartyId("");
+                    setLinkedPurchaseId("");
+                    setLinkedSaleId("");
+                    setPartyPosition(null);
                   }}
-                  className={`py-2 rounded-lg transition ${
+                  className={`py-2 rounded-lg transition cursor-pointer ${
                     formType === "PAYMENT_RECEIVED"
                       ? "bg-[var(--gs-primary)] text-white"
-                      : "text-[var(--text-muted)] hover:text-white"
+                      : "text-[var(--brown-light)] hover:bg-[var(--cream-dark)] hover:text-[var(--brown)]"
                   }`}
                 >
                   Money Received (Customer)
@@ -864,11 +900,14 @@ export function PaymentsClient({
                   onClick={() => {
                     setFormType("PAYMENT_MADE");
                     setCounterpartyId("");
+                    setLinkedPurchaseId("");
+                    setLinkedSaleId("");
+                    setPartyPosition(null);
                   }}
-                  className={`py-2 rounded-lg transition ${
+                  className={`py-2 rounded-lg transition cursor-pointer ${
                     formType === "PAYMENT_MADE"
                       ? "bg-[var(--brown)] text-white"
-                      : "text-[var(--text-muted)] hover:text-white"
+                      : "text-[var(--brown-light)] hover:bg-[var(--cream-dark)] hover:text-[var(--brown)]"
                   }`}
                 >
                   Money Paid (Supplier)
