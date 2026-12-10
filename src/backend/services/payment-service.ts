@@ -73,7 +73,14 @@ export interface PartyOutstandingSummary {
   recentTransactions: Array<{
     id: string;
     date: Date;
-    type: "PURCHASE" | "SALE" | "PAYMENT_MADE" | "PAYMENT_RECEIVED";
+    type:
+      | "OPENING"
+      | "PURCHASE"
+      | "SALE"
+      | "PAYMENT_MADE"
+      | "PAYMENT_RECEIVED"
+      | "CAPITAL_IN"
+      | "CAPITAL_OUT";
     reference: string;
     amount: Decimal;
     status: string;
