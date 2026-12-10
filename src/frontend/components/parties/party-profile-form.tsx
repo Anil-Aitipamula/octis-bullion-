@@ -3,9 +3,11 @@
 import { useEffect, useState } from "react";
 import {
   PARTY_KIND_OPTIONS,
+  VENDOR_ROLE_OPTIONS,
   VENDOR_TAG_OPTIONS,
   generateVendorCodeFromName,
   type PartyKindValue,
+  type VendorRoleValue,
   type VendorTagValue,
 } from "@/shared/party/party-types";
 
@@ -25,8 +27,12 @@ export interface PartyFormState {
   bank_branch: string;
   notes: string;
   vendor_code: string;
+  vendor_type: VendorRoleValue;
   tags: VendorTagValue[];
   types: ["SUPPLIER"];
+  openingDebit: string;
+  openingCredit: string;
+  openingBalanceDate: string;
 }
 
 export const emptyPartyForm = (): PartyFormState => ({
@@ -45,8 +51,12 @@ export const emptyPartyForm = (): PartyFormState => ({
   bank_branch: "",
   notes: "",
   vendor_code: "",
+  vendor_type: "VENDOR",
   tags: [],
   types: ["SUPPLIER"],
+  openingDebit: "",
+  openingCredit: "",
+  openingBalanceDate: "",
 });
 
 export function partyToForm(party: Record<string, unknown> | null | undefined): PartyFormState {
@@ -58,6 +68,9 @@ export function partyToForm(party: Record<string, unknown> | null | undefined): 
     : Array.isArray((party.vendor_context as { tags?: string[] } | null)?.tags)
       ? (party.vendor_context as { tags: string[] }).tags
       : []) as VendorTagValue[];
+  const roleRaw = String(party.vendor_type || party.vendorType || "VENDOR").toUpperCase();
+  const vendor_type: VendorRoleValue =
+    roleRaw === "OWNER" || roleRaw === "PARTNER" ? roleRaw : "VENDOR";
   return {
     ...emptyPartyForm(),
     party_name: String(party.party_name || party.name || ""),
@@ -79,7 +92,11 @@ export function partyToForm(party: Record<string, unknown> | null | undefined): 
     bank_branch: String(party.bank_branch || party.branch || ""),
     notes: String(party.notes || ""),
     vendor_code: String(party.vendor_code || party.vendorCode || ""),
+    vendor_type,
     tags,
+    openingDebit: String(party.openingDebit || ""),
+    openingCredit: String(party.openingCredit || ""),
+    openingBalanceDate: String(party.openingBalanceDate || "").slice(0, 10),
   };
 }
 
@@ -164,8 +181,12 @@ export function PartyProfileForm({
       bank_branch: form.bank_branch.trim(),
       notes: form.notes.trim(),
       vendor_code: form.vendor_code.trim().toUpperCase(),
+      vendor_type: form.vendor_type || "VENDOR",
       whatsapp: form.whatsapp.trim(),
       types: ["SUPPLIER"],
+      openingDebit: form.openingDebit.trim(),
+      openingCredit: form.openingCredit.trim(),
+      openingBalanceDate: form.openingBalanceDate.trim(),
     });
   }
 
@@ -194,6 +215,25 @@ export function PartyProfileForm({
               style={errors.party_name ? { borderColor: "#dc3545" } : undefined}
               autoFocus
             />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-[var(--text-primary)]">
+              Party role
+            </label>
+            <select
+              className="input-gold w-full text-sm"
+              value={form.vendor_type}
+              onChange={(e) => set("vendor_type", e.target.value as VendorRoleValue)}
+            >
+              {VENDOR_ROLE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <p className="mt-1 text-[10px] text-[var(--text-muted)]">
+              Owner / Partner appear on Capital In and Drawing vouchers.
+            </p>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
@@ -406,6 +446,47 @@ export function PartyProfileForm({
               className="input-gold w-full text-sm"
               value={form.bank_branch}
               onChange={(e) => set("bank_branch", e.target.value)}
+            />
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h4 className="mb-2 text-xs font-bold uppercase" style={{ color: "#9a7209" }}>
+          Opening balance (ledger)
+        </h4>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-[var(--text-primary)]">
+              Debit (they owe)
+            </label>
+            <input
+              className="input-gold w-full text-sm font-mono"
+              value={form.openingDebit}
+              onChange={(e) => set("openingDebit", e.target.value)}
+              placeholder="0.00"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-[var(--text-primary)]">
+              Credit (we owe)
+            </label>
+            <input
+              className="input-gold w-full text-sm font-mono"
+              value={form.openingCredit}
+              onChange={(e) => set("openingCredit", e.target.value)}
+              placeholder="0.00"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-[var(--text-primary)]">
+              As of date
+            </label>
+            <input
+              type="date"
+              className="input-gold w-full text-sm"
+              value={form.openingBalanceDate}
+              onChange={(e) => set("openingBalanceDate", e.target.value)}
             />
           </div>
         </div>

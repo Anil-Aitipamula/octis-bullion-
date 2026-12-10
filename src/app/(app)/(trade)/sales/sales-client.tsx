@@ -554,7 +554,7 @@ export function SalesClient({
                     <td className="whitespace-nowrap px-2 py-2 text-right font-mono text-[var(--text-secondary)]">
                       {s.makingCharge != null && s.makingCharge !== "" ? formatCurrency(s.makingCharge) : "—"}
                     </td>
-                    <td className="whitespace-nowrap px-2 py-2 text-right font-mono font-bold text-green-800">
+                    <td className="whitespace-nowrap px-2 py-2 text-right font-mono font-bold text-[var(--brown)]">
                       {s.rateStatus === "UNFIXED" && parseFloat(s.ratePerGram) === 0 ? (
                         <span className="text-[10px] font-semibold text-amber-600">Awaiting fix</span>
                       ) : (
@@ -570,7 +570,7 @@ export function SalesClient({
                             : isBankPurchase(s.paymentMode)
                             ? "bg-[var(--brown)]/10 text-[var(--brown)]"
                             : s.paymentMode === "CASH"
-                            ? "bg-emerald-500/10 text-emerald-700"
+                            ? "bg-[var(--gs-primary)]/10 text-[var(--brown)]"
                             : "bg-[var(--cream-dark)] text-[var(--text-secondary)]"
                         }`}
                         title={
@@ -598,7 +598,7 @@ export function SalesClient({
                             <span
                               className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
                                 status === "PAID"
-                                  ? "bg-emerald-500/15 text-emerald-700"
+                                  ? "bg-[var(--gs-primary)]/10 text-[var(--brown)]"
                                   : status === "PARTIAL"
                                     ? "bg-amber-500/15 text-amber-800"
                                     : "bg-[var(--cream-dark)] text-[var(--text-muted)]"
@@ -657,7 +657,7 @@ export function SalesClient({
                       <span
                         className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
                           s.status === "POSTED"
-                            ? "border border-green-500/20 bg-green-500/10 text-green-600"
+                            ? "border border-[var(--gs-primary)]/30 bg-[var(--gs-primary)]/10 text-[var(--brown)]"
                             : s.status === "DRAFT"
                             ? "border border-amber-500/20 bg-amber-500/10 text-amber-600"
                             : "border border-red-500/20 bg-red-500/10 text-red-600"
@@ -730,7 +730,7 @@ export function SalesClient({
                                 if (!res.success) setErrorMsg(res.error || "Failed to post sale");
                               });
                             }}
-                            className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md border border-green-500/30 bg-green-500/10 px-1.5 text-[9px] font-bold text-green-600 hover:bg-green-500/20"
+                            className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md border border-[var(--gs-primary)]/30 bg-[var(--gs-primary)]/10 px-1.5 text-[9px] font-bold text-[var(--brown)] hover:bg-[var(--gs-primary)]/20"
                             title="Post to ledger"
                           >
                             <Send className="h-3 w-3 shrink-0" />
@@ -804,6 +804,7 @@ export function SalesClient({
           buyers={buyers}
           parties={parties}
           bankAccounts={bankAccounts}
+          isAdmin={isAdmin}
           onClose={() => setSelectedSale(null)}
           onError={(msg) => setErrorMsg(msg)}
           onSaved={(updated) => {
@@ -1442,7 +1443,7 @@ function NewSaleModal({
             </div>
           )}
         {prefillRateBlock && (
-          <div className="flex items-center justify-between rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] text-emerald-700">
+          <div className="flex items-center justify-between rounded-lg border border-[var(--gs-primary)]/25 bg-[var(--gs-primary)]/10 px-2.5 py-1.5 text-[11px] text-[var(--brown)]">
             <span className="font-semibold">Fulfilling rate booking</span>
             <span className="font-mono">
               ₹{prefillRateBlock.rate}/g · {prefillRateBlock.weight}g
@@ -2057,6 +2058,7 @@ function EditSaleModal({
   buyers,
   parties,
   bankAccounts,
+  isAdmin,
   onClose,
   onError,
   onSaved,
@@ -2067,6 +2069,7 @@ function EditSaleModal({
   buyers: SalesClientProps["buyers"];
   parties: SalesClientProps["parties"];
   bankAccounts: SalesClientProps["bankAccounts"];
+  isAdmin: boolean;
   onClose: () => void;
   onError: (msg: string) => void;
   onSaved: (updated: SaleRow) => void;
@@ -2076,6 +2079,8 @@ function EditSaleModal({
   const rateLocked = sale.rateStatus === "FIXED";
   const locked = sale.status === "CANCELLED";
   const multiItem = (sale.items?.length || 0) > 1;
+  /** Draft: any staff. Posted single-line: admin (stock reverse→repost). */
+  const canEditMetal = !locked && !multiItem && (isDraft || isAdmin);
   const allParties = [...buyers, ...parties];
 
   const [invoiceNumber, setInvoiceNumber] = useState(sale.invoiceNumber);
@@ -2145,7 +2150,7 @@ function EditSaleModal({
   };
 
   const handleMetalChange = (newMetalId: string) => {
-    if (!isDraft || multiItem) return;
+    if (!canEditMetal) return;
     setMetalId(newMetalId);
     const m = metals.find((x) => x.id === newMetalId);
     const p = m?.purities.filter((x) => x.isActive) || [];
@@ -2166,7 +2171,7 @@ function EditSaleModal({
       showModalError("Please select a party or customer");
       return;
     }
-    if (isDraft && !multiItem && (parseFloat(weightGrams) || 0) <= 0) {
+    if (canEditMetal && (parseFloat(weightGrams) || 0) <= 0) {
       showModalError("Weight must be greater than 0");
       return;
     }
@@ -2191,9 +2196,9 @@ function EditSaleModal({
       buyerName: buyerName.trim(),
       buyerContact: buyerContact.trim() || null,
       counterpartyId: selectedBuyerId || null,
-      metalId: isDraft && !multiItem ? metalId : undefined,
-      purityId: isDraft && !multiItem ? purityId : undefined,
-      weightGrams: isDraft && !multiItem ? weightGrams : undefined,
+      metalId: canEditMetal ? metalId : undefined,
+      purityId: canEditMetal ? purityId : undefined,
+      weightGrams: canEditMetal ? weightGrams : undefined,
       ratePerGram: !rateLocked && isDraft && !multiItem ? ratePerGram : undefined,
       makingCharge: !multiItem ? makingCharge.trim() || null : undefined,
       gstPct: !multiItem ? gstPct.trim() || null : undefined,
@@ -2326,7 +2331,7 @@ function EditSaleModal({
               </label>
               <select
                 value={metalId}
-                disabled={locked || !isDraft || multiItem}
+                disabled={!canEditMetal}
                 onChange={(e) => handleMetalChange(e.target.value)}
                 className="input-gold w-full text-sm"
               >
@@ -2341,7 +2346,7 @@ function EditSaleModal({
               <label className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
                 Purity
               </label>
-              {isDraft && !locked && !multiItem ? (
+              {canEditMetal ? (
                 <MetalPurityField
                   metalId={metalId}
                   metalCode={selectedMetal?.code}
@@ -2361,6 +2366,11 @@ function EditSaleModal({
               )}
             </div>
           </div>
+          {!isDraft && canEditMetal && (
+            <p className="text-[10px] text-[var(--brown-light)]">
+              Changing metal, purity, or weight reverses and re-posts vault stock for this invoice.
+            </p>
+          )}
 
           <div className="min-w-0">
             <label className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
@@ -2410,7 +2420,7 @@ function EditSaleModal({
               <input
                 type="text"
                 value={weightGrams}
-                disabled={locked || !isDraft || multiItem}
+                disabled={!canEditMetal}
                 onChange={(e) => setWeightGrams(e.target.value)}
                 className="input-gold w-full border-amber-300 bg-amber-50 font-mono text-sm text-amber-800"
               />

@@ -15,6 +15,7 @@ import {
   Gem,
   ChevronRight,
   UserCog,
+  Users,
   Wallet,
   BookmarkCheck,
   Lock,
@@ -56,7 +57,8 @@ const NAV_ITEMS: NavItem[] = [
     icon: BarChart3,
     match: ["/daybook", "/transactions"],
   },
-  { label: "Parties", href: "/counterparties", icon: UserCog },
+  { label: "Customers", href: "/customers", icon: Users },
+  { label: "Parties", href: "/parties", icon: UserCog, match: ["/counterparties"] },
 ];
 
 function titleFromPath(pathname: string) {

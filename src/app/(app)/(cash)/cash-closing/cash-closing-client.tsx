@@ -246,7 +246,7 @@ export function CashClosingClient({
       )}
 
       {success && (
-        <div className="flex shrink-0 items-center gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-3 text-xs text-emerald-500">
+        <div className="flex shrink-0 items-center gap-2 rounded-xl border border-[var(--gs-primary)]/25 bg-[var(--gs-primary)]/10 p-3 text-xs text-[var(--gs-primary)]">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
           {success}
         </div>
@@ -282,8 +282,8 @@ export function CashClosingClient({
             </div>
 
             <div className="space-y-2 border-t border-[var(--gs-border)] pt-2 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-2.5">
-                <div className="flex min-w-0 items-center gap-2 text-emerald-600 dark:text-emerald-400">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--gs-primary)]/25 bg-[var(--gs-primary)]/10 p-2.5">
+                <div className="flex min-w-0 items-center gap-2 text-[var(--brown)]">
                   <ArrowDownLeft className="h-4 w-4 shrink-0" />
                   <div className="min-w-0">
                     <div className="font-semibold">Cash Receipts Inflow</div>
@@ -292,7 +292,7 @@ export function CashClosingClient({
                     </div>
                   </div>
                 </div>
-                <div className="shrink-0 font-mono text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                <div className="shrink-0 font-mono text-sm font-bold text-[var(--brown)]">
                   + ₹{formatInr(parseFloat(summary.totalCashReceived) || 0)}
                 </div>
               </div>
@@ -451,7 +451,7 @@ export function CashClosingClient({
               <div
                 className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border p-2.5 text-xs font-semibold ${
                   calculations.status === "BALANCED"
-                    ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-500"
+                    ? "border-[var(--gs-primary)]/25 bg-[var(--gs-primary)]/10 text-[var(--brown)]"
                     : calculations.status === "EXCESS"
                     ? "border-sky-500/20 bg-sky-500/10 text-sky-500"
                     : "border-rose-500/20 bg-rose-500/10 text-rose-500"
@@ -536,7 +536,7 @@ export function CashClosingClient({
                     <td className="px-4 py-3 text-right font-mono text-[var(--brown-light)]">
                       ₹{formatInr(parseFloat(c.openingBalance) || 0)}
                     </td>
-                    <td className="px-4 py-3 text-right font-mono font-medium text-emerald-500">
+                    <td className="px-4 py-3 text-right font-mono font-medium text-[var(--gs-primary)]">
                       +₹{formatInr(parseFloat(c.totalCashReceived) || 0)}
                     </td>
                     <td className="px-4 py-3 text-right font-mono font-medium text-amber-500">
@@ -552,7 +552,7 @@ export function CashClosingClient({
                       <span
                         className={
                           parseFloat(c.difference) === 0
-                            ? "text-emerald-500"
+                            ? "text-[var(--gs-primary)]"
                             : parseFloat(c.difference) > 0
                             ? "text-sky-500"
                             : "text-rose-500"
@@ -566,7 +566,7 @@ export function CashClosingClient({
                       <span
                         className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
                           c.status === "BALANCED"
-                            ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-500"
+                            ? "border-[var(--gs-primary)]/25 bg-[var(--gs-primary)]/10 text-[var(--brown)]"
                             : c.status === "EXCESS"
                             ? "border-sky-500/20 bg-sky-500/10 text-sky-500"
                             : "border-rose-500/20 bg-rose-500/10 text-rose-500"

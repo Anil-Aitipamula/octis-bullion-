@@ -20,7 +20,15 @@ export const metadata = {
 export default async function PaymentsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ receive?: string; party?: string; sale?: string; amount?: string; mode?: string }>;
+  searchParams: Promise<{
+    receive?: string;
+    pay?: string;
+    party?: string;
+    sale?: string;
+    purchase?: string;
+    amount?: string;
+    mode?: string;
+  }>;
 }) {
   const user = await requireUser();
   const query = await searchParams;
@@ -91,6 +99,8 @@ export default async function PaymentsPage({
     type: c.type,
     serialNumber: c.serialNumber || null,
     alias: c.alias || null,
+    vendorType: c.vendorType || c.vendor_type || null,
+    vendor_type: c.vendorType || c.vendor_type || null,
   }));
 
   const postedPurchases = purchases
@@ -139,12 +149,18 @@ export default async function PaymentsPage({
             role: user.role,
           }}
           bankAccounts={bankAccounts.map((account) => ({ id: account.id, accountName: account.accountName, bankName: account.bankName, accountReference: account.accountReference, currentBalance: account.currentBalance }))}
-          prefill={query.receive === "1" ? {
-            partyId: query.party || "",
-            saleId: query.sale || "",
-            amount: query.amount || "",
-            mode: query.mode || "CASH",
-          } : null}
+          prefill={
+            query.receive === "1" || query.pay === "1"
+              ? {
+                  type: query.pay === "1" ? "PAYMENT_MADE" : "PAYMENT_RECEIVED",
+                  partyId: query.party || "",
+                  saleId: query.sale || "",
+                  purchaseId: query.purchase || "",
+                  amount: query.amount || "",
+                  mode: query.mode || "CASH",
+                }
+              : null
+          }
         />
       </Suspense>
     </div>

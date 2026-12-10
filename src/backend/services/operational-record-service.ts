@@ -79,13 +79,20 @@ function money(value: string | undefined, label: string) {
   return parsed;
 }
 
+function isPg() {
+  return sequelize.getDialect() === "postgres";
+}
+
 async function addEvent(t: Transaction | undefined, input: {
   recordId: string; action: string; previousStatus?: string | null; newStatus?: string | null;
   detail?: string | null; saleId?: string | null; weight?: string | null; actorId: string;
 }) {
   await sequelize.query(
-    `INSERT INTO operational_event (id, recordId, action, previousStatus, newStatus, detail, saleId, weight, actorId, sortKey, createdAt)
-     VALUES (:id, :recordId, :action, :previousStatus, :newStatus, :detail, :saleId, :weight, :actorId, :sortKey, :createdAt)`,
+    isPg()
+      ? `INSERT INTO operational_event (id, "recordId", action, "previousStatus", "newStatus", detail, "saleId", weight, "actorId", "sortKey", "createdAt")
+         VALUES (:id, :recordId, :action, :previousStatus, :newStatus, :detail, :saleId, :weight, :actorId, :sortKey, :createdAt)`
+      : `INSERT INTO operational_event (id, recordId, action, previousStatus, newStatus, detail, saleId, weight, actorId, sortKey, createdAt)
+         VALUES (:id, :recordId, :action, :previousStatus, :newStatus, :detail, :saleId, :weight, :actorId, :sortKey, :createdAt)`,
     { replacements: { id: crypto.randomUUID(), createdAt: new Date(), sortKey: nextEventOrder(), previousStatus: null, newStatus: null, detail: null, saleId: null, weight: null, ...input }, transaction: t }
   );
 }
@@ -116,7 +123,9 @@ export async function listOperationalRecords(kind: string, filters: RecordFilter
 export async function recordHistory(recordId: string) {
   await ensureOperationalSchema();
   const [rows] = await sequelize.query(
-    `SELECT id, action, previousStatus, newStatus, detail, saleId, weight, actorId, createdAt FROM operational_event WHERE recordId = :recordId ORDER BY sortKey ASC, createdAt ASC`,
+    isPg()
+      ? `SELECT id, action, "previousStatus", "newStatus", detail, "saleId", weight, "actorId", "createdAt" FROM operational_event WHERE "recordId" = :recordId ORDER BY "sortKey" ASC, "createdAt" ASC`
+      : `SELECT id, action, previousStatus, newStatus, detail, saleId, weight, actorId, createdAt FROM operational_event WHERE recordId = :recordId ORDER BY sortKey ASC, createdAt ASC`,
     { replacements: { recordId } }
   );
   return rows as Array<{ id: string; action: string; previousStatus: string | null; newStatus: string | null; detail: string | null; saleId: string | null; weight: string | null; actorId: string; createdAt: Date }>;
@@ -258,7 +267,9 @@ export async function fulfilOrder(actorId: string, orderId: string, saleId: stri
     if (!sale || sale.status !== "POSTED") throw new Error("Fulfil an order from a posted sale.");
     if (row.counterpartyId && sale.counterpartyId !== row.counterpartyId) throw new Error("The sale party does not match the order.");
     const [existing] = await sequelize.query(
-      `SELECT id FROM operational_link WHERE recordId = :recordId AND saleId = :saleId AND status = 'ACTIVE'`,
+      isPg()
+        ? `SELECT id FROM operational_link WHERE "recordId" = :recordId AND "saleId" = :saleId AND status = 'ACTIVE'`
+        : `SELECT id FROM operational_link WHERE recordId = :recordId AND saleId = :saleId AND status = 'ACTIVE'`,
       { replacements: { recordId: row.id, saleId }, transaction: t }
     );
     if ((existing as unknown[]).length > 0) throw new Error("This sale is already fulfilling the order.");
@@ -271,7 +282,9 @@ export async function fulfilOrder(actorId: string, orderId: string, saleId: stri
     row.status = next.equals(row.weight) ? "FULFILLED" : "PARTIAL";
     await row.save({ transaction: t });
     await sequelize.query(
-      `INSERT INTO operational_link (id, recordId, saleId, weight, status, actorId, createdAt) VALUES (:id, :recordId, :saleId, :weight, 'ACTIVE', :actorId, :createdAt)`,
+      isPg()
+        ? `INSERT INTO operational_link (id, "recordId", "saleId", weight, status, "actorId", "createdAt") VALUES (:id, :recordId, :saleId, :weight, 'ACTIVE', :actorId, :createdAt)`
+        : `INSERT INTO operational_link (id, recordId, saleId, weight, status, actorId, createdAt) VALUES (:id, :recordId, :saleId, :weight, 'ACTIVE', :actorId, :createdAt)`,
       { replacements: { id: crypto.randomUUID(), recordId: row.id, saleId, weight: quantity.toFixed(4), actorId, createdAt: new Date() }, transaction: t }
     );
     await addEvent(t, { recordId: row.id, action: "FULFIL", previousStatus: previous, newStatus: row.status, saleId, weight: quantity.toFixed(4), actorId, detail: sale.invoiceNumber });

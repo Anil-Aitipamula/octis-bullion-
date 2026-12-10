@@ -16,6 +16,7 @@ import {
   Gem,
   ChevronRight,
   UserCog,
+  Users,
   Wallet,
   BookmarkCheck,
   Lock,
@@ -220,7 +221,8 @@ export function Sidebar({ user }: SidebarProps) {
         "/reports/metal-ledger",
       ],
     },
-    { label: "Parties", href: "/counterparties", icon: UserCog },
+    { label: "Customers", href: "/customers", icon: Users },
+    { label: "Parties", href: "/parties", icon: UserCog, match: ["/counterparties"] },
   ];
 
   const handleLogout = async () => {

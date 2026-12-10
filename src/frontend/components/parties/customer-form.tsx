@@ -15,6 +15,9 @@ export interface CustomerFormState {
   anniversaryDate: string;
   notes: string;
   types: ["CUSTOMER"];
+  openingDebit: string;
+  openingCredit: string;
+  openingBalanceDate: string;
 }
 
 export const emptyCustomerForm = (): CustomerFormState => ({
@@ -30,6 +33,9 @@ export const emptyCustomerForm = (): CustomerFormState => ({
   anniversaryDate: "",
   notes: "",
   types: ["CUSTOMER"],
+  openingDebit: "",
+  openingCredit: "",
+  openingBalanceDate: "",
 });
 
 export function customerToForm(
@@ -48,6 +54,9 @@ export function customerToForm(
     dateOfBirth: String(party.dateOfBirth || "").slice(0, 10),
     anniversaryDate: String(party.anniversaryDate || "").slice(0, 10),
     notes: String(party.notes || ""),
+    openingDebit: String(party.openingDebit || ""),
+    openingCredit: String(party.openingCredit || ""),
+    openingBalanceDate: String(party.openingBalanceDate || "").slice(0, 10),
   };
 }
 
@@ -117,6 +126,9 @@ export function CustomerForm({
       notes: form.notes.trim(),
       partyKind: "INDIVIDUAL",
       types: ["CUSTOMER"],
+      openingDebit: form.openingDebit.trim(),
+      openingCredit: form.openingCredit.trim(),
+      openingBalanceDate: form.openingBalanceDate.trim(),
     });
   }
 
@@ -258,6 +270,47 @@ export function CustomerForm({
               type="date"
               value={form.anniversaryDate}
               onChange={(e) => set("anniversaryDate", e.target.value)}
+            />
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h4 className="mb-2 text-xs font-bold uppercase" style={{ color: "#9a7209" }}>
+          Opening balance (ledger)
+        </h4>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-[var(--text-primary)]">
+              Debit (they owe)
+            </label>
+            <input
+              className="input-gold w-full text-sm font-mono"
+              value={form.openingDebit}
+              onChange={(e) => set("openingDebit", e.target.value)}
+              placeholder="0.00"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-[var(--text-primary)]">
+              Credit (we owe)
+            </label>
+            <input
+              className="input-gold w-full text-sm font-mono"
+              value={form.openingCredit}
+              onChange={(e) => set("openingCredit", e.target.value)}
+              placeholder="0.00"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-[var(--text-primary)]">
+              As of date
+            </label>
+            <input
+              type="date"
+              className="input-gold w-full text-sm"
+              value={form.openingBalanceDate}
+              onChange={(e) => set("openingBalanceDate", e.target.value)}
             />
           </div>
         </div>

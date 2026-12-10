@@ -1,6 +1,7 @@
 import { ReportsChrome } from "@/frontend/components/reports/reports-chrome";
 import { requireUser } from "@/backend/auth/session";
 import { getCashLedgerReport } from "@/backend/services/ledger-report-service";
+import { getCashLedgerOpening } from "@/backend/services/ledger-opening-service";
 import { serializeForClient } from "@/shared/utils/serialize";
 import { CashLedgerView } from "./cash-ledger-view";
 
@@ -11,19 +12,27 @@ interface PageProps {
 }
 
 export default async function CashLedgerPage(props: PageProps) {
-  await requireUser();
+  const user = await requireUser();
   const searchParams = await props.searchParams;
-  const report = await getCashLedgerReport({
-    dateFrom: searchParams.dateFrom,
-    dateTo: searchParams.dateTo,
-  });
+  const [report, cashOpening] = await Promise.all([
+    getCashLedgerReport({
+      dateFrom: searchParams.dateFrom,
+      dateTo: searchParams.dateTo,
+    }),
+    getCashLedgerOpening(),
+  ]);
 
   return (
     <ReportsChrome
       title="Cash Ledger"
-      subtitle="Posted cash receipts and payments with opening and running balance"
+      subtitle="Cash receipts, payments, expense and capital with fixable opening and running balance"
     >
-      <CashLedgerView report={serializeForClient(report)} />
+      <CashLedgerView
+        report={serializeForClient(report)}
+        isAdmin={user.role === "ADMIN"}
+        cashOpeningAmount={cashOpening.amount}
+        cashOpeningAsOf={cashOpening.asOfDate || ""}
+      />
     </ReportsChrome>
   );
 }

@@ -56,12 +56,16 @@ export default async function SalesPage() {
     serialNumber: c.serialNumber,
     alias: c.alias,
   });
-  // Customers: CUSTOMER or BOTH · Parties: SUPPLIER or BOTH
+  // Customers: CUSTOMER or BOTH · Parties: SUPPLIER or BOTH (exclude Owner/Partner)
   const buyers = counterparties
     .filter((c) => c.type === "CUSTOMER" || c.type === "BOTH")
     .map(mapParty);
   const parties = counterparties
-    .filter((c) => c.type === "SUPPLIER" || c.type === "BOTH")
+    .filter((c) => {
+      const role = String(c.vendorType || c.vendor_type || "VENDOR").toUpperCase();
+      if (role === "OWNER" || role === "PARTNER") return false;
+      return c.type === "SUPPLIER" || c.type === "BOTH";
+    })
     .map(mapParty);
 
   const serializedMetals = metals.map((m) => ({

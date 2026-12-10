@@ -107,6 +107,7 @@ interface PaymentSource {
   date: Date | string;
   amount: number | string;
   type: "PAYMENT_MADE" | "PAYMENT_RECEIVED";
+  voucherKind?: string | null;
 }
 
 interface SettlementSource {
@@ -232,12 +233,19 @@ export function buildOutstandingRows(source: OutstandingSources): OutstandingRow
         const amount = new Decimal(payment.amount || 0);
         if (payment.type === "PAYMENT_RECEIVED") received = received.plus(amount);
         else paid = paid.plus(amount);
+        const voucher = String(payment.voucherKind || "").toUpperCase();
+        const num = String(payment.paymentNumber || "");
+        let detail =
+          payment.type === "PAYMENT_RECEIVED" ? "Payment received" : "Payment made";
+        if (voucher === "CAPITAL_IN" || num.startsWith("CAP-")) detail = "Capital introduction";
+        else if (voucher === "CAPITAL_OUT" || num.startsWith("DRW-")) detail = "Owner / partner drawing";
+        else if (voucher === "SHOP_EXPENSE" || num.startsWith("EXP-")) detail = "Shop expense";
         lines.push({
           id: `payment-${payment.id}`,
           date: isoDate(payment.date),
           book: "CASH",
           reference: payment.paymentNumber,
-          detail: payment.type === "PAYMENT_RECEIVED" ? "Payment received" : "Payment made",
+          detail,
           amount: amount.toFixed(2),
         });
       });
@@ -346,7 +354,15 @@ export async function listOutstandingMaster(
     }),
     Payment.findAll({
       where: posted,
-      attributes: ["id", "counterpartyId", "paymentNumber", "date", "amount", "type"],
+      attributes: [
+        "id",
+        "counterpartyId",
+        "paymentNumber",
+        "date",
+        "amount",
+        "type",
+        "voucherKind",
+      ],
     }),
     PartySettlement.findAll({
       where: posted,
@@ -399,14 +415,17 @@ export async function listOutstandingMaster(
         metalId: purchase.metalId,
         weightGrams: purchase.weightGrams,
       })),
-      payments: payments.map((payment) => ({
-        id: payment.id,
-        counterpartyId: payment.counterpartyId,
-        paymentNumber: payment.paymentNumber,
-        date: payment.date,
-        amount: payment.amount,
-        type: payment.type,
-      })),
+      payments: payments
+        .filter((payment) => Boolean(payment.counterpartyId))
+        .map((payment) => ({
+          id: payment.id,
+          counterpartyId: payment.counterpartyId as string,
+          paymentNumber: payment.paymentNumber,
+          date: payment.date,
+          amount: payment.amount,
+          type: payment.type,
+          voucherKind: payment.voucherKind,
+        })),
       settlements: settlements.map((settlement) => ({
         id: settlement.id,
         counterpartyId: settlement.counterpartyId,

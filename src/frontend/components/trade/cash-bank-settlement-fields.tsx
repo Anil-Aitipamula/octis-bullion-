@@ -103,7 +103,7 @@ export function CashBankSettlementFields({
           <span
             className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
               settlement.paymentStatus === "PAID"
-                ? "bg-emerald-500/15 text-emerald-700"
+                ? "bg-[var(--gs-primary)]/10 text-[var(--brown)]"
                 : settlement.paymentStatus === "PARTIAL"
                   ? "bg-amber-500/15 text-amber-800"
                   : "bg-[var(--cream-dark)] text-[var(--text-muted)]"
@@ -183,7 +183,7 @@ export function CashBankSettlementFields({
           {settlement.alreadyPaid.gt(0) && (
             <div className="flex justify-between gap-2">
               <span className="text-[var(--text-muted)]">Already paid</span>
-              <span className="font-mono font-semibold text-emerald-700">
+              <span className="font-mono font-semibold text-[var(--brown)]">
                 {formatCurrency(settlement.alreadyPaid.toFixed(2))}
               </span>
             </div>
@@ -198,17 +198,17 @@ export function CashBankSettlementFields({
           </div>
           <div className="flex justify-between gap-2 font-semibold">
             <span className="text-[var(--brown)]">Total received</span>
-            <span className="font-mono text-emerald-800">
+            <span className="font-mono text-[var(--brown)]">
               {formatCurrency(settlement.totalPaid.toFixed(2))}
             </span>
           </div>
           <div className="flex justify-between gap-2 font-bold">
-            <span className={settlement.balanceDue.gt(0) ? "text-red-700" : "text-emerald-700"}>
+            <span className={settlement.balanceDue.gt(0) ? "text-red-700" : "text-[var(--brown)]"}>
               {settlement.balanceDue.gt(0) ? "Balance due" : "Fully paid"}
             </span>
             <span
               className={`font-mono ${
-                settlement.balanceDue.gt(0) ? "text-red-700" : "text-emerald-700"
+                settlement.balanceDue.gt(0) ? "text-red-700" : "text-[var(--brown)]"
               }`}
             >
               {settlement.balanceDue.gt(0)

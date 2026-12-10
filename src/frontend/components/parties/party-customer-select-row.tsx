@@ -99,7 +99,7 @@ export function PartyCustomerSelectRow({
             {required ? " *" : ""}
           </label>
           <Link
-            href={`/counterparties?add=customer${returnQuery}`}
+            href={`/customers?add=customer${returnQuery}`}
             className={`shrink-0 text-[10px] font-semibold text-[var(--gs-primary)] hover:underline ${
               partySelected || disabled ? "pointer-events-none opacity-40" : ""
             }`}
@@ -135,7 +135,7 @@ export function PartyCustomerSelectRow({
             {required ? " *" : ""}
           </label>
           <Link
-            href={`/counterparties?add=party${returnQuery}`}
+            href={`/parties?add=party${returnQuery}`}
             className={`shrink-0 text-[10px] font-semibold text-[var(--gs-primary)] hover:underline ${
               customerSelected || disabled ? "pointer-events-none opacity-40" : ""
             }`}

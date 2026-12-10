@@ -11,7 +11,7 @@
  */
 
 import Decimal from "decimal.js";
-import type { Transaction } from "sequelize";
+import { Op, type Transaction } from "sequelize";
 import {
   ExchangeEntry,
   ExchangeItem,
@@ -278,7 +278,220 @@ export async function withExchangePaymentStatus<
   });
 }
 
-export async function saveExchange(actorId: string, _actorRole: Role, input: SaveExchangeInput) {
+/** Reverse outstanding exchange stock without flipping status (for metal/purity corrections). */
+async function reverseExchangeStock(
+  t: Transaction,
+  entry: ExchangeEntry,
+  actorId: string,
+  reason: string,
+): Promise<boolean> {
+  const rows = await StockMovement.findAll({
+    where: {
+      exchangeId: entry.id,
+      movementType: {
+        [Op.in]: [
+          "EXCHANGE_RECEIPT",
+          "EXCHANGE_RECEIPT_CANCEL",
+          "EXCHANGE_ISSUE",
+          "EXCHANGE_ISSUE_CANCEL",
+        ],
+      },
+    },
+    transaction: t,
+  });
+  const receiptNet = new Map<string, { metalId: string; purityId: string; net: Decimal }>();
+  const issueNet = new Map<string, { metalId: string; purityId: string; net: Decimal }>();
+  for (const row of rows) {
+    const key = `${row.metalId}|${row.purityId}`;
+    const isReceipt =
+      row.movementType === "EXCHANGE_RECEIPT" || row.movementType === "EXCHANGE_RECEIPT_CANCEL";
+    const map = isReceipt ? receiptNet : issueNet;
+    const cur = map.get(key) || {
+      metalId: row.metalId,
+      purityId: row.purityId,
+      net: new Decimal(0),
+    };
+    cur.net = cur.net.plus(row.weightGrams || 0);
+    map.set(key, cur);
+  }
+  let reversed = false;
+  for (const bucket of receiptNet.values()) {
+    if (bucket.net.lte(0)) continue;
+    await assertSufficientStock(t, bucket.metalId, bucket.purityId, bucket.net);
+    await StockMovement.create(
+      {
+        metalId: bucket.metalId,
+        purityId: bucket.purityId,
+        movementType: "EXCHANGE_RECEIPT_CANCEL",
+        weightGrams: bucket.net.negated().toFixed(4),
+        exchangeId: entry.id,
+        createdById: actorId,
+        reference: `Edit reverse exchange ${entry.voucherNumber}: ${reason}`,
+      },
+      { transaction: t },
+    );
+    reversed = true;
+  }
+  for (const bucket of issueNet.values()) {
+    if (bucket.net.gte(0)) continue;
+    await StockMovement.create(
+      {
+        metalId: bucket.metalId,
+        purityId: bucket.purityId,
+        movementType: "EXCHANGE_ISSUE_CANCEL",
+        weightGrams: bucket.net.abs().toFixed(4),
+        exchangeId: entry.id,
+        createdById: actorId,
+        reference: `Edit reverse exchange ${entry.voucherNumber}: ${reason}`,
+      },
+      { transaction: t },
+    );
+    reversed = true;
+  }
+  return reversed;
+}
+
+async function exchangeHasUnreversedStock(t: Transaction, exchangeId: string): Promise<boolean> {
+  const rows = await StockMovement.findAll({
+    where: {
+      exchangeId,
+      movementType: {
+        [Op.in]: [
+          "EXCHANGE_RECEIPT",
+          "EXCHANGE_RECEIPT_CANCEL",
+          "EXCHANGE_ISSUE",
+          "EXCHANGE_ISSUE_CANCEL",
+        ],
+      },
+    },
+    transaction: t,
+  });
+  let receipt = new Decimal(0);
+  let issue = new Decimal(0);
+  for (const row of rows) {
+    if (row.movementType === "EXCHANGE_RECEIPT" || row.movementType === "EXCHANGE_RECEIPT_CANCEL") {
+      receipt = receipt.plus(row.weightGrams || 0);
+    } else {
+      issue = issue.plus(row.weightGrams || 0);
+    }
+  }
+  return receipt.gt(0) || issue.lt(0);
+}
+
+/** Write EXCHANGE_RECEIPT / EXCHANGE_ISSUE for current entry + items (no-op if net stock already out). */
+async function writeExchangeStockMovements(
+  t: Transaction,
+  entry: ExchangeEntry,
+  items: ExchangeItem[],
+  actorId: string,
+) {
+  if (await exchangeHasUnreversedStock(t, entry.id)) return;
+
+  const issueBuckets = new Map<string, Decimal>();
+  const receiptBuckets = new Map<string, Decimal>();
+  for (const item of items) {
+    const fine = postedFineWeight(item);
+    const metalId = item.metalId || entry.metalId;
+    const purityId = item.purityId || entry.purityId;
+    if (!purityId) {
+      throw new Error(
+        "Select a purity for every item before posting. Stock is kept by metal and purity.",
+      );
+    }
+    await assertMetalActive(t, metalId);
+    await assertPurityActive(t, purityId, metalId);
+    const key = `${metalId}:${purityId}`;
+    if (entry.mode === "SELL") {
+      issueBuckets.set(key, (issueBuckets.get(key) || new Decimal(0)).plus(fine));
+    }
+    if (entry.mode === "PURCHASE" || entry.mode === "EXCHANGE") {
+      receiptBuckets.set(key, (receiptBuckets.get(key) || new Decimal(0)).plus(fine));
+    }
+  }
+
+  let targetFine = new Decimal(0);
+  if (entry.mode === "EXCHANGE") {
+    if (!entry.purityId) {
+      throw new Error("Select a purity for stock posting before posting an exchange.");
+    }
+    await assertPurityActive(t, entry.purityId, entry.metalId);
+    const itemsFine = items.reduce(
+      (sum, item) => sum.plus(postedFineWeight(item)),
+      new Decimal(0),
+    );
+    targetFine =
+      entry.targetFineWeight != null && String(entry.targetFineWeight).trim() !== ""
+        ? new Decimal(entry.targetFineWeight.toString())
+        : itemsFine;
+    if (targetFine.lte(0)) throw new Error("Ex. fine weight must be positive for exchange.");
+    const key = `${entry.metalId}:${entry.purityId}`;
+    issueBuckets.set(key, (issueBuckets.get(key) || new Decimal(0)).plus(targetFine));
+  }
+
+  for (const [key, required] of issueBuckets) {
+    const [metalId, purityId] = key.split(":");
+    const incoming = receiptBuckets.get(key) || new Decimal(0);
+    const netOut = required.minus(incoming);
+    if (netOut.gt(0)) {
+      await assertSufficientStock(t, metalId, purityId, netOut);
+    }
+  }
+
+  if (entry.mode === "PURCHASE" || entry.mode === "EXCHANGE") {
+    for (const item of items) {
+      const fine = postedFineWeight(item);
+      const metalId = item.metalId || entry.metalId;
+      const purityId = item.purityId || entry.purityId!;
+      await StockMovement.create(
+        {
+          metalId,
+          purityId,
+          movementType: "EXCHANGE_RECEIPT",
+          weightGrams: fine.toFixed(4),
+          exchangeId: entry.id,
+          createdById: actorId,
+          reference: `Exchange ${entry.voucherNumber} line ${item.lineNumber} fine in`,
+        },
+        { transaction: t },
+      );
+    }
+  }
+
+  if (entry.mode === "SELL") {
+    for (const item of items) {
+      const fine = postedFineWeight(item);
+      const metalId = item.metalId || entry.metalId;
+      const purityId = item.purityId || entry.purityId!;
+      await StockMovement.create(
+        {
+          metalId,
+          purityId,
+          movementType: "EXCHANGE_ISSUE",
+          weightGrams: fine.negated().toFixed(4),
+          exchangeId: entry.id,
+          createdById: actorId,
+          reference: `Exchange ${entry.voucherNumber} line ${item.lineNumber} fine out`,
+        },
+        { transaction: t },
+      );
+    }
+  } else if (entry.mode === "EXCHANGE" && targetFine.gt(0)) {
+    await StockMovement.create(
+      {
+        metalId: entry.metalId,
+        purityId: entry.purityId!,
+        movementType: "EXCHANGE_ISSUE",
+        weightGrams: targetFine.negated().toFixed(4),
+        exchangeId: entry.id,
+        createdById: actorId,
+        reference: `Exchange ${entry.voucherNumber} target fine out`,
+      },
+      { transaction: t },
+    );
+  }
+}
+
+export async function saveExchange(actorId: string, actorRole: Role, input: SaveExchangeInput) {
   await ensureExchangeSchema();
   const lines = prepareLines(input.items);
   const header = totals(lines);
@@ -321,10 +534,22 @@ export async function saveExchange(actorId: string, _actorRole: Role, input: Sav
     };
 
     let entry: ExchangeEntry;
+    let wasPosted = false;
     if (input.id) {
       const existing = await ExchangeEntry.findByPk(input.id, { transaction: t, lock: t.LOCK.UPDATE });
       if (!existing) throw new Error("Exchange not found.");
-      if (existing.status !== "DRAFT") throw new Error("Only a draft exchange can be edited.");
+      if (existing.status === "CANCELLED") {
+        throw new Error("Cannot edit a cancelled exchange.");
+      }
+      if (existing.status === "POSTED") {
+        if (actorRole !== "ADMIN") {
+          throw new UnauthorizedError("edit metal or items on a posted exchange");
+        }
+        wasPosted = true;
+        await reverseExchangeStock(t, existing, actorId, "metal/purity/items correction");
+      } else if (existing.status !== "DRAFT") {
+        throw new Error("Only a draft exchange can be edited.");
+      }
       await existing.update(values, { transaction: t });
       await ExchangeItem.destroy({ where: { exchangeId: existing.id }, transaction: t });
       entry = existing;
@@ -357,6 +582,15 @@ export async function saveExchange(actorId: string, _actorRole: Role, input: Sav
       { transaction: t }
     );
 
+    if (wasPosted) {
+      const items = await ExchangeItem.findAll({
+        where: { exchangeId: entry.id },
+        order: [["lineNumber", "ASC"]],
+        transaction: t,
+      });
+      await writeExchangeStockMovements(t, entry, items, actorId);
+    }
+
     await writeAudit(t, {
       action: input.id ? "UPDATE" : "CREATE",
       entityType: "Exchange",
@@ -364,8 +598,15 @@ export async function saveExchange(actorId: string, _actorRole: Role, input: Sav
       actorId,
       metalId: input.metalId,
       purityId: input.purityId,
-      nextState: { status: "DRAFT", voucherNumber: entry.voucherNumber, mode: input.mode },
-      description: `Exchange draft ${input.id ? "updated" : "created"}: ${entry.voucherNumber}`,
+      nextState: {
+        status: wasPosted ? "POSTED" : "DRAFT",
+        voucherNumber: entry.voucherNumber,
+        mode: input.mode,
+        stockReposted: wasPosted,
+      },
+      description: wasPosted
+        ? `Posted exchange updated: ${entry.voucherNumber}`
+        : `Exchange draft ${input.id ? "updated" : "created"}: ${entry.voucherNumber}`,
     });
 
     return reload(entry.id, t);
@@ -468,118 +709,11 @@ export async function postExchange(
     });
     if (items.length === 0) throw new Error("Exchange has no items.");
 
-    const existing = await StockMovement.count({
-      where: {
-        exchangeId: entry.id,
-        movementType: ["EXCHANGE_RECEIPT", "EXCHANGE_ISSUE"],
-      },
-      transaction: t,
-    });
-    if (existing > 0) throw new Error("This exchange already has stock movements.");
-
-    // Validate lines + collect issue / same-voucher receipt buckets
-    const issueBuckets = new Map<string, Decimal>();
-    const receiptBuckets = new Map<string, Decimal>();
-    for (const item of items) {
-      const fine = postedFineWeight(item);
-      const metalId = item.metalId || entry.metalId;
-      const purityId = item.purityId || entry.purityId;
-      if (!purityId) throw new Error("Select a purity for every item before posting. Stock is kept by metal and purity.");
-      await assertMetalActive(t, metalId);
-      await assertPurityActive(t, purityId, metalId);
-      const key = `${metalId}:${purityId}`;
-      if (entry.mode === "SELL") {
-        issueBuckets.set(key, (issueBuckets.get(key) || new Decimal(0)).plus(fine));
-      }
-      if (entry.mode === "PURCHASE" || entry.mode === "EXCHANGE") {
-        receiptBuckets.set(key, (receiptBuckets.get(key) || new Decimal(0)).plus(fine));
-      }
+    if (await exchangeHasUnreversedStock(t, entry.id)) {
+      throw new Error("This exchange already has stock movements.");
     }
 
-    let targetFine = new Decimal(0);
-    if (entry.mode === "EXCHANGE") {
-      if (!entry.purityId) {
-        throw new Error("Select a purity for stock posting before posting an exchange.");
-      }
-      await assertPurityActive(t, entry.purityId, entry.metalId);
-      const itemsFine = items.reduce(
-        (sum, item) => sum.plus(postedFineWeight(item)),
-        new Decimal(0),
-      );
-      targetFine =
-        entry.targetFineWeight != null && String(entry.targetFineWeight).trim() !== ""
-          ? new Decimal(entry.targetFineWeight.toString())
-          : itemsFine;
-      if (targetFine.lte(0)) throw new Error("Ex. fine weight must be positive for exchange.");
-      const key = `${entry.metalId}:${entry.purityId}`;
-      issueBuckets.set(key, (issueBuckets.get(key) || new Decimal(0)).plus(targetFine));
-    }
-
-    // EXCHANGE: stock check uses net outflow only (issue − same-bucket receipts on this voucher).
-    // Equal swap in one purity needs no vault stock; shortfall still checks the gap.
-    for (const [key, required] of issueBuckets) {
-      const [metalId, purityId] = key.split(":");
-      const incoming = receiptBuckets.get(key) || new Decimal(0);
-      const netOut = required.minus(incoming);
-      if (netOut.gt(0)) {
-        await assertSufficientStock(t, metalId, purityId, netOut);
-      }
-    }
-
-    // PURCHASE / EXCHANGE: receive customer metal (item fines)
-    if (entry.mode === "PURCHASE" || entry.mode === "EXCHANGE") {
-      for (const item of items) {
-        const fine = postedFineWeight(item);
-        const metalId = item.metalId || entry.metalId;
-        const purityId = item.purityId || entry.purityId!;
-        await StockMovement.create(
-          {
-            metalId,
-            purityId,
-            movementType: "EXCHANGE_RECEIPT",
-            weightGrams: fine.toFixed(4),
-            exchangeId: entry.id,
-            createdById: actorId,
-            reference: `Exchange ${entry.voucherNumber} line ${item.lineNumber} fine in`,
-          },
-          { transaction: t },
-        );
-      }
-    }
-
-    // SELL: issue item fines; EXCHANGE: issue target fine (shop gives)
-    if (entry.mode === "SELL") {
-      for (const item of items) {
-        const fine = postedFineWeight(item);
-        const metalId = item.metalId || entry.metalId;
-        const purityId = item.purityId || entry.purityId!;
-        await StockMovement.create(
-          {
-            metalId,
-            purityId,
-            movementType: "EXCHANGE_ISSUE",
-            weightGrams: fine.negated().toFixed(4),
-            exchangeId: entry.id,
-            createdById: actorId,
-            reference: `Exchange ${entry.voucherNumber} line ${item.lineNumber} fine out`,
-          },
-          { transaction: t },
-        );
-      }
-    } else if (entry.mode === "EXCHANGE" && targetFine.gt(0)) {
-      await StockMovement.create(
-        {
-          metalId: entry.metalId,
-          purityId: entry.purityId!,
-          movementType: "EXCHANGE_ISSUE",
-          weightGrams: targetFine.negated().toFixed(4),
-          exchangeId: entry.id,
-          createdById: actorId,
-          reference: `Exchange ${entry.voucherNumber} target fine out`,
-        },
-        { transaction: t },
-      );
-    }
+    await writeExchangeStockMovements(t, entry, items, actorId);
 
     await postExchangeCashLegs(t, entry, actorId, cashBank);
 

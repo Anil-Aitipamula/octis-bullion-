@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   Plus,
@@ -65,7 +66,22 @@ function KindBadge({ kind }: { kind?: string | null }) {
   );
 }
 
-function RoleBadge({ type }: { type?: string }) {
+function RoleBadge({ type, vendorType }: { type?: string; vendorType?: string | null }) {
+  const role = String(vendorType || "").toUpperCase();
+  if (role === "OWNER") {
+    return (
+      <span className="rounded-full px-2 py-0.5 text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800">
+        Owner
+      </span>
+    );
+  }
+  if (role === "PARTNER") {
+    return (
+      <span className="rounded-full px-2 py-0.5 text-[10px] font-bold uppercase bg-violet-100 text-violet-800">
+        Partner
+      </span>
+    );
+  }
   const isCustomer = type === "CUSTOMER";
   return (
     <span
@@ -81,38 +97,54 @@ function RoleBadge({ type }: { type?: string }) {
 export function CounterpartiesClient({
   initialCounterparties,
   userRole,
+  directoryMode = "all",
+  detailBasePath,
 }: {
   initialCounterparties: PartyRow[];
   userRole: string;
+  directoryMode?: "all" | "customers" | "parties";
+  detailBasePath?: string;
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const isAdmin = userRole === "ADMIN";
   const [parties, setParties] = useState(initialCounterparties);
   const [search, setSearch] = useState("");
-  const [activeView, setActiveView] = useState<"" | "CUSTOMER" | "PARTY">("");
+  const [activeView, setActiveView] = useState<"" | "CUSTOMER" | "PARTY">(
+    directoryMode === "customers" ? "CUSTOMER" : directoryMode === "parties" ? "PARTY" : "",
+  );
   const [listStatus, setListStatus] = useState<"active" | "deleted">("active");
   const [modalOpen, setModalOpen] = useState(false);
-  const [modalMode, setModalMode] = useState<"party" | "customer">("party");
+  const [modalMode, setModalMode] = useState<"party" | "customer">(
+    directoryMode === "customers" ? "customer" : "party",
+  );
   const [editRecord, setEditRecord] = useState<PartyRow | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  const listPath =
+    directoryMode === "customers"
+      ? "/customers"
+      : directoryMode === "parties"
+        ? "/parties"
+        : "/counterparties";
 
-  // Sale / Purchase / Exchange "Add new" → /counterparties?add=customer|party
+  // Sale / Purchase / Exchange "Add new" → ?add=customer|party
   useEffect(() => {
     const add = searchParams.get("add");
     if (add !== "customer" && add !== "party") return;
     if (!isAdmin) return;
+    if (directoryMode === "customers" && add !== "customer") return;
+    if (directoryMode === "parties" && add !== "party") return;
     setEditRecord(null);
     setModalMode(add === "customer" ? "customer" : "party");
     setFormError(null);
     setModalOpen(true);
     setActiveView(add === "customer" ? "CUSTOMER" : "PARTY");
     // Drop the query so closing/reopening the page does not re-trigger the modal.
-    router.replace("/counterparties", { scroll: false });
-  }, [searchParams, isAdmin, router]);
+    router.replace(listPath, { scroll: false });
+  }, [searchParams, isAdmin, router, directoryMode, listPath]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -196,8 +228,12 @@ export function CounterpartiesClient({
         notes: form.notes || null,
         whatsapp: form.whatsapp || null,
         vendor_code: form.vendor_code || null,
+        vendor_type: form.vendor_type || "VENDOR",
         tags: form.tags || [],
         types: ["SUPPLIER"] as ["SUPPLIER"],
+        openingDebit: form.openingDebit || null,
+        openingCredit: form.openingCredit || null,
+        openingBalanceDate: form.openingBalanceDate || null,
       };
       const res = editRecord
         ? await updateCounterpartyAction(editRecord.id, payload)
@@ -229,6 +265,9 @@ export function CounterpartiesClient({
         anniversaryDate: form.anniversaryDate || null,
         notes: form.notes || null,
         types: ["CUSTOMER"] as ["CUSTOMER"],
+        openingDebit: form.openingDebit || null,
+        openingCredit: form.openingCredit || null,
+        openingBalanceDate: form.openingBalanceDate || null,
       };
       const res = editRecord
         ? await updateCustomerAction(editRecord.id, payload)
@@ -301,20 +340,24 @@ export function CounterpartiesClient({
 
       {isAdmin && (
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={openAddCustomer}
-            className="btn-gold inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm"
-          >
-            <ShoppingBag size={14} /> Add Customer
-          </button>
-          <button
-            type="button"
-            onClick={openAddParty}
-            className="btn-gold inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm"
-          >
-            <Plus size={14} /> Add Vendor
-          </button>
+          {directoryMode !== "parties" && (
+            <button
+              type="button"
+              onClick={openAddCustomer}
+              className="btn-gold inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm"
+            >
+              <ShoppingBag size={14} /> Add Customer
+            </button>
+          )}
+          {directoryMode !== "customers" && (
+            <button
+              type="button"
+              onClick={openAddParty}
+              className="btn-gold inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm"
+            >
+              <Plus size={14} /> Add Vendor
+            </button>
+          )}
         </div>
       )}
 
@@ -338,23 +381,25 @@ export function CounterpartiesClient({
         ))}
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        {VIEW_TABS.map(({ id, label, icon: Icon }) => (
-          <button
-            key={id || "all"}
-            type="button"
-            onClick={() => setActiveView(id)}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
-              activeView === id
-                ? "bg-[var(--gs-primary)] text-white"
-                : "border border-[var(--gs-border)] text-[var(--brown)]"
-            }`}
-          >
-            <Icon size={12} />
-            {label}
-          </button>
-        ))}
-      </div>
+      {directoryMode === "all" && (
+        <div className="flex flex-wrap gap-2">
+          {VIEW_TABS.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id || "all"}
+              type="button"
+              onClick={() => setActiveView(id)}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
+                activeView === id
+                  ? "bg-[var(--gs-primary)] text-white"
+                  : "border border-[var(--gs-border)] text-[var(--brown)]"
+              }`}
+            >
+              <Icon size={12} />
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="relative max-w-md">
         <Search
@@ -412,10 +457,25 @@ export function CounterpartiesClient({
                         {p.party_code || p.serialNumber || "—"}
                       </td>
                       <td className={`px-3 py-2 font-medium ${inactive ? "line-through" : ""}`}>
-                        {p.party_name || p.name}
+                        {detailBasePath && !inactive ? (
+                          <Link
+                            href={`${detailBasePath}/${p.id}`}
+                            className="hover:text-[var(--gs-primary)] hover:underline"
+                          >
+                            {p.party_name || p.name}
+                          </Link>
+                        ) : (
+                          p.party_name || p.name
+                        )}
                       </td>
                       <td className="px-3 py-2">
-                        <RoleBadge type={trade} />
+                        <RoleBadge
+                          type={trade}
+                          vendorType={
+                            (p.vendor_type as string | null | undefined) ||
+                            (p.vendorType as string | null | undefined)
+                          }
+                        />
                       </td>
                       <td className="px-3 py-2">
                         <KindBadge kind={p.partyKind} />

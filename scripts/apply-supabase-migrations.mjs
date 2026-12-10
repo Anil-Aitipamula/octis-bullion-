@@ -33,6 +33,8 @@ const files = [
   "20261203120000_purchase_making_charge.sql",
   "20261204120000_item_denomination_fields.sql",
   "20261205120000_gst_discount_fields.sql",
+  "20261210120000_operational_event_sortkey.sql",
+  "20261210140000_payment_voucher_kinds.sql",
 ];
 
 const onDisk = fs

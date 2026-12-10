@@ -173,11 +173,18 @@ function mapPartyFormToRegistration(
     branch: input.bank_branch,
     partyTypes: [tradeType],
     vendorCode: input.vendor_code,
-    vendorType: null,
+    vendorType:
+      "vendor_type" in input && input.vendor_type
+        ? input.vendor_type
+        : "VENDOR",
     whatsapp: input.whatsapp,
     tags: input.tags || [],
     partyKind: input.partyKind ?? existing?.partyKind ?? "INDIVIDUAL",
     fullName: input.party_name?.trim() || null,
+    openingDebit: "openingDebit" in input ? input.openingDebit : undefined,
+    openingCredit: "openingCredit" in input ? input.openingCredit : undefined,
+    openingBalanceDate:
+      "openingBalanceDate" in input ? input.openingBalanceDate : undefined,
   };
 }
 
@@ -205,6 +212,10 @@ function mapCustomerFormToRegistration(
     tags: [],
     partyKind: input.partyKind ?? existing?.partyKind ?? "INDIVIDUAL",
     fullName: input.party_name?.trim() || null,
+    openingDebit: "openingDebit" in input ? input.openingDebit : undefined,
+    openingCredit: "openingCredit" in input ? input.openingCredit : undefined,
+    openingBalanceDate:
+      "openingBalanceDate" in input ? input.openingBalanceDate : undefined,
   };
 }
 
@@ -246,7 +257,7 @@ export type SerializedParty = {
   bank_branch: string | null;
   types: string[];
   vendor_code: string | null;
-  vendor_type: null;
+  vendor_type: string | null;
   active: boolean;
   vendor_context: {
     vendor_code: string | null | undefined;
@@ -290,7 +301,7 @@ export function serializeParty(
     whatsapp: (row.whatsapp as string | null | undefined) ?? null,
     partyTypes,
     vendorCode,
-    vendorType: null,
+    vendorType: (row.vendorType as string | null | undefined) ?? null,
     tags,
     party_name: String(row.name ?? ""),
     party_code:
@@ -306,7 +317,7 @@ export function serializeParty(
     bank_branch: (row.branch as string | null | undefined) ?? null,
     types: partyTypes,
     vendor_code: vendorCode,
-    vendor_type: null,
+    vendor_type: (row.vendorType as string | null | undefined) ?? null,
     active: row.isActive !== false,
     partyKind: (row.partyKind as PartyKind | undefined) ?? "INDIVIDUAL",
     aadhaar: (row.aadhaar as string | null | undefined) ?? null,

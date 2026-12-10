@@ -436,7 +436,7 @@ export function RateBlocksClient({
                           minimumFractionDigits: 2,
                         })}
                       </td>
-                      <td className="px-3 py-2.5 text-right font-mono font-semibold text-emerald-700">
+                      <td className="px-3 py-2.5 text-right font-mono font-semibold text-[var(--brown)]">
                         ₹
                         {parseFloat(block.advanceAmount).toLocaleString("en-IN", {
                           minimumFractionDigits: 2,
@@ -462,7 +462,7 @@ export function RateBlocksClient({
                       </td>
                       <td className="px-3 py-2.5">
                         {block.status === "ACTIVE" && (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-700 border border-emerald-500/25">
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--gs-primary)]/10 text-[var(--brown)] border border-emerald-500/25">
                             ACTIVE
                           </span>
                         )}
@@ -679,7 +679,7 @@ export function RateBlocksClient({
                     placeholder="0.00"
                     value={formData.advanceAmount}
                     onChange={(e) => setFormData({ ...formData, advanceAmount: e.target.value })}
-                    className="input-gold text-xs font-mono font-semibold text-emerald-700"
+                    className="input-gold text-xs font-mono font-semibold text-[var(--brown)]"
                   />
                 </div>
                 <div>
@@ -710,7 +710,7 @@ export function RateBlocksClient({
                 </div>
                 <div className="flex justify-between text-[var(--text-tertiary)]">
                   <span>Advance Received:</span>
-                  <span className="font-mono text-emerald-700 font-semibold">
+                  <span className="font-mono text-[var(--brown)] font-semibold">
                     − {fmtMoney(modalCalculations.advance)}
                   </span>
                 </div>

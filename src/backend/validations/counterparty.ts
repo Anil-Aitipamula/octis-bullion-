@@ -51,14 +51,19 @@ export const CreatePartySchema = z.object({
   bank_branch: optionalString(191),
   notes: z.string().trim().max(4000).optional().nullable().or(empty),
   vendor_code: optionalString(20),
+  vendor_type: z.enum(["VENDOR", "OWNER", "PARTNER"]).optional().default("VENDOR"),
   whatsapp: optionalPattern(/^\d{10,15}$/, "WhatsApp must be 10–15 digits"),
   tags: z.array(z.string().trim().max(40)).optional().default([]),
   types: z.tuple([z.literal("SUPPLIER")]).default(["SUPPLIER"]),
+  openingDebit: optionalString(20),
+  openingCredit: optionalString(20),
+  openingBalanceDate: optionalDate(),
 });
 
 export const UpdatePartySchema = CreatePartySchema.partial().extend({
   partyKind: partyKindEnum.optional(),
   types: z.tuple([z.literal("SUPPLIER")]).optional(),
+  vendor_type: z.enum(["VENDOR", "OWNER", "PARTNER"]).optional(),
 });
 
 /** Retail customer (Add Customer) — separate from business party */
@@ -78,6 +83,9 @@ export const CreateCustomerSchema = z.object({
   anniversaryDate: optionalDate(),
   notes: z.string().trim().max(4000).optional().nullable().or(empty),
   types: z.tuple([z.literal("CUSTOMER")]).default(["CUSTOMER"]),
+  openingDebit: optionalString(20),
+  openingCredit: optionalString(20),
+  openingBalanceDate: optionalDate(),
 });
 
 export const UpdateCustomerSchema = CreateCustomerSchema.partial().extend({

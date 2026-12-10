@@ -108,12 +108,45 @@ function purchaseBillFields(input: {
   };
 }
 
-async function purchaseHasStockIn(t: Transaction, purchaseId: string): Promise<boolean> {
-  const count = await StockMovement.count({
-    where: { purchaseId, movementType: "PURCHASE" },
+/** Net grams: PURCHASE positive, PURCHASE_CANCEL negative. Net &gt; 0 ⇒ still in vault. */
+async function purchaseNetReceivedGrams(
+  t: Transaction,
+  purchaseId: string,
+): Promise<Decimal> {
+  const rows = await StockMovement.findAll({
+    where: { purchaseId, movementType: { [Op.in]: ["PURCHASE", "PURCHASE_CANCEL"] } },
     transaction: t,
   });
-  return count > 0;
+  return rows.reduce((sum, row) => sum.plus(row.weightGrams || 0), new Decimal(0));
+}
+
+async function purchaseHasStockIn(t: Transaction, purchaseId: string): Promise<boolean> {
+  return (await purchaseNetReceivedGrams(t, purchaseId)).gt(0);
+}
+
+/** Reverse outstanding PURCHASE stock without flipping invoice status. */
+async function reversePurchaseStockIn(
+  t: Transaction,
+  purchase: Purchase,
+  actorId: string,
+  reason: string,
+): Promise<boolean> {
+  const net = await purchaseNetReceivedGrams(t, purchase.id);
+  if (net.lte(0)) return false;
+  await assertSufficientStock(t, purchase.metalId, purchase.purityId, net);
+  await StockMovement.create(
+    {
+      metalId: purchase.metalId,
+      purityId: purchase.purityId,
+      movementType: "PURCHASE_CANCEL",
+      weightGrams: net.negated().toFixed(4),
+      purchaseId: purchase.id,
+      createdById: actorId,
+      reference: `Edit reverse purchase ${purchase.invoiceNumber}: ${reason}`,
+    },
+    { transaction: t },
+  );
+  return true;
 }
 
 async function postPurchaseStockIn(
@@ -780,7 +813,7 @@ export interface UpdatePurchaseInput {
 
 export async function updatePurchase(
   actorId: string,
-  _actorRole: Role,
+  actorRole: Role,
   purchaseId: string,
   input: UpdatePurchaseInput,
 ) {
@@ -797,6 +830,9 @@ export async function updatePurchase(
     const prev = purchase.get({ plain: true });
     const isDraft = purchase.status === "DRAFT";
     const rateLocked = purchase.rateStatus === "FIXED";
+    const wantsMetalEdit =
+      input.metalId != null || input.purityId != null || input.weightGrams != null;
+    let stockRepostNeeded = false;
 
     if (input.invoiceNumber != null) {
       purchase.invoiceNumber = await resolveVoucherNumber(
@@ -876,21 +912,47 @@ export async function updatePurchase(
       purchase.denominationId = input.denominationId?.trim() || null;
     }
 
-    // Metal / purity / weight only while draft (stock not yet posted)
-    if (isDraft) {
+    // Metal / purity / weight: draft any staff; posted ADMIN with stock reverse→repost
+    if (wantsMetalEdit) {
+      if (!isDraft && actorRole !== "ADMIN") {
+        throw new UnauthorizedError("change metal, purity, or weight on a posted purchase");
+      }
       const nextMetalId = input.metalId || purchase.metalId;
       const nextPurityId = input.purityId || purchase.purityId;
-      if (input.metalId || input.purityId) {
-        await assertMetalActive(t, nextMetalId);
-        await assertPurityActive(t, nextPurityId, nextMetalId);
-        purchase.metalId = nextMetalId;
-        purchase.purityId = nextPurityId;
+      const nextWeight =
+        input.weightGrams != null
+          ? new Decimal(input.weightGrams)
+          : new Decimal(purchase.weightGrams);
+      if (nextWeight.lessThanOrEqualTo(0)) throw new Error("Weight must be positive.");
+      await assertMetalActive(t, nextMetalId);
+      await assertPurityActive(t, nextPurityId, nextMetalId);
+
+      const metalChanged =
+        nextMetalId !== purchase.metalId ||
+        nextPurityId !== purchase.purityId ||
+        !nextWeight.equals(new Decimal(purchase.weightGrams));
+
+      if (metalChanged && !isDraft) {
+        const hadStock = await purchaseHasStockIn(t, purchase.id);
+        if (hadStock) {
+          await reversePurchaseStockIn(
+            t,
+            purchase,
+            actorId,
+            "metal/purity/weight correction",
+          );
+          stockRepostNeeded = true;
+        } else if (purchase.deliveryDone) {
+          stockRepostNeeded = true;
+        }
       }
-      if (input.weightGrams != null) {
-        const weight = new Decimal(input.weightGrams);
-        if (weight.lessThanOrEqualTo(0)) throw new Error("Weight must be positive.");
-        purchase.weightGrams = weight.toString();
-      }
+
+      purchase.metalId = nextMetalId;
+      purchase.purityId = nextPurityId;
+      purchase.weightGrams = nextWeight.toString();
+    }
+
+    if (isDraft) {
       // Rate type only before first fix; cannot un-fix a fixed rate
       if (input.rateType === "UNFIXED" && rateLocked) {
         throw new Error("Rate is already fixed and cannot be changed.");
@@ -903,8 +965,6 @@ export async function updatePurchase(
         purchase.rateType = "FIXED";
         purchase.rateStatus = "FIXED";
       }
-    } else if (input.metalId || input.purityId || input.weightGrams) {
-      throw new Error("Metal, purity, and weight can only be edited on draft purchases.");
     }
 
     // Rate: locked forever once FIXED
@@ -946,6 +1006,10 @@ export async function updatePurchase(
 
     await purchase.save({ transaction: t });
 
+    if (stockRepostNeeded && purchase.deliveryDone) {
+      await postPurchaseStockIn(t, purchase, actorId);
+    }
+
     let paymentVouchers: PostedPaymentVoucher[] = [];
     const hasCashBank =
       new Decimal(input.cashAmount || 0).gt(0) || new Decimal(input.bankAmount || 0).gt(0);
@@ -975,6 +1039,9 @@ export async function updatePurchase(
         paymentDone: prev.paymentDone,
         deliveryDone: prev.deliveryDone,
         ratePerGram: prev.ratePerGram,
+        metalId: prev.metalId,
+        purityId: prev.purityId,
+        weightGrams: prev.weightGrams,
       },
       nextState: {
         invoiceNumber: purchase.invoiceNumber,
@@ -983,6 +1050,10 @@ export async function updatePurchase(
         ratePerGram: purchase.ratePerGram,
         totalAmount: purchase.totalAmount,
         makingCharge: purchase.makingCharge,
+        metalId: purchase.metalId,
+        purityId: purchase.purityId,
+        weightGrams: purchase.weightGrams,
+        stockReposted: stockRepostNeeded,
       },
       description: `Purchase updated: ${purchase.invoiceNumber}`,
     });

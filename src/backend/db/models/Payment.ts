@@ -15,7 +15,7 @@ export interface PaymentAttributes {
   id: string;
   paymentNumber: string;
   type: "PAYMENT_MADE" | "PAYMENT_RECEIVED";
-  counterpartyId: string;
+  counterpartyId?: string | null;
   partyName: string;
   date: Date;
   amount: number | string;
@@ -25,6 +25,10 @@ export interface PaymentAttributes {
   linkedPurchaseId?: string | null;
   linkedSaleId?: string | null;
   cashDenominations?: CashDenominationBreakdown | null;
+  /** PARTY | SHOP_EXPENSE | CAPITAL_IN | CAPITAL_OUT */
+  voucherKind?: string | null;
+  expenseCategory?: string | null;
+  expenseSubcategory?: string | null;
   status: "POSTED" | "CANCELLED";
   chequeStatus?: "RECEIVED" | "PENDING_CLEARANCE" | "CLEARED" | "BOUNCED" | null;
   cancelReason?: string | null;
@@ -45,11 +49,15 @@ export interface PaymentAttributes {
 export type PaymentCreationAttributes = Optional<
   PaymentAttributes,
   | "id"
+  | "counterpartyId"
   | "referenceNumber"
   | "bankAccountId"
   | "linkedPurchaseId"
   | "linkedSaleId"
   | "cashDenominations"
+  | "voucherKind"
+  | "expenseCategory"
+  | "expenseSubcategory"
   | "status"
   | "cancelReason"
   | "cancelledAt"
@@ -64,8 +72,11 @@ export class Payment extends Model<PaymentAttributes, PaymentCreationAttributes>
   declare id: string;
   declare paymentNumber: string;
   declare type: "PAYMENT_MADE" | "PAYMENT_RECEIVED";
-  declare counterpartyId: string;
+  declare counterpartyId: string | null;
   declare partyName: string;
+  declare voucherKind: string | null;
+  declare expenseCategory: string | null;
+  declare expenseSubcategory: string | null;
   declare date: Date;
   declare amount: number | string;
   declare paymentMode: "CASH" | "BANK_TRANSFER" | "UPI" | "CHEQUE" | "RTGS_NEFT" | "OTHER";
@@ -104,7 +115,7 @@ Payment.init(
     },
     counterpartyId: {
       type: DataTypes.STRING(191),
-      allowNull: false,
+      allowNull: true,
       field: "counterparty_id",
       references: {
         model: "counterparty",
@@ -115,6 +126,22 @@ Payment.init(
       type: DataTypes.STRING(255),
       allowNull: false,
       field: "party_name",
+    },
+    voucherKind: {
+      type: DataTypes.STRING(32),
+      allowNull: true,
+      defaultValue: "PARTY",
+      field: "voucher_kind",
+    },
+    expenseCategory: {
+      type: DataTypes.STRING(64),
+      allowNull: true,
+      field: "expense_category",
+    },
+    expenseSubcategory: {
+      type: DataTypes.STRING(128),
+      allowNull: true,
+      field: "expense_subcategory",
     },
     date: {
       type: DataTypes.DATE,

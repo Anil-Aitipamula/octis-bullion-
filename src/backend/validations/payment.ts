@@ -1,9 +1,12 @@
 import { z } from "zod";
+import { SHOP_EXPENSE_PRESETS, VOUCHER_KIND } from "@/shared/domain/shop-expense";
+
+const expenseSlugs = SHOP_EXPENSE_PRESETS.map((p) => p.slug) as [string, ...string[]];
 
 export const CreatePaymentSchema = z
   .object({
     type: z.enum(["PAYMENT_MADE", "PAYMENT_RECEIVED"]),
-    counterpartyId: z.string().min(1, "Counterparty is required"),
+    counterpartyId: z.string().min(1).optional().nullable(),
     amount: z.coerce.number().positive("Amount must be greater than zero"),
     paymentMode: z.enum(["CASH", "BANK_TRANSFER", "UPI", "RTGS_NEFT", "OTHER"]).default("CASH"),
     bankAccountId: z.string().optional().nullable(),
@@ -24,6 +27,17 @@ export const CreatePaymentSchema = z
       .optional()
       .nullable(),
     notes: z.string().max(1000).optional().nullable(),
+    voucherKind: z
+      .enum([
+        VOUCHER_KIND.PARTY,
+        VOUCHER_KIND.SHOP_EXPENSE,
+        VOUCHER_KIND.CAPITAL_IN,
+        VOUCHER_KIND.CAPITAL_OUT,
+      ])
+      .optional()
+      .default(VOUCHER_KIND.PARTY),
+    expenseCategory: z.enum(expenseSlugs).optional().nullable(),
+    expenseSubcategory: z.string().max(128).optional().nullable(),
   })
   .superRefine((data, ctx) => {
     if (["BANK_TRANSFER", "UPI", "RTGS_NEFT"].includes(data.paymentMode) && !data.bankAccountId) {
@@ -33,9 +47,56 @@ export const CreatePaymentSchema = z
         path: ["bankAccountId"],
       });
     }
+    const kind = data.voucherKind || VOUCHER_KIND.PARTY;
+    if (kind === VOUCHER_KIND.SHOP_EXPENSE) {
+      if (!data.expenseCategory) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Select an expense category.",
+          path: ["expenseCategory"],
+        });
+      }
+      if (data.type !== "PAYMENT_MADE") {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Shop expense must be money paid out.",
+          path: ["type"],
+        });
+      }
+    } else if (!data.counterpartyId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Counterparty is required",
+        path: ["counterpartyId"],
+      });
+    }
+    if (kind === VOUCHER_KIND.CAPITAL_IN && data.type !== "PAYMENT_RECEIVED") {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Capital introduction must be money received.",
+        path: ["type"],
+      });
+    }
+    if (kind === VOUCHER_KIND.CAPITAL_OUT && data.type !== "PAYMENT_MADE") {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Drawing must be money paid out.",
+        path: ["type"],
+      });
+    }
   });
 
 export const CancelPaymentSchema = z.object({
   paymentId: z.string().min(1, "Payment ID is required"),
   reason: z.string().min(3, "Cancellation reason must be at least 3 characters"),
+});
+
+export const SetLedgerOpeningSchema = z.object({
+  ledger: z.enum(["cash", "bank", "party"]),
+  amount: z.coerce.number(),
+  bankAccountId: z.string().optional().nullable(),
+  counterpartyId: z.string().optional().nullable(),
+  /** For party: which side — debit (customer owes) or credit (shop owes) */
+  side: z.enum(["debit", "credit"]).optional(),
+  asOfDate: z.string().optional().nullable(),
 });

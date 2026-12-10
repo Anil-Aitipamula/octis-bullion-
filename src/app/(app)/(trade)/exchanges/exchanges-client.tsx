@@ -371,7 +371,9 @@ export function ExchangesClient({
     );
   }, [metalId, metal]);
 
-  const metalLocked = status === "POSTED" || status === "CANCELLED";
+  const isAdmin = role === "ADMIN";
+  /** Cancelled always locked. Posted metal/items editable for admin (stock reverse→repost). */
+  const metalLocked = status === "CANCELLED" || (status === "POSTED" && !isAdmin);
   const paymentLocked = status === "CANCELLED";
   const locked = metalLocked;
   const grossTotal = useMemo(() => sumField(items, "grossWeight"), [items]);
@@ -942,7 +944,8 @@ export function ExchangesClient({
           className="flex min-h-0 flex-1 flex-col"
           onSubmit={(event) => {
             event.preventDefault();
-            if (status === "POSTED") savePostedPayment();
+            if (status === "POSTED" && isAdmin && !metalLocked) save(false);
+            else if (status === "POSTED") savePostedPayment();
             else if (!metalLocked) save(false);
           }}
         >
@@ -966,7 +969,7 @@ export function ExchangesClient({
                   <span
                     className={`ml-2 rounded-full px-2 py-0.5 text-[10px] font-bold ${
                       status === "POSTED"
-                        ? "bg-green-500/10 text-green-700"
+                        ? "bg-[var(--gs-primary)]/10 text-[var(--brown)]"
                         : status === "DRAFT"
                           ? "bg-amber-500/10 text-amber-700"
                           : "bg-red-500/10 text-red-700"
@@ -1537,7 +1540,7 @@ export function ExchangesClient({
             >
               Cancel
             </button>
-            {!metalLocked && (
+            {!metalLocked && status !== "POSTED" && (
               <>
                 <button
                   type="submit"
@@ -1555,6 +1558,15 @@ export function ExchangesClient({
                   Post Exchange
                 </button>
               </>
+            )}
+            {status === "POSTED" && isAdmin && !metalLocked && (
+              <button
+                type="submit"
+                disabled={pending}
+                className="btn-gold flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold disabled:opacity-50 sm:w-auto"
+              >
+                Save Changes
+              </button>
             )}
             {status === "POSTED" && !paymentLocked && (
               <button
@@ -1834,7 +1846,7 @@ export function ExchangesClient({
                       <td className="whitespace-nowrap px-2 py-2 text-right font-mono text-[var(--text-secondary)]">
                         {making ? formatCurrency(making) : "—"}
                       </td>
-                      <td className="whitespace-nowrap px-2 py-2 text-right font-mono font-bold text-green-800">
+                      <td className="whitespace-nowrap px-2 py-2 text-right font-mono font-bold text-[var(--brown)]">
                         {total ? formatCurrency(total) : "—"}
                       </td>
                       <td className="whitespace-nowrap px-2 py-2">
@@ -1843,7 +1855,7 @@ export function ExchangesClient({
                             isBankPurchase(entry.paymentMode) || entry.paymentMode === "OTHER"
                               ? "bg-[var(--brown)]/10 text-[var(--brown)]"
                               : entry.paymentMode === "CASH"
-                                ? "bg-emerald-500/10 text-emerald-700"
+                                ? "bg-[var(--gs-primary)]/10 text-[var(--brown)]"
                                 : "bg-[var(--cream-dark)] text-[var(--text-secondary)]"
                           }`}
                           title={paymentOptionLabel(entry.paymentMode || "CASH")}
@@ -1860,7 +1872,7 @@ export function ExchangesClient({
                           <span
                             className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
                               payStatus === "PAID"
-                                ? "bg-emerald-500/15 text-emerald-700"
+                                ? "bg-[var(--gs-primary)]/10 text-[var(--brown)]"
                                 : payStatus === "PARTIAL"
                                   ? "bg-amber-500/15 text-amber-800"
                                   : "bg-[var(--cream-dark)] text-[var(--text-muted)]"
@@ -1879,7 +1891,7 @@ export function ExchangesClient({
                           <span
                             className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
                               entry.status === "POSTED"
-                                ? "bg-emerald-500/15 text-emerald-700"
+                                ? "bg-[var(--gs-primary)]/10 text-[var(--brown)]"
                                 : "bg-[var(--cream-dark)] text-[var(--text-muted)]"
                             }`}
                             title="Metal posts when the exchange is posted"
@@ -1892,7 +1904,7 @@ export function ExchangesClient({
                         <span
                           className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
                             entry.status === "POSTED"
-                              ? "border border-green-500/20 bg-green-500/10 text-green-600"
+                              ? "border border-[var(--gs-primary)]/30 bg-[var(--gs-primary)]/10 text-[var(--brown)]"
                               : entry.status === "DRAFT"
                                 ? "border border-amber-500/20 bg-amber-500/10 text-amber-600"
                                 : "border border-red-500/20 bg-red-500/10 text-red-600"
@@ -1951,7 +1963,7 @@ export function ExchangesClient({
                                   router.refresh();
                                 })
                               }
-                              className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md border border-green-500/30 bg-green-500/10 px-1.5 text-[9px] font-bold text-green-600 hover:bg-green-500/20"
+                              className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md border border-[var(--gs-primary)]/30 bg-[var(--gs-primary)]/10 px-1.5 text-[9px] font-bold text-[var(--brown)] hover:bg-[var(--gs-primary)]/20"
                               title="Post to ledger"
                             >
                               <Send className="h-3 w-3 shrink-0" />

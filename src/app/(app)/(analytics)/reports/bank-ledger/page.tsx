@@ -11,7 +11,7 @@ interface PageProps {
 }
 
 export default async function BankLedgerPage(props: PageProps) {
-  await requireUser();
+  const user = await requireUser();
   const searchParams = await props.searchParams;
   const report = await getBankLedgerReport({
     dateFrom: searchParams.dateFrom,
@@ -22,9 +22,12 @@ export default async function BankLedgerPage(props: PageProps) {
   return (
     <ReportsChrome
       title="Bank Ledger"
-      subtitle="Multi-bank transaction ledger linked to posted bank payments and reversals"
+      subtitle="Multi-bank transaction ledger linked to posted bank payments, capital, and reversals"
     >
-      <BankLedgerView report={serializeForClient(report)} />
+      <BankLedgerView
+        report={serializeForClient(report)}
+        isAdmin={user.role === "ADMIN"}
+      />
     </ReportsChrome>
   );
 }

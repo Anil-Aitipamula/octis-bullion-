@@ -314,7 +314,7 @@ export function SettlementsClient({
           <span className="text-xs text-muted-foreground font-medium uppercase">
             TOTAL CASH RECONCILED
           </span>
-          <div className="text-xl font-bold mt-1 text-emerald-500 font-mono">
+          <div className="text-xl font-bold mt-1 text-[var(--gs-primary)] font-mono">
             ₹{summaryMetrics.totalCashAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
           </div>
           <span className="text-[11px] text-muted-foreground mt-0.5 block">
@@ -328,7 +328,7 @@ export function SettlementsClient({
           </span>
           <button
             onClick={() => setIsRecordModalOpen(true)}
-            className="w-full mt-2 py-2 px-3 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition-colors shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
+            className="w-full mt-2 py-2 px-3 rounded-lg btn-gold text-xs font-semibold transition-colors shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             Record Dual Settlement
@@ -465,7 +465,7 @@ export function SettlementsClient({
 
                     {/* Cash Settled Column */}
                     <td className="py-3 px-4 text-right">
-                      <span className="font-mono font-bold text-emerald-500 block">
+                      <span className="font-mono font-bold text-[var(--gs-primary)] block">
                         ₹{parseFloat(s.cashSettledAmount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                       </span>
                       <span className="text-[10px] text-muted-foreground block">
@@ -498,7 +498,7 @@ export function SettlementsClient({
                       <span
                         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
                           s.status === "POSTED"
-                            ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/20"
+                            ? "bg-[var(--gs-primary)]/10 text-[var(--brown)] border-[var(--gs-primary)]/25"
                             : "bg-rose-500/10 text-rose-500 border-rose-500/20"
                         }`}
                       >
@@ -570,7 +570,7 @@ export function SettlementsClient({
                   <span className="text-[10px] text-muted-foreground font-semibold uppercase">
                     CURRENT OPEN CASH LEDGER
                   </span>
-                  <div className="text-base font-bold font-mono text-emerald-500 mt-0.5">
+                  <div className="text-base font-bold font-mono text-[var(--gs-primary)] mt-0.5">
                     ₹{parseFloat(currentPartyCashBalance.toString()).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                   </div>
                   <span className="text-[10px] text-muted-foreground">
@@ -663,7 +663,7 @@ export function SettlementsClient({
 
               {/* 3. Cash Settlement Fields */}
               <div className="p-4 rounded-xl border border-border bg-background space-y-3">
-                <h4 className="text-xs font-bold text-foreground flex items-center gap-1.5 text-emerald-500">
+                <h4 className="text-xs font-bold text-foreground flex items-center gap-1.5 text-[var(--gs-primary)]">
                   <Wallet className="w-3.5 h-3.5" />
                   Money / Cash Ledger Settlement
                 </h4>
@@ -680,7 +680,7 @@ export function SettlementsClient({
                       value={cashAmount}
                       onChange={(e) => setCashAmount(e.target.value)}
                       placeholder="e.g. 30000"
-                      className="w-full px-3 py-2 rounded-lg border border-input bg-background text-xs font-mono font-bold focus:outline-none focus:ring-1 focus:ring-primary text-emerald-500"
+                      className="w-full px-3 py-2 rounded-lg border border-input bg-background text-xs font-mono font-bold focus:outline-none focus:ring-1 focus:ring-primary text-[var(--gs-primary)]"
                     />
                   </div>
 
@@ -741,7 +741,7 @@ export function SettlementsClient({
               </div>
 
               {/* 4. Live Dynamic Reconciliation Preview Card (Example from spec) */}
-              <div className="p-4 rounded-xl border border-primary/30 bg-primary/5 space-y-2">
+              <div className="p-4 rounded-xl border border-[var(--gs-primary)]/30 bg-[var(--gs-primary)]/5 space-y-2">
                 <span className="text-[11px] font-bold text-primary flex items-center gap-1.5 uppercase tracking-wider">
                   <ArrowRightLeft className="w-3.5 h-3.5" />
                   Post-Settlement Projected Balances
@@ -814,7 +814,7 @@ export function SettlementsClient({
                 <button
                   type="submit"
                   disabled={loading}
-                  className="px-4 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition-colors shadow-sm cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                  className="px-4 py-2 rounded-lg btn-gold text-xs font-semibold transition-colors shadow-sm cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   {loading ? "Posting..." : "Confirm & Post Settlement"}

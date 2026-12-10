@@ -978,12 +978,59 @@ export interface UpdateSaleServiceInput {
   bankAccountId?: string;
 }
 
-async function saleHasStockOut(t: Transaction, saleId: string): Promise<boolean> {
-  const n = await StockMovement.count({
-    where: { saleId, movementType: "SALE" },
+/** Net grams for a sale: SALE is negative, SALE_CANCEL is positive. Net &lt; 0 ⇒ still delivered. */
+async function saleNetDeliveredGrams(t: Transaction, saleId: string): Promise<Decimal> {
+  const rows = await StockMovement.findAll({
+    where: { saleId, movementType: { [Op.in]: ["SALE", "SALE_CANCEL"] } },
     transaction: t,
   });
-  return n > 0;
+  return rows.reduce((sum, row) => sum.plus(row.weightGrams || 0), new Decimal(0));
+}
+
+async function saleHasStockOut(t: Transaction, saleId: string): Promise<boolean> {
+  return (await saleNetDeliveredGrams(t, saleId)).lt(0);
+}
+
+/** Reverse outstanding SALE stock without flipping invoice status (for purity/metal corrections). */
+async function reverseSaleStockOut(
+  t: Transaction,
+  sale: Sale,
+  actorId: string,
+  reason: string,
+): Promise<boolean> {
+  const rows = await StockMovement.findAll({
+    where: { saleId: sale.id, movementType: { [Op.in]: ["SALE", "SALE_CANCEL"] } },
+    transaction: t,
+  });
+  const buckets = new Map<string, { metalId: string; purityId: string; net: Decimal }>();
+  for (const row of rows) {
+    const key = `${row.metalId}|${row.purityId}`;
+    const cur = buckets.get(key) || {
+      metalId: row.metalId,
+      purityId: row.purityId,
+      net: new Decimal(0),
+    };
+    cur.net = cur.net.plus(row.weightGrams || 0);
+    buckets.set(key, cur);
+  }
+  let reversed = false;
+  for (const bucket of buckets.values()) {
+    if (bucket.net.gte(0)) continue;
+    await StockMovement.create(
+      {
+        metalId: bucket.metalId,
+        purityId: bucket.purityId,
+        movementType: "SALE_CANCEL",
+        weightGrams: bucket.net.abs().toFixed(4),
+        saleId: sale.id,
+        createdById: actorId,
+        reference: `Edit reverse sale ${sale.invoiceNumber}: ${reason}`,
+      },
+      { transaction: t },
+    );
+    reversed = true;
+  }
+  return reversed;
 }
 
 async function postSaleStockOut(t: Transaction, sale: Sale, actorId: string) {
@@ -1110,10 +1157,10 @@ async function postSaleReceiptLegsInTransaction(
   return { paymentStatus, vouchers };
 }
 
-/** Full edit (mirrors updatePurchase) — party, draft metal lines, delivery, cash/bank receipts. */
+/** Full edit (mirrors updatePurchase) — party, metal lines, delivery, cash/bank receipts. */
 export async function updateSale(
   actorId: string,
-  _actorRole: Role,
+  actorRole: Role,
   saleId: string,
   input: UpdateSaleServiceInput,
 ) {
@@ -1138,6 +1185,8 @@ export async function updateSale(
       order: [["lineNumber", "ASC"]],
     });
     const multiItem = items.length > 1;
+    const wantsMetalEdit =
+      input.metalId != null || input.purityId != null || input.weightGrams != null;
 
     if (input.invoiceNumber != null) {
       sale.invoiceNumber = await resolveVoucherNumber(
@@ -1192,20 +1241,65 @@ export async function updateSale(
       }
     }
 
-    if (isDraft && !multiItem) {
+    if (wantsMetalEdit && multiItem) {
+      throw new Error(
+        "Multi-item sales cannot change metal/weight here. Cancel and recreate if needed.",
+      );
+    }
+
+    let stockRepostNeeded = false;
+    if (wantsMetalEdit && !multiItem) {
+      if (!isDraft && actorRole !== "ADMIN") {
+        throw new UnauthorizedError("change metal, purity, or weight on a posted sale");
+      }
       const nextMetalId = input.metalId || sale.metalId;
       const nextPurityId = input.purityId || sale.purityId;
-      if (input.metalId || input.purityId) {
-        await assertMetalActive(t, nextMetalId);
-        await assertPurityActive(t, nextPurityId, nextMetalId);
-        sale.metalId = nextMetalId;
-        sale.purityId = nextPurityId;
+      const nextWeight =
+        input.weightGrams != null
+          ? new Decimal(input.weightGrams)
+          : new Decimal(sale.weightGrams);
+      if (nextWeight.lessThanOrEqualTo(0)) throw new Error("Weight must be positive.");
+      await assertMetalActive(t, nextMetalId);
+      await assertPurityActive(t, nextPurityId, nextMetalId);
+
+      const metalChanged =
+        nextMetalId !== sale.metalId ||
+        nextPurityId !== sale.purityId ||
+        !nextWeight.equals(new Decimal(sale.weightGrams));
+
+      if (metalChanged && !isDraft) {
+        const hadStock = await saleHasStockOut(t, sale.id);
+        if (hadStock) {
+          await reverseSaleStockOut(
+            t,
+            sale,
+            actorId,
+            "metal/purity/weight correction",
+          );
+          stockRepostNeeded = true;
+        } else if (sale.deliveryDone) {
+          stockRepostNeeded = true;
+        }
       }
-      if (input.weightGrams != null) {
-        const weight = new Decimal(input.weightGrams);
-        if (weight.lessThanOrEqualTo(0)) throw new Error("Weight must be positive.");
-        sale.weightGrams = weight.toString();
+
+      sale.metalId = nextMetalId;
+      sale.purityId = nextPurityId;
+      sale.weightGrams = nextWeight.toString();
+
+      if (isDraft) {
+        if (input.rateType === "UNFIXED" && rateLocked) {
+          throw new Error("Rate is already fixed and cannot be changed.");
+        }
+        if (input.rateType === "UNFIXED" && !rateLocked) {
+          sale.rateType = "UNFIXED";
+          sale.rateStatus = "UNFIXED";
+        }
+        if (input.rateType === "FIXED" && !rateLocked) {
+          sale.rateType = "FIXED";
+          sale.rateStatus = "FIXED";
+        }
       }
+    } else if (isDraft && !multiItem) {
       if (input.rateType === "UNFIXED" && rateLocked) {
         throw new Error("Rate is already fixed and cannot be changed.");
       }
@@ -1217,12 +1311,6 @@ export async function updateSale(
         sale.rateType = "FIXED";
         sale.rateStatus = "FIXED";
       }
-    } else if ((input.metalId || input.purityId || input.weightGrams) && (multiItem || !isDraft)) {
-      throw new Error(
-        multiItem
-          ? "Multi-item sales cannot change metal/weight here. Cancel and recreate if needed."
-          : "Metal, purity, and weight can only be edited on draft sales.",
-      );
     }
 
     if (input.ratePerGram != null) {
@@ -1299,6 +1387,10 @@ export async function updateSale(
 
     await sale.save({ transaction: t });
 
+    if (stockRepostNeeded && sale.deliveryDone) {
+      await postSaleStockOut(t, sale, actorId);
+    }
+
     let paymentVouchers: PostedPaymentVoucher[] = [];
     const hasCashBank =
       new Decimal(input.cashAmount || 0).gt(0) || new Decimal(input.bankAmount || 0).gt(0);
@@ -1328,6 +1420,9 @@ export async function updateSale(
         paymentDone: prev.paymentDone,
         deliveryDone: prev.deliveryDone,
         ratePerGram: prev.ratePerGram,
+        metalId: prev.metalId,
+        purityId: prev.purityId,
+        weightGrams: prev.weightGrams,
       },
       nextState: {
         invoiceNumber: sale.invoiceNumber,
@@ -1336,6 +1431,10 @@ export async function updateSale(
         ratePerGram: sale.ratePerGram,
         totalAmount: sale.totalAmount,
         makingCharge: sale.makingCharge,
+        metalId: sale.metalId,
+        purityId: sale.purityId,
+        weightGrams: sale.weightGrams,
+        stockReposted: stockRepostNeeded,
       },
       description: `Sale updated: ${sale.invoiceNumber}`,
     });

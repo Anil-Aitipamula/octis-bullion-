@@ -16,10 +16,17 @@ import { modeRequiresBankAccount } from "./bank-account-service";
 import type { CashDenominationBreakdown } from "../db/models/Payment";
 import { generateVoucherNumber } from "@/shared/voucher/generate-voucher-number";
 import { VOUCHER_PREFIX } from "@/shared/voucher/prefixes";
+import {
+  findShopExpensePreset,
+  shopExpensePartyLabel,
+  VOUCHER_KIND,
+  type VoucherKind,
+} from "@/shared/domain/shop-expense";
+import { ensurePaymentSchema } from "@/backend/db/ensure-payment";
 
 export interface CreatePaymentInput {
   type: "PAYMENT_MADE" | "PAYMENT_RECEIVED";
-  counterpartyId: string;
+  counterpartyId?: string | null;
   amount: number | string;
   paymentMode: "CASH" | "BANK_TRANSFER" | "UPI" | "RTGS_NEFT" | "OTHER";
   bankAccountId?: string | null;
@@ -30,6 +37,9 @@ export interface CreatePaymentInput {
   cashDenominations?: CashDenominationBreakdown | null;
   notes?: string | null;
   createdById: string;
+  voucherKind?: VoucherKind | string | null;
+  expenseCategory?: string | null;
+  expenseSubcategory?: string | null;
 }
 
 export interface PaymentFilterInput {
@@ -86,16 +96,18 @@ export function calculateCashDenominationsTotal(denoms?: CashDenominationBreakdo
   return sum;
 }
 
-/** Gold Shop–style PAY/REC-YY-NNNN (shared voucher helper). */
+/** Gold Shop–style PAY/REC/EXP/CAP/DRW-YY-NNNN. */
 async function generatePaymentNumber(
   type: "PAYMENT_MADE" | "PAYMENT_RECEIVED",
   date?: Date | string | null,
   transaction?: import("sequelize").Transaction,
+  voucherKind?: string | null,
 ): Promise<string> {
-  const prefix =
-    type === "PAYMENT_RECEIVED"
-      ? VOUCHER_PREFIX.PAYMENT_RECEIVED
-      : VOUCHER_PREFIX.PAYMENT_MADE;
+  let prefix: string =
+    type === "PAYMENT_RECEIVED" ? VOUCHER_PREFIX.PAYMENT_RECEIVED : VOUCHER_PREFIX.PAYMENT_MADE;
+  if (voucherKind === VOUCHER_KIND.SHOP_EXPENSE) prefix = VOUCHER_PREFIX.SHOP_EXPENSE;
+  if (voucherKind === VOUCHER_KIND.CAPITAL_IN) prefix = VOUCHER_PREFIX.CAPITAL_IN;
+  if (voucherKind === VOUCHER_KIND.CAPITAL_OUT) prefix = VOUCHER_PREFIX.CAPITAL_OUT;
   return generateVoucherNumber(prefix, date, { transaction });
 }
 
@@ -147,6 +159,7 @@ export async function createPaymentInTransaction(
   input: CreatePaymentInput,
   amountDec = new Decimal(input.amount),
 ): Promise<Payment> {
+  await ensurePaymentSchema();
   if (amountDec.lessThanOrEqualTo(0)) {
     throw new Error("Payment amount must be greater than zero");
   }
@@ -162,10 +175,33 @@ export async function createPaymentInTransaction(
     }
   }
 
-  const counterparty = await Counterparty.findByPk(input.counterpartyId, { transaction: t });
-  if (!counterparty) {
-    throw new Error("Counterparty not found");
+  const voucherKind = (input.voucherKind || VOUCHER_KIND.PARTY).toString();
+  const isShopExpense = voucherKind === VOUCHER_KIND.SHOP_EXPENSE;
+  const isCapital =
+    voucherKind === VOUCHER_KIND.CAPITAL_IN || voucherKind === VOUCHER_KIND.CAPITAL_OUT;
+
+  if (isShopExpense) {
+    if (!input.expenseCategory?.trim()) throw new Error("Select an expense category.");
+    if (!findShopExpensePreset(input.expenseCategory)) {
+      throw new Error("Unknown expense category.");
+    }
+    if (input.type !== "PAYMENT_MADE") {
+      throw new Error("Shop expense must be recorded as money paid out.");
+    }
   }
+  if (isCapital && !input.counterpartyId) {
+    throw new Error("Select an owner or partner party for capital / drawing.");
+  }
+  if (!isShopExpense && !input.counterpartyId) {
+    throw new Error("Counterparty is required");
+  }
+
+  let counterparty: Counterparty | null = null;
+  if (input.counterpartyId) {
+    counterparty = await Counterparty.findByPk(input.counterpartyId, { transaction: t });
+    if (!counterparty) throw new Error("Counterparty not found");
+  }
+
   if (input.paymentMode === "CASH" && input.bankAccountId) {
     throw new Error("Cash payments cannot be assigned to a bank account.");
   }
@@ -186,23 +222,32 @@ export async function createPaymentInTransaction(
   }
 
   if (input.linkedPurchaseId) {
-    const purchase = await Purchase.findByPk(input.linkedPurchaseId, { transaction: t });
+    const purchase = await Purchase.findByPk(input.linkedPurchaseId, {
+      attributes: ["id"],
+      transaction: t,
+    });
     if (!purchase) throw new Error("Linked purchase invoice not found");
   }
 
   if (input.linkedSaleId) {
-    const sale = await Sale.findByPk(input.linkedSaleId, { transaction: t });
+    const sale = await Sale.findByPk(input.linkedSaleId, {
+      attributes: ["id"],
+      transaction: t,
+    });
     if (!sale) throw new Error("Linked sale invoice not found");
   }
 
-  const paymentNumber = await generatePaymentNumber(input.type, input.date, t);
+  const paymentNumber = await generatePaymentNumber(input.type, input.date, t, voucherKind);
+  const partyName = isShopExpense
+    ? shopExpensePartyLabel(input.expenseCategory!, input.expenseSubcategory)
+    : counterparty!.name;
 
   const payment = await Payment.create(
     {
       paymentNumber,
       type: input.type,
-      counterpartyId: input.counterpartyId,
-      partyName: counterparty.name,
+      counterpartyId: counterparty?.id || null,
+      partyName,
       date: input.date ? new Date(input.date) : new Date(),
       amount: amountDec.toFixed(2),
       paymentMode: input.paymentMode,
@@ -211,6 +256,11 @@ export async function createPaymentInTransaction(
       linkedPurchaseId: input.linkedPurchaseId || null,
       linkedSaleId: input.linkedSaleId || null,
       cashDenominations: input.cashDenominations || null,
+      voucherKind,
+      expenseCategory: isShopExpense ? input.expenseCategory!.trim() : null,
+      expenseSubcategory: isShopExpense
+        ? input.expenseSubcategory?.trim() || null
+        : null,
       status: "POSTED",
       notes: input.notes?.trim() || null,
       createdById: input.createdById,
@@ -310,6 +360,7 @@ export async function refreshInvoicePaymentDoneFlag(
 ) {
   if (linkedPurchaseId) {
     const purchase = await Purchase.findByPk(linkedPurchaseId, {
+      attributes: ["id", "totalAmount", "paymentDone"],
       transaction: t,
       lock: t.LOCK.UPDATE,
     });
@@ -330,6 +381,7 @@ export async function refreshInvoicePaymentDoneFlag(
   }
   if (linkedSaleId) {
     const sale = await Sale.findByPk(linkedSaleId, {
+      attributes: ["id", "totalAmount", "paymentDone"],
       transaction: t,
       lock: t.LOCK.UPDATE,
     });
@@ -512,17 +564,17 @@ export async function getPartyOutstanding(counterpartyId: string): Promise<Party
     order: [["date", "ASC"]],
   });
 
-  // 3. Fetch all POSTED payments made to supplier
+  // 3. Fetch all POSTED payments made to supplier (includes drawings / expense-linked party pays)
   const paymentsMade = await Payment.findAll({
     where: { counterpartyId, type: "PAYMENT_MADE", status: "POSTED" },
-    attributes: ["id", "paymentNumber", "date", "amount", "status"],
+    attributes: ["id", "paymentNumber", "date", "amount", "status", "voucherKind"],
     order: [["date", "ASC"]],
   });
 
-  // 4. Fetch all POSTED payments received from customer
+  // 4. Fetch all POSTED payments received from customer (includes capital introduction)
   const paymentsReceived = await Payment.findAll({
     where: { counterpartyId, type: "PAYMENT_RECEIVED", status: "POSTED" },
-    attributes: ["id", "paymentNumber", "date", "amount", "status"],
+    attributes: ["id", "paymentNumber", "date", "amount", "status", "voucherKind"],
     order: [["date", "ASC"]],
   });
 
@@ -555,15 +607,36 @@ export async function getPartyOutstanding(counterpartyId: string): Promise<Party
   // Net: (Sales + Payments Made) - (Purchases + Payments Received)
   const netOutstanding = customerReceivableOutstanding.minus(supplierPayableOutstanding);
 
-  // Combine chronological history
+  // Combine chronological history (opening first in list when present)
   const recentTransactions: Array<{
     id: string;
     date: Date;
-    type: "PURCHASE" | "SALE" | "PAYMENT_MADE" | "PAYMENT_RECEIVED";
+    type:
+      | "OPENING"
+      | "PURCHASE"
+      | "SALE"
+      | "PAYMENT_MADE"
+      | "PAYMENT_RECEIVED"
+      | "CAPITAL_IN"
+      | "CAPITAL_OUT";
     reference: string;
     amount: Decimal;
     status: string;
   }> = [];
+
+  if (!openingDebit.isZero() || !openingCredit.isZero()) {
+    const openingDate = counterparty.openingBalanceDate
+      ? new Date(`${String(counterparty.openingBalanceDate).slice(0, 10)}T00:00:00`)
+      : new Date(0);
+    recentTransactions.push({
+      id: `opening-${counterparty.id}`,
+      date: openingDate,
+      type: "OPENING",
+      reference: "Opening Balance",
+      amount: openingDebit.minus(openingCredit),
+      status: "OPENING",
+    });
+  }
 
   purchases.forEach((p) => {
     recentTransactions.push({
@@ -587,11 +660,21 @@ export async function getPartyOutstanding(counterpartyId: string): Promise<Party
     });
   });
 
+  function paymentLedgerType(
+    voucherKind: string | null | undefined,
+    fallback: "PAYMENT_MADE" | "PAYMENT_RECEIVED",
+  ): "PAYMENT_MADE" | "PAYMENT_RECEIVED" | "CAPITAL_IN" | "CAPITAL_OUT" {
+    const kind = String(voucherKind || "").toUpperCase();
+    if (kind === "CAPITAL_IN") return "CAPITAL_IN";
+    if (kind === "CAPITAL_OUT") return "CAPITAL_OUT";
+    return fallback;
+  }
+
   paymentsMade.forEach((p) => {
     recentTransactions.push({
       id: p.id,
       date: p.date,
-      type: "PAYMENT_MADE",
+      type: paymentLedgerType(p.voucherKind, "PAYMENT_MADE"),
       reference: p.paymentNumber,
       amount: new Decimal(p.amount.toString()),
       status: p.status,
@@ -602,14 +685,14 @@ export async function getPartyOutstanding(counterpartyId: string): Promise<Party
     recentTransactions.push({
       id: p.id,
       date: p.date,
-      type: "PAYMENT_RECEIVED",
+      type: paymentLedgerType(p.voucherKind, "PAYMENT_RECEIVED"),
       reference: p.paymentNumber,
       amount: new Decimal(p.amount.toString()),
       status: p.status,
     });
   });
 
-  // Sort descending by date
+  // Sort descending by date; keep OPENING pinned after same-day items by using earliest date
   recentTransactions.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
   return {

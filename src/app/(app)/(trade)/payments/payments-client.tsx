@@ -31,6 +31,12 @@ import { inDateRange } from "@/shared/utils/dates";
 import { PaymentVoucherSlipDialog } from "@/frontend/components/payments/payment-voucher-slip-dialog";
 import { invoicePrintSettlement } from "@/shared/print/invoice-voucher-print";
 import Decimal from "decimal.js";
+import {
+  SHOP_EXPENSE_PRESETS,
+  VOUCHER_KIND,
+  findShopExpensePreset,
+  type VoucherKind,
+} from "@/shared/domain/shop-expense";
 
 interface CounterpartyItem {
   id: string;
@@ -39,6 +45,8 @@ interface CounterpartyItem {
   type: "SUPPLIER" | "CUSTOMER" | "BOTH";
   serialNumber?: string | null;
   alias?: string | null;
+  vendorType?: string | null;
+  vendor_type?: string | null;
 }
 
 interface PaymentItem {
@@ -94,8 +102,10 @@ interface PaymentsClientProps {
   };
   bankAccounts: Array<{ id: string; accountName: string; bankName: string; accountReference: string; currentBalance: string }>;
   prefill?: {
+    type?: "PAYMENT_RECEIVED" | "PAYMENT_MADE";
     partyId: string;
-    saleId: string;
+    saleId?: string;
+    purchaseId?: string;
     amount: string;
     mode: string;
   } | null;
@@ -122,6 +132,9 @@ export function PaymentsClient({
   // Create Modal State
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [formType, setFormType] = useState<"PAYMENT_RECEIVED" | "PAYMENT_MADE">("PAYMENT_RECEIVED");
+  const [voucherKind, setVoucherKind] = useState<VoucherKind>(VOUCHER_KIND.PARTY);
+  const [expenseCategory, setExpenseCategory] = useState<string>("utilities");
+  const [expenseSubcategory, setExpenseSubcategory] = useState<string>("Electricity");
   const [counterpartyId, setCounterpartyId] = useState("");
   const [amount, setAmount] = useState("");
   const [paymentMode, setPaymentMode] = useState<"CASH" | "BANK_TRANSFER" | "UPI" | "RTGS_NEFT" | "OTHER">("CASH");
@@ -134,9 +147,11 @@ export function PaymentsClient({
   useEffect(() => {
     if (!prefill) return;
     const modes = ["CASH", "BANK_TRANSFER", "UPI", "RTGS_NEFT", "OTHER"] as const;
-    setFormType("PAYMENT_RECEIVED");
+    setVoucherKind(VOUCHER_KIND.PARTY);
+    setFormType(prefill.type === "PAYMENT_MADE" ? "PAYMENT_MADE" : "PAYMENT_RECEIVED");
     setCounterpartyId(prefill.partyId);
-    setLinkedSaleId(prefill.saleId);
+    setLinkedSaleId(prefill.saleId || "");
+    setLinkedPurchaseId(prefill.purchaseId || "");
     setAmount(prefill.amount);
     setPaymentMode(modes.includes(prefill.mode as (typeof modes)[number]) ? prefill.mode as (typeof modes)[number] : "BANK_TRANSFER");
     setShowCreateModal(true);
@@ -230,13 +245,29 @@ export function PaymentsClient({
 
   const netCashFlow = totalReceived - totalPaid;
 
-  // Available counterparties based on selected form type
+  // Available counterparties based on selected form type / capital
   const availableCounterparties = counterparties.filter((c) => {
+    if (voucherKind === VOUCHER_KIND.CAPITAL_IN || voucherKind === VOUCHER_KIND.CAPITAL_OUT) {
+      const role = String(
+        (c as { vendorType?: string | null; vendor_type?: string | null }).vendorType ||
+          (c as { vendor_type?: string | null }).vendor_type ||
+          "",
+      ).toUpperCase();
+      return role === "OWNER" || role === "PARTNER";
+    }
     if (formType === "PAYMENT_RECEIVED") {
       return c.type === "CUSTOMER" || c.type === "BOTH";
     }
+    const role = String(
+      (c as { vendorType?: string | null; vendor_type?: string | null }).vendorType ||
+        (c as { vendor_type?: string | null }).vendor_type ||
+        "VENDOR",
+    ).toUpperCase();
+    if (role === "OWNER" || role === "PARTNER") return false;
     return c.type === "SUPPLIER" || c.type === "BOTH";
   });
+
+  const expensePreset = findShopExpensePreset(expenseCategory);
 
   // Linked invoice choices
   const availablePurchases = purchases.filter((p) => p.counterpartyId === counterpartyId);
@@ -248,8 +279,18 @@ export function PaymentsClient({
     setErrorMsg(null);
     setSuccessMsg(null);
 
-    if (!counterpartyId) {
-      setErrorMsg("Please select a counterparty");
+    const isExpense = voucherKind === VOUCHER_KIND.SHOP_EXPENSE;
+    const isPartyVoucher = voucherKind === VOUCHER_KIND.PARTY;
+    if (!isExpense && !counterpartyId) {
+      setErrorMsg(
+        voucherKind === VOUCHER_KIND.CAPITAL_IN || voucherKind === VOUCHER_KIND.CAPITAL_OUT
+          ? "Select an owner or partner party"
+          : "Please select a counterparty",
+      );
+      return;
+    }
+    if (isExpense && !expenseCategory) {
+      setErrorMsg("Select an expense category");
       return;
     }
     if (isPending) return;
@@ -268,15 +309,18 @@ export function PaymentsClient({
     startTransition(async () => {
       const payload: any = {
         type: formType,
-        counterpartyId,
+        counterpartyId: isExpense ? null : counterpartyId,
         amount: amountNum,
         paymentMode,
         bankAccountId: bankAccountId || null,
         date,
         referenceNumber: referenceNumber.trim() || null,
-        linkedPurchaseId: linkedPurchaseId || null,
-        linkedSaleId: linkedSaleId || null,
+        linkedPurchaseId: isPartyVoucher ? linkedPurchaseId || null : null,
+        linkedSaleId: isPartyVoucher ? linkedSaleId || null : null,
         notes: notes.trim() || null,
+        voucherKind,
+        expenseCategory: isExpense ? expenseCategory : null,
+        expenseSubcategory: isExpense ? expenseSubcategory || null : null,
       };
 
       if (paymentMode === "CASH" && calculatedCashTotal > 0) {
@@ -389,7 +433,23 @@ export function PaymentsClient({
     setLinkedPurchaseId("");
     setLinkedSaleId("");
     setNotes("");
+    setVoucherKind(VOUCHER_KIND.PARTY);
+    setExpenseCategory("utilities");
+    setExpenseSubcategory("Electricity");
     setDenoms({ 500: 0, 200: 0, 100: 0, 50: 0, 20: 0, 10: 0, coins: 0 });
+  };
+
+  const openVoucher = (kind: VoucherKind) => {
+    resetForm();
+    setVoucherKind(kind);
+    if (kind === VOUCHER_KIND.SHOP_EXPENSE) {
+      setFormType("PAYMENT_MADE");
+    } else if (kind === VOUCHER_KIND.CAPITAL_IN) {
+      setFormType("PAYMENT_RECEIVED");
+    } else if (kind === VOUCHER_KIND.CAPITAL_OUT) {
+      setFormType("PAYMENT_MADE");
+    }
+    setShowCreateModal(true);
   };
 
   return (
@@ -408,12 +468,12 @@ export function PaymentsClient({
       )}
 
       {successMsg && (
-        <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs flex items-center justify-between animate-fadeIn">
+        <div className="p-3.5 rounded-xl bg-[var(--gs-primary)]/10 border border-[var(--gs-primary)]/25 text-[var(--brown)] text-xs flex items-center justify-between animate-fadeIn">
           <div className="flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span className="font-semibold">{successMsg}</span>
           </div>
-          <button onClick={() => setSuccessMsg(null)} className="text-emerald-400 hover:text-white">
+          <button onClick={() => setSuccessMsg(null)} className="text-[var(--brown)] hover:text-[var(--gs-primary)]">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -427,7 +487,7 @@ export function PaymentsClient({
             resetForm();
             setShowCreateModal(true);
           }}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-800 cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-xl btn-gold px-3.5 py-2 text-xs font-bold cursor-pointer"
         >
           <ArrowDownLeft className="h-3.5 w-3.5" />
           Receive Money
@@ -443,6 +503,30 @@ export function PaymentsClient({
         >
           <ArrowUpRight className="h-3.5 w-3.5" />
           Pay Money
+        </button>
+        <button
+          type="button"
+          onClick={() => openVoucher(VOUCHER_KIND.SHOP_EXPENSE)}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--gs-border)] bg-[var(--cream)] px-3.5 py-2 text-xs font-semibold text-[var(--brown)] hover:bg-[var(--cream-dark)]/50 cursor-pointer"
+        >
+          <Coins className="h-3.5 w-3.5 text-[var(--gs-primary)]" />
+          Shop Expense
+        </button>
+        <button
+          type="button"
+          onClick={() => openVoucher(VOUCHER_KIND.CAPITAL_IN)}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--gs-border)] bg-[var(--cream)] px-3.5 py-2 text-xs font-semibold text-[var(--brown)] hover:bg-[var(--cream-dark)]/50 cursor-pointer"
+        >
+          <Wallet className="h-3.5 w-3.5 text-[var(--gs-primary)]" />
+          Capital In
+        </button>
+        <button
+          type="button"
+          onClick={() => openVoucher(VOUCHER_KIND.CAPITAL_OUT)}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--gs-border)] bg-[var(--cream)] px-3.5 py-2 text-xs font-semibold text-[var(--brown)] hover:bg-[var(--cream-dark)]/50 cursor-pointer"
+        >
+          <ArrowUpRight className="h-3.5 w-3.5 text-[var(--gs-primary)]" />
+          Drawing
         </button>
         <button
           type="button"
@@ -594,7 +678,7 @@ export function PaymentsClient({
                     </td>
                     <td className="px-3 py-2.5">
                       {p.type === "PAYMENT_RECEIVED" ? (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[var(--gs-primary)]/30 bg-[var(--gs-primary)]/10 px-2 py-0.5 text-[10px] font-bold text-[var(--brown)]">
                           <ArrowDownLeft className="h-3 w-3" />
                           RECEIVED
                         </span>
@@ -646,7 +730,7 @@ export function PaymentsClient({
                           Pur: {p.purchase.invoiceNumber}
                         </span>
                       ) : p.sale ? (
-                        <span className="font-mono text-[11px] text-emerald-700">
+                        <span className="font-mono text-[11px] text-[var(--brown)]">
                           Sale: {p.sale.invoiceNumber}
                         </span>
                       ) : (
@@ -656,7 +740,7 @@ export function PaymentsClient({
                     <td className="px-3 py-2.5 text-right">
                       <div
                         className={`font-mono text-sm font-bold ${
-                          p.type === "PAYMENT_RECEIVED" ? "text-emerald-700" : "text-[var(--brown)]"
+                          p.type === "PAYMENT_RECEIVED" ? "text-[var(--brown)]" : "text-[var(--brown)]"
                         }`}
                       >
                         {formatCurrency(p.amount)}
@@ -664,7 +748,7 @@ export function PaymentsClient({
                     </td>
                     <td className="px-3 py-2.5">
                       {p.status === "POSTED" ? (
-                        <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                        <span className="rounded-full border border-[var(--gs-primary)]/30 bg-[var(--gs-primary)]/10 px-2 py-0.5 text-[10px] font-bold text-[var(--brown)]">
                           POSTED
                         </span>
                       ) : (
@@ -728,7 +812,7 @@ export function PaymentsClient({
                 <div
                   className={`w-8 h-8 rounded-lg flex items-center justify-center ${
                     formType === "PAYMENT_RECEIVED"
-                      ? "bg-emerald-500/20 text-emerald-400"
+                      ? "bg-[var(--gs-primary)]/20 text-[var(--gs-primary)]"
                       : "bg-amber-500/20 text-amber-400"
                   }`}
                 >
@@ -739,9 +823,15 @@ export function PaymentsClient({
                   )}
                 </div>
                 <h3 className="font-bold text-base text-[var(--text-primary)]">
-                  {formType === "PAYMENT_RECEIVED"
-                    ? "Record Payment Received (Customer Receipt)"
-                    : "Record Payment Made (Supplier Disbursal)"}
+                  {voucherKind === VOUCHER_KIND.SHOP_EXPENSE
+                    ? "Shop Expense Voucher"
+                    : voucherKind === VOUCHER_KIND.CAPITAL_IN
+                      ? "Capital Introduction"
+                      : voucherKind === VOUCHER_KIND.CAPITAL_OUT
+                        ? "Owner / Partner Drawing"
+                        : formType === "PAYMENT_RECEIVED"
+                          ? "Record Payment Received (Customer Receipt)"
+                          : "Record Payment Made (Supplier Disbursal)"}
                 </h3>
               </div>
               <button
@@ -752,43 +842,99 @@ export function PaymentsClient({
               </button>
             </div>
 
-            {/* Type Switcher */}
-            <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-white/5 border border-white/10 text-xs font-semibold">
-              <button
-                type="button"
-                onClick={() => {
-                  setFormType("PAYMENT_RECEIVED");
-                  setCounterpartyId("");
-                }}
-                className={`py-2 rounded-lg transition ${
-                  formType === "PAYMENT_RECEIVED"
-                    ? "bg-emerald-600 text-white"
-                    : "text-[var(--text-muted)] hover:text-white"
-                }`}
-              >
-                Money Received (Customer)
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setFormType("PAYMENT_MADE");
-                  setCounterpartyId("");
-                }}
-                className={`py-2 rounded-lg transition ${
-                  formType === "PAYMENT_MADE"
-                    ? "bg-amber-600 text-white"
-                    : "text-[var(--text-muted)] hover:text-white"
-                }`}
-              >
-                Money Paid (Supplier)
-              </button>
-            </div>
+            {/* Type Switcher — party vouchers only */}
+            {voucherKind === VOUCHER_KIND.PARTY && (
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-white/5 border border-white/10 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFormType("PAYMENT_RECEIVED");
+                    setCounterpartyId("");
+                  }}
+                  className={`py-2 rounded-lg transition ${
+                    formType === "PAYMENT_RECEIVED"
+                      ? "bg-[var(--gs-primary)] text-white"
+                      : "text-[var(--text-muted)] hover:text-white"
+                  }`}
+                >
+                  Money Received (Customer)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFormType("PAYMENT_MADE");
+                    setCounterpartyId("");
+                  }}
+                  className={`py-2 rounded-lg transition ${
+                    formType === "PAYMENT_MADE"
+                      ? "bg-[var(--brown)] text-white"
+                      : "text-[var(--text-muted)] hover:text-white"
+                  }`}
+                >
+                  Money Paid (Supplier)
+                </button>
+              </div>
+            )}
 
             <form onSubmit={handleCreate} className="space-y-4 text-xs">
+              {voucherKind === VOUCHER_KIND.SHOP_EXPENSE && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <label className="font-semibold text-[var(--text-secondary)]">Category *</label>
+                    <select
+                      value={expenseCategory}
+                      onChange={(e) => {
+                        const slug = e.target.value;
+                        setExpenseCategory(slug);
+                        const preset = findShopExpensePreset(slug);
+                        setExpenseSubcategory(
+                          preset && "defaultSub" in preset ? preset.defaultSub || "" : "",
+                        );
+                      }}
+                      className="w-full px-3 py-2 rounded-xl border border-[var(--gs-border)] bg-[var(--cream)] text-[var(--brown)]"
+                      required
+                    >
+                      {SHOP_EXPENSE_PRESETS.map((p) => (
+                        <option key={p.slug} value={p.slug}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="font-semibold text-[var(--text-secondary)]">Subcategory</label>
+                    {expensePreset && "subs" in expensePreset && expensePreset.subs ? (
+                      <select
+                        value={expenseSubcategory}
+                        onChange={(e) => setExpenseSubcategory(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-[var(--gs-border)] bg-[var(--cream)] text-[var(--brown)]"
+                      >
+                        {expensePreset.subs.map((s) => (
+                          <option key={s} value={s}>
+                            {s}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        type="text"
+                        value={expenseSubcategory}
+                        onChange={(e) => setExpenseSubcategory(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-[var(--gs-border)] bg-[var(--cream)] text-[var(--brown)]"
+                        placeholder="Optional detail"
+                      />
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* Counterparty Selection */}
+              {voucherKind !== VOUCHER_KIND.SHOP_EXPENSE && (
               <div className="space-y-1">
                 <label className="font-semibold text-[var(--text-secondary)]">
-                  Counterparty ({formType === "PAYMENT_RECEIVED" ? "Customer" : "Supplier"}) *
+                  {voucherKind === VOUCHER_KIND.CAPITAL_IN || voucherKind === VOUCHER_KIND.CAPITAL_OUT
+                    ? "Owner / Partner *"
+                    : `Counterparty (${formType === "PAYMENT_RECEIVED" ? "Customer" : "Supplier"}) *`}
                 </label>
                 <select
                   value={counterpartyId}
@@ -796,14 +942,21 @@ export function PaymentsClient({
                   className="w-full px-3 py-2 rounded-xl bg-black/25 border border-[var(--border-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[#C59A58]"
                   required
                 >
-                  <option value="">-- Select Counterparty --</option>
+                  <option value="">-- Select --</option>
                   {availableCounterparties.map((c) => (
                     <option key={c.id} value={c.id}>
                       {formatPartyLabel(c)} {c.phone ? `(${c.phone})` : ""} [{c.type}]
                     </option>
                   ))}
                 </select>
-                {counterpartyId && (
+                {(voucherKind === VOUCHER_KIND.CAPITAL_IN ||
+                  voucherKind === VOUCHER_KIND.CAPITAL_OUT) &&
+                  availableCounterparties.length === 0 && (
+                  <p className="text-[11px] text-amber-400">
+                    No Owner/Partner parties yet. Add one under Parties with role Owner or Partner.
+                  </p>
+                )}
+                {counterpartyId && voucherKind === VOUCHER_KIND.PARTY && (
                   <p className="text-[11px] text-[var(--text-muted)]">
                     {partyPosition?.phone ? `Contact ${partyPosition.phone}. ` : ""}
                     {partyPosition
@@ -812,6 +965,7 @@ export function PaymentsClient({
                   </p>
                 )}
               </div>
+              )}
 
               {/* Amount & Date */}
               <div className="grid grid-cols-2 gap-3">
@@ -891,7 +1045,7 @@ export function PaymentsClient({
                       <strong
                         className={
                           cashDiff === 0 && calculatedCashTotal > 0
-                            ? "text-emerald-400"
+                            ? "text-[var(--gs-primary)]"
                             : "text-amber-400"
                         }
                       >
@@ -943,7 +1097,11 @@ export function PaymentsClient({
                 <label className="font-semibold text-[var(--text-secondary)]">
                   Optional: Link to Invoice ({formType === "PAYMENT_RECEIVED" ? "Sale" : "Purchase"})
                 </label>
-                {formType === "PAYMENT_RECEIVED" ? (
+                {voucherKind !== VOUCHER_KIND.PARTY ? (
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    Expense and capital vouchers are not linked to purchase/sale invoices.
+                  </p>
+                ) : formType === "PAYMENT_RECEIVED" ? (
                   <select
                     value={linkedSaleId}
                     onChange={(e) => setLinkedSaleId(e.target.value)}
@@ -997,8 +1155,8 @@ export function PaymentsClient({
                   disabled={isPending}
                   className={`px-5 py-2 rounded-xl text-white font-bold flex items-center gap-2 cursor-pointer ${
                     formType === "PAYMENT_RECEIVED"
-                      ? "bg-emerald-600 hover:bg-emerald-700"
-                      : "bg-amber-600 hover:bg-amber-700"
+                      ? "btn-gold"
+                      : "bg-[var(--brown)] hover:opacity-90"
                   }`}
                 >
                   {isPending ? (
@@ -1063,7 +1221,7 @@ export function PaymentsClient({
                     <div className="text-[10px] text-[var(--text-muted)] uppercase tracking-wider">
                       Total Sales
                     </div>
-                    <div className="text-base font-bold font-mono text-emerald-400 mt-0.5">
+                    <div className="text-base font-bold font-mono text-[var(--gs-primary)] mt-0.5">
                       {formatCurrency(partyLedger.totalSalesAmount.toString())}
                     </div>
                     <div className="text-[10px] text-[var(--text-muted)] mt-1">
@@ -1116,7 +1274,7 @@ export function PaymentsClient({
                                 <span
                                   className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
                                     tx.type === "SALE" || tx.type === "PAYMENT_RECEIVED"
-                                      ? "bg-emerald-500/10 text-emerald-400"
+                                      ? "bg-[var(--gs-primary)]/10 text-[var(--gs-primary)]"
                                       : "bg-amber-500/10 text-amber-400"
                                   }`}
                                 >

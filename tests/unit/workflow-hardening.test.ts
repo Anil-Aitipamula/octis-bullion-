@@ -49,8 +49,19 @@ describe("workflow hardening", () => {
       if (payment?.status === "POSTED") await cancelPayment(id, admin.id, "workflow cleanup").catch(() => undefined);
     }
     if (purchaseId) await cancelPurchase(admin.id, "ADMIN", purchaseId, "workflow cleanup");
-    await sequelize.query("DELETE FROM operational_link WHERE recordId IN (:ids)", { replacements: { ids: recordIds.length ? recordIds : ["none"] } });
-    await sequelize.query("DELETE FROM operational_event WHERE recordId IN (:ids)", { replacements: { ids: recordIds.length ? recordIds : ["none"] } });
+    const pg = sequelize.getDialect() === "postgres";
+    await sequelize.query(
+      pg
+        ? `DELETE FROM operational_link WHERE "recordId" IN (:ids)`
+        : `DELETE FROM operational_link WHERE recordId IN (:ids)`,
+      { replacements: { ids: recordIds.length ? recordIds : ["none"] } },
+    );
+    await sequelize.query(
+      pg
+        ? `DELETE FROM operational_event WHERE "recordId" IN (:ids)`
+        : `DELETE FROM operational_event WHERE recordId IN (:ids)`,
+      { replacements: { ids: recordIds.length ? recordIds : ["none"] } },
+    );
     if (recordIds.length) await OperationalRecord.destroy({ where: { id: recordIds } });
     if (loanId) {
       await LoanStageHistory.destroy({ where: { loanId } });

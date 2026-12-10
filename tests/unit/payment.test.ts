@@ -113,7 +113,7 @@ describe("Bullion — Payment & Party Outstanding Engine (P0)", () => {
     });
 
     expect(receipt.id).toBeDefined();
-    expect(receipt.paymentNumber).toMatch(/^REC-\d{8}-\d{4}$/);
+    expect(receipt.paymentNumber).toMatch(/^REC-\d{2}-\d{4}$/);
     expect(receipt.status).toBe("POSTED");
     expect(new Decimal(receipt.amount).toString()).toBe("5000");
   });

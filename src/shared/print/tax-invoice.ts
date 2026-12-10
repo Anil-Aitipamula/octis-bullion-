@@ -56,10 +56,17 @@ function money(v: string | number | Decimal | null | undefined): Decimal {
   }
 }
 
+/** Jewellery / ornaments HSN used on shop purchase–sale bills (7113). */
+export const DEFAULT_INVOICE_HSN = "7113";
+
 function hsnForMetal(metalNameOrCode?: string | null): string {
   const s = String(metalNameOrCode || "").toLowerCase();
-  if (s.includes("silver") || s === "ag") return "7106";
-  return "7108";
+  // Unwrought bullion codes when clearly fine metal-only; otherwise jewellery HSN 7113.
+  if (s.includes("bar") || s.includes("coin") || s.includes("biscuit") || s.includes("dore")) {
+    if (s.includes("silver") || s === "ag") return "7106";
+    return "7108";
+  }
+  return DEFAULT_INVOICE_HSN;
 }
 
 function paymentModeLabel(mode?: string | null): string {
@@ -159,7 +166,6 @@ export function mapSaleToTaxInvoice(opts: {
     const metalBits = [item.metalName, item.purityLabel].filter(Boolean).join(" ");
     const name = (item.itemName || "").trim() || metalBits || "Bullion";
     const code = (item.itemCode || "").trim();
-    const weightPart = weight > 0 ? ` ${weight.toFixed(3)}g` : "";
     const codePart = code
       ? ` (${code}${metalBits && item.itemName ? ` · ${metalBits}` : ""})`
       : metalBits && item.itemName
@@ -169,9 +175,9 @@ export function mapSaleToTaxInvoice(opts: {
       ? billing.subtotal.toNumber()
       : num(item.totalAmount);
     lines.push({
-      description: `${name}${codePart}${weightPart}`.trim(),
+      description: `${name}${codePart}`.trim(),
       pcs: Math.max(1, Math.round(num(item.quantity) || 1)),
-      hsn: hsnForMetal(item.metalName || item.metalCode),
+      hsn: hsnForMetal(item.itemName || item.metalName || item.metalCode),
       rate: num(item.ratePerGram),
       amount,
       weightGrams: weight > 0 ? weight : undefined,
@@ -260,7 +266,6 @@ export function mapPurchaseToTaxInvoice(opts: {
   const description = [
     name,
     code ? `(${code})` : null,
-    weight > 0 ? `${weight.toFixed(3)}g` : null,
     metalBits && opts.itemName ? metalBits : null,
   ]
     .filter(Boolean)
@@ -287,7 +292,7 @@ export function mapPurchaseToTaxInvoice(opts: {
       {
         description: description.trim(),
         pcs: 1,
-        hsn: hsnForMetal(opts.metalName || opts.metalCode),
+        hsn: hsnForMetal(opts.itemName || opts.metalName || opts.metalCode),
         rate,
         amount: taxable.gt(0) ? taxable.toNumber() : gross,
         weightGrams: weight > 0 ? weight : undefined,
@@ -342,7 +347,6 @@ export function mapExchangeToTaxInvoice(opts: {
     const code = (item.itemCode || "").trim();
     const bits = [
       code ? `(${code})` : null,
-      gross > 0 ? `Gross ${gross.toFixed(3)}g` : null,
       touch > 0 ? `@ ${touch.toFixed(2)}%` : null,
       fine > 0 ? `Fine ${fine.toFixed(3)}g` : null,
     ]
@@ -351,23 +355,24 @@ export function mapExchangeToTaxInvoice(opts: {
     return {
       description: bits ? `${name} — ${bits}` : name,
       pcs: 1,
-      hsn: hsnForMetal(opts.metalName),
+      hsn: hsnForMetal(item.itemName || opts.metalName),
       rate: 0,
       amount: num(item.metalValue),
-      weightGrams: fine > 0 ? fine : gross > 0 ? gross : undefined,
+      weightGrams: gross > 0 ? gross : fine > 0 ? fine : undefined,
     };
   });
 
   if (lines.length === 0) {
     const fine = num(opts.fineWeight);
     const target = num(opts.targetFineWeight);
+    const gross = num(opts.grossWeight);
     lines.push({
       description: `${opts.metalName || "Metal"} exchange — Fine ${fine.toFixed(3)}g / Ex. ${target.toFixed(3)}g`,
       pcs: 1,
       hsn: hsnForMetal(opts.metalName),
       rate: 0,
       amount: Math.max(num(opts.purchaseReceipt), num(opts.sellReceipt)),
-      weightGrams: fine || undefined,
+      weightGrams: gross > 0 ? gross : fine || undefined,
     });
   }
 

@@ -9,10 +9,18 @@ import {
   getPartyOutstanding,
   type PaymentFilterInput,
 } from "@/backend/services/payment-service";
-import { CreatePaymentSchema, CancelPaymentSchema } from "@/backend/validations/payment";
+import {
+  CreatePaymentSchema,
+  CancelPaymentSchema,
+  SetLedgerOpeningSchema,
+} from "@/backend/validations/payment";
 import { sanitizeErrorMessage } from "@/shared/utils/errors";
 import { serializeForClient } from "@/shared/utils/serialize";
 import { saveBankAccount, listBankAccounts, bankLedgerForAccount } from "@/backend/services/bank-account-service";
+import {
+  getCashLedgerOpening,
+  setLedgerOpening,
+} from "@/backend/services/ledger-opening-service";
 
 export async function createPaymentAction(formData: unknown) {
   try {
@@ -31,11 +39,18 @@ export async function createPaymentAction(formData: unknown) {
       linkedSaleId: parsed.linkedSaleId,
       cashDenominations: parsed.cashDenominations,
       notes: parsed.notes,
+      voucherKind: parsed.voucherKind,
+      expenseCategory: parsed.expenseCategory,
+      expenseSubcategory: parsed.expenseSubcategory,
       createdById: user.id,
     });
 
     revalidatePath("/payments");
     revalidatePath("/counterparties");
+    revalidatePath("/customers");
+    revalidatePath("/parties");
+    revalidatePath("/reports/cash-ledger");
+    revalidatePath("/reports/bank-ledger");
     revalidatePath("/dashboard");
     return { success: true, data: serializeForClient(payment) };
   } catch (err: unknown) {
@@ -83,5 +98,42 @@ export async function getPartyOutstandingAction(counterpartyId: string) {
     return { success: true, data: serializeForClient(result) };
   } catch (err: unknown) {
     return { success: false, error: sanitizeErrorMessage(err, "Failed to load party outstanding balance") };
+  }
+}
+
+export async function getCashLedgerOpeningAction() {
+  try {
+    await requireUser();
+    return { success: true, data: await getCashLedgerOpening() };
+  } catch (err: unknown) {
+    return { success: false, error: sanitizeErrorMessage(err, "Failed to load cash opening") };
+  }
+}
+
+export async function setLedgerOpeningAction(formData: unknown) {
+  try {
+    const user = await requireAdmin();
+    const parsed = SetLedgerOpeningSchema.parse(formData);
+    const result = await setLedgerOpening({
+      ledger: parsed.ledger,
+      amount: parsed.amount,
+      bankAccountId: parsed.bankAccountId,
+      counterpartyId: parsed.counterpartyId,
+      side: parsed.side,
+      asOfDate: parsed.asOfDate,
+      actorId: user.id,
+    });
+    revalidatePath("/payments");
+    revalidatePath("/reports/cash-ledger");
+    revalidatePath("/reports/bank-ledger");
+    revalidatePath("/bank-accounts");
+    revalidatePath("/counterparties");
+    revalidatePath("/customers");
+    revalidatePath("/parties");
+    revalidatePath("/outstanding");
+    revalidatePath("/dashboard");
+    return { success: true, data: serializeForClient(result) };
+  } catch (err: unknown) {
+    return { success: false, error: sanitizeErrorMessage(err, "Failed to set opening balance") };
   }
 }

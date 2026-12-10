@@ -27,6 +27,7 @@ export function PurchaseRegisterView({ report }: PurchaseRegisterViewProps) {
         { header: "Supplier Contact", accessor: (r) => r.supplierContact ?? "" },
         { header: "Metal", accessor: (r) => `${r.metalName} (${r.metalCode})` },
         { header: "Purity", accessor: (r) => r.purityLabel },
+        { header: "HSN", accessor: () => "7113" },
         { header: "Weight (g)", accessor: (r) => r.weightGrams.toString() },
         { header: "Rate / g", accessor: (r) => r.ratePerGram.toString() },
         { header: "Total Amount (INR)", accessor: (r) => r.totalAmount.toString() },
@@ -86,6 +87,7 @@ export function PurchaseRegisterView({ report }: PurchaseRegisterViewProps) {
               <th>Invoice No.</th>
               <th>Supplier</th>
               <th>Metal & Purity</th>
+              <th className="text-center">HSN</th>
               <th className="text-right">Weight</th>
               <th className="text-right">Rate / g</th>
               <th className="text-right">Total Amount</th>
@@ -96,7 +98,7 @@ export function PurchaseRegisterView({ report }: PurchaseRegisterViewProps) {
           <tbody>
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={9} className="py-10 text-center text-sm font-medium" style={{ color: "#c9a96e" }}>
+                <td colSpan={10} className="py-10 text-center text-sm font-medium" style={{ color: "#c9a96e" }}>
                   Adjust date range and filters, then click Generate Report.
                 </td>
               </tr>
@@ -122,6 +124,7 @@ export function PurchaseRegisterView({ report }: PurchaseRegisterViewProps) {
                       <span className="font-semibold">{row.metalName}</span>{" "}
                       <span className="text-[var(--text-muted)]">({row.purityLabel})</span>
                     </td>
+                    <td className="text-center font-mono text-[10px]">7113</td>
                     <td className="text-right font-mono font-bold">
                       {formatGrams(row.weightGrams.toString())}
                     </td>

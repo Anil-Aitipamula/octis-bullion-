@@ -11,6 +11,7 @@ import {
   StockMovement,
 } from "@/backend/db";
 import { BANK_LEDGER_UNASSIGNED } from "@/shared/domain/ledger-constants";
+import { getCashLedgerOpening } from "./ledger-opening-service";
 
 export { BANK_LEDGER_UNASSIGNED };
 
@@ -84,6 +85,19 @@ function paymentHref(_paymentNumber?: string | null) {
   return "/payments";
 }
 
+function voucherLabel(payment: {
+  paymentNumber?: string | null;
+  type: string;
+  voucherKind?: string | null;
+}) {
+  const kind = String(payment.voucherKind || "").toUpperCase();
+  const num = String(payment.paymentNumber || "");
+  if (kind === "CAPITAL_IN" || num.startsWith("CAP-")) return "Capital Introduction";
+  if (kind === "CAPITAL_OUT" || num.startsWith("DRW-")) return "Drawing";
+  if (kind === "SHOP_EXPENSE" || num.startsWith("EXP-")) return "Shop Expense";
+  return payment.type === "PAYMENT_RECEIVED" ? "Receipt" : "Payment";
+}
+
 function paymentDescription(payment: {
   paymentNumber: string;
   type: string;
@@ -91,10 +105,10 @@ function paymentDescription(payment: {
   paymentMode: string;
   referenceNumber?: string | null;
   notes?: string | null;
+  voucherKind?: string | null;
 }) {
-  const kind = payment.type === "PAYMENT_RECEIVED" ? "Receipt" : "Payment";
   const bits = [
-    `${kind} ${payment.paymentNumber}`,
+    `${voucherLabel(payment)} ${payment.paymentNumber}`,
     payment.partyName,
     payment.paymentMode.replace(/_/g, " "),
   ];
@@ -127,7 +141,8 @@ export async function getCashLedgerReport(filters: LedgerDateFilter = {}) {
     openingWhere.date = { [Op.lt]: dayStart(filters.dateFrom) };
   }
 
-  const [openingRows, rows] = await Promise.all([
+  const [cashOpening, openingRows, rows] = await Promise.all([
+    getCashLedgerOpening(),
     filters.dateFrom
       ? Payment.findAll({
           where: openingWhere,
@@ -145,34 +160,34 @@ export async function getCashLedgerReport(filters: LedgerDateFilter = {}) {
     }),
   ]);
 
-  let opening = new Decimal(0);
+  let opening = new Decimal(cashOpening.amount || 0);
   for (const row of openingRows) opening = opening.plus(signedCash(row));
 
   const ledger: MoneyLedgerRow[] = [];
   let balance = opening;
+  const openingDate =
+    filters.dateFrom || cashOpening.asOfDate || new Date().toISOString().slice(0, 10);
 
-  if (filters.dateFrom) {
-    ledger.push({
-      id: "opening-cash",
-      date: filters.dateFrom,
-      createdAt: filters.dateFrom,
-      description: "Opening Balance",
-      fundClassification: "Cash",
-      status: "OPENING",
-      isOpeningBalance: true,
-      isCancelled: false,
-      cashIn: "0.00",
-      cashOut: "0.00",
-      bankIn: "0.00",
-      bankOut: "0.00",
-      balance: money(balance),
-      bankAccountId: null,
-      bankName: null,
-      href: null,
-      paymentId: null,
-      paymentNumber: null,
-    });
-  }
+  ledger.push({
+    id: "opening-cash",
+    date: openingDate,
+    createdAt: openingDate,
+    description: "Opening Balance",
+    fundClassification: "Cash",
+    status: "OPENING",
+    isOpeningBalance: true,
+    isCancelled: false,
+    cashIn: "0.00",
+    cashOut: "0.00",
+    bankIn: "0.00",
+    bankOut: "0.00",
+    balance: money(balance),
+    bankAccountId: null,
+    bankName: null,
+    href: null,
+    paymentId: null,
+    paymentNumber: null,
+  });
 
   let totalIn = new Decimal(0);
   let totalOut = new Decimal(0);
@@ -289,6 +304,7 @@ export async function getBankLedgerReport(filters: BankLedgerFilter = {}) {
                   "notes",
                   "status",
                   "date",
+                  "voucherKind",
                 ],
               },
               {
@@ -462,29 +478,29 @@ export async function getBankLedgerReport(filters: BankLedgerFilter = {}) {
   let balance = opening;
   let totalIn = new Decimal(0);
   let totalOut = new Decimal(0);
+  const openingDate =
+    filters.dateFrom || new Date().toISOString().slice(0, 10);
 
-  if (filters.dateFrom) {
-    ledger.push({
-      id: "opening-bank",
-      date: filters.dateFrom,
-      createdAt: filters.dateFrom,
-      description: "Opening Balance",
-      fundClassification: "Bank",
-      status: "OPENING",
-      isOpeningBalance: true,
-      isCancelled: false,
-      cashIn: "0.00",
-      cashOut: "0.00",
-      bankIn: "0.00",
-      bankOut: "0.00",
-      balance: money(balance),
-      bankAccountId: bankFilter === BANK_LEDGER_UNASSIGNED ? null : bankFilter,
-      bankName: null,
-      href: null,
-      paymentId: null,
-      paymentNumber: null,
-    });
-  }
+  ledger.push({
+    id: "opening-bank",
+    date: openingDate,
+    createdAt: openingDate,
+    description: "Opening Balance",
+    fundClassification: "Bank",
+    status: "OPENING",
+    isOpeningBalance: true,
+    isCancelled: false,
+    cashIn: "0.00",
+    cashOut: "0.00",
+    bankIn: "0.00",
+    bankOut: "0.00",
+    balance: money(balance),
+    bankAccountId: bankFilter === BANK_LEDGER_UNASSIGNED ? null : bankFilter,
+    bankName: null,
+    href: null,
+    paymentId: null,
+    paymentNumber: null,
+  });
 
   for (const line of lines) {
     if (!line.cancelled) {
@@ -551,6 +567,7 @@ export async function getBankLedgerReport(filters: BankLedgerFilter = {}) {
       accountName: account.accountName,
       accountReference: account.accountReference,
       active: account.isActive,
+      openingBalance: money(new Decimal(account.openingBalance || 0)),
       closingBalance: money(closingByBank.get(account.id) || new Decimal(0)),
     })),
     unassignedBalance: money(unassignedClosing),

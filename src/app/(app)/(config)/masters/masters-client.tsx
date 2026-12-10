@@ -120,7 +120,7 @@ export function MastersClient({ initialMetals, userRole }: MastersClientProps) {
             onClick={() => setActiveTab("metals")}
             className={`px-4 py-2 rounded-lg text-xs font-bold transition-all ${
               activeTab === "metals"
-                ? "bg-[#C59A58] text-white shadow-sm"
+                ? "bg-[var(--gs-primary)] text-white shadow-sm"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
@@ -131,7 +131,7 @@ export function MastersClient({ initialMetals, userRole }: MastersClientProps) {
             onClick={() => setActiveTab("purities")}
             className={`px-4 py-2 rounded-lg text-xs font-bold transition-all ${
               activeTab === "purities"
-                ? "bg-[#C59A58] text-white shadow-sm"
+                ? "bg-[var(--gs-primary)] text-white shadow-sm"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
@@ -147,7 +147,7 @@ export function MastersClient({ initialMetals, userRole }: MastersClientProps) {
               placeholder={`Search ${activeTab}...`}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-9 pr-3 py-2 text-xs rounded-xl bg-[var(--bg-card)] border border-[var(--border-primary)] text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[#C59A58]"
+              className="w-full pl-9 pr-3 py-2 text-xs rounded-xl bg-[var(--bg-card)] border border-[var(--border-primary)] text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--gs-primary)]"
             />
           </div>
 
@@ -174,7 +174,7 @@ export function MastersClient({ initialMetals, userRole }: MastersClientProps) {
                 if (activeTab === "metals") setShowAddMetal(true);
                 else setShowAddPurity(true);
               }}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#C59A58] hover:bg-[#af813a] text-white font-semibold text-xs transition shadow-sm shrink-0"
+              className="flex items-center gap-2 px-4 py-2 rounded-xl btn-gold text-white font-semibold text-xs transition shadow-sm shrink-0"
             >
               <Plus className="w-4 h-4" />
               <span>{activeTab === "metals" ? "New Metal" : "New Purity"}</span>
@@ -213,14 +213,14 @@ export function MastersClient({ initialMetals, userRole }: MastersClientProps) {
                         !metal.isActive ? "opacity-60 bg-black/5 dark:bg-white/5" : ""
                       }`}
                     >
-                      <td className="py-3 px-4 font-mono font-bold text-[#C59A58]">
+                      <td className="py-3 px-4 font-mono font-bold text-[var(--gs-primary)]">
                         {metal.code}
                       </td>
                       <td className="py-3 px-4 font-semibold text-[var(--text-primary)]">
                         {metal.name}
                       </td>
                       <td className="py-3 px-4">
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#C59A58]/10 text-[#C59A58] border border-[#C59A58]/20">
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#C59A58]/10 text-[var(--gs-primary)] border border-[#C59A58]/20">
                           {metal.type}
                         </span>
                       </td>
@@ -231,7 +231,7 @@ export function MastersClient({ initialMetals, userRole }: MastersClientProps) {
                         <span
                           className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold ${
                             metal.isActive
-                              ? "bg-green-500/10 text-green-600 dark:text-green-400 border border-green-500/20"
+                              ? "bg-[var(--gs-primary)]/10 text-[var(--brown)] border border-[var(--gs-primary)]/30"
                               : "bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/20"
                           }`}
                         >
@@ -248,7 +248,7 @@ export function MastersClient({ initialMetals, userRole }: MastersClientProps) {
                           <div className="flex items-center justify-end gap-2">
                             <button
                               onClick={() => setEditingMetal(metal)}
-                              className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[#C59A58] hover:bg-black/5 dark:hover:bg-white/5 transition"
+                              className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--gs-primary)] hover:bg-black/5 dark:hover:bg-white/5 transition"
                               title="Edit metal"
                             >
                               <Edit2 className="w-3.5 h-3.5" />
@@ -267,7 +267,7 @@ export function MastersClient({ initialMetals, userRole }: MastersClientProps) {
                               className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition ${
                                 metal.isActive
                                   ? "border-red-500/30 text-red-500 hover:bg-red-500/10"
-                                  : "border-green-500/30 text-green-500 hover:bg-green-500/10"
+                                  : "border-[var(--gs-primary)]/30 text-[var(--gs-primary)] hover:bg-[var(--gs-primary)]/10"
                               }`}
                             >
                               {metal.isActive ? "Deactivate" : "Activate"}
@@ -312,7 +312,7 @@ export function MastersClient({ initialMetals, userRole }: MastersClientProps) {
                         !purity.isActive ? "opacity-60 bg-black/5 dark:bg-white/5" : ""
                       }`}
                     >
-                      <td className="py-3 px-4 font-bold text-[#C59A58]">
+                      <td className="py-3 px-4 font-bold text-[var(--gs-primary)]">
                         {purity.metal?.name}
                       </td>
                       <td className="py-3 px-4 font-semibold text-[var(--text-primary)]">
@@ -331,7 +331,7 @@ export function MastersClient({ initialMetals, userRole }: MastersClientProps) {
                         <span
                           className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold ${
                             purity.isActive
-                              ? "bg-green-500/10 text-green-600 dark:text-green-400 border border-green-500/20"
+                              ? "bg-[var(--gs-primary)]/10 text-[var(--brown)] border border-[var(--gs-primary)]/30"
                               : "bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/20"
                           }`}
                         >
@@ -348,7 +348,7 @@ export function MastersClient({ initialMetals, userRole }: MastersClientProps) {
                           <div className="flex items-center justify-end gap-2">
                             <button
                               onClick={() => setEditingPurity(purity)}
-                              className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[#C59A58] hover:bg-black/5 dark:hover:bg-white/5 transition"
+                              className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--gs-primary)] hover:bg-black/5 dark:hover:bg-white/5 transition"
                               title="Edit purity"
                             >
                               <Edit2 className="w-3.5 h-3.5" />
@@ -367,7 +367,7 @@ export function MastersClient({ initialMetals, userRole }: MastersClientProps) {
                               className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition ${
                                 purity.isActive
                                   ? "border-red-500/30 text-red-500 hover:bg-red-500/10"
-                                  : "border-green-500/30 text-green-500 hover:bg-green-500/10"
+                                  : "border-[var(--gs-primary)]/30 text-[var(--gs-primary)] hover:bg-[var(--gs-primary)]/10"
                               }`}
                             >
                               {purity.isActive ? "Deactivate" : "Activate"}
@@ -499,7 +499,7 @@ function AddMetalModal({
             <button
               type="submit"
               disabled={loading}
-              className="px-4 py-2 rounded-xl bg-[#C59A58] text-white font-semibold hover:bg-[#af813a] disabled:opacity-50 flex items-center gap-2"
+              className="px-4 py-2 rounded-xl btn-gold font-semibold disabled:opacity-50 flex items-center gap-2"
             >
               {loading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               Save Metal
@@ -561,7 +561,7 @@ function EditMetalModal({
             <button
               type="submit"
               disabled={loading}
-              className="px-4 py-2 rounded-xl bg-[#C59A58] text-white font-semibold hover:bg-[#af813a] disabled:opacity-50 flex items-center gap-2"
+              className="px-4 py-2 rounded-xl btn-gold font-semibold disabled:opacity-50 flex items-center gap-2"
             >
               {loading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               Save Changes
@@ -732,7 +732,7 @@ function AddPurityModal({
             <button
               type="submit"
               disabled={loading}
-              className="px-4 py-2 rounded-xl bg-[#C59A58] text-white font-semibold hover:bg-[#af813a] disabled:opacity-50 flex items-center gap-2"
+              className="px-4 py-2 rounded-xl btn-gold font-semibold disabled:opacity-50 flex items-center gap-2"
             >
               {loading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               Save Purity
@@ -830,7 +830,7 @@ function EditPurityModal({
             <button
               type="submit"
               disabled={loading}
-              className="px-4 py-2 rounded-xl bg-[#C59A58] text-white font-semibold hover:bg-[#af813a] disabled:opacity-50 flex items-center gap-2"
+              className="px-4 py-2 rounded-xl btn-gold font-semibold disabled:opacity-50 flex items-center gap-2"
             >
               {loading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               Save Changes

@@ -28,6 +28,28 @@ export const VENDOR_TAG_OPTIONS = [
 
 export type VendorTagValue = (typeof VENDOR_TAG_OPTIONS)[number];
 
+/** Party module role — vendors trade metal; owner/partner used for capital & drawings. */
+export const VENDOR_ROLE_OPTIONS = [
+  { value: "VENDOR", label: "Vendor / Supplier" },
+  { value: "OWNER", label: "Owner" },
+  { value: "PARTNER", label: "Partner" },
+] as const;
+
+export type VendorRoleValue = (typeof VENDOR_ROLE_OPTIONS)[number]["value"];
+
+export function isOwnerOrPartner(vendorType?: string | null): boolean {
+  return vendorType === "OWNER" || vendorType === "PARTNER";
+}
+
+/** Purchase picker: SUPPLIER/BOTH who are not owner/partner capital parties. */
+export function isPurchaseVendor(
+  type: string | null | undefined,
+  vendorType?: string | null,
+): boolean {
+  if (isOwnerOrPartner(vendorType)) return false;
+  return type === "SUPPLIER" || type === "BOTH";
+}
+
 export function isCustomerTradeRole(
   type: string | null | undefined,
   types?: string[] | null

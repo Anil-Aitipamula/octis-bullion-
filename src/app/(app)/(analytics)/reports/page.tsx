@@ -108,7 +108,7 @@ export default async function ReportsHubPage() {
     {
       title: "Cash Ledger",
       description:
-        "Cash receipts and payments with opening balance, cash in/out, and running balance. Linked to Payments.",
+        "Cash receipts, payments, shop expense, and capital with fixable opening balance and running balance.",
       href: "/reports/cash-ledger",
       icon: Banknote,
       accent: "#16A34A",
@@ -117,7 +117,7 @@ export default async function ReportsHubPage() {
     {
       title: "Bank Ledger",
       description:
-        "Multi-bank ledger from posted bank payments and reversals. Switch All / each bank / Not assigned.",
+        "Multi-bank ledger with fixable opening per account. Includes capital introduction/drawing and reversals.",
       href: "/reports/bank-ledger",
       icon: CreditCard,
       accent: "#2563EB",

@@ -520,7 +520,7 @@ export function PurchasesClient({
                         formatCurrency(p.ratePerGram)
                       )}
                     </td>
-                    <td className="whitespace-nowrap px-2 py-2 text-right font-mono font-bold text-green-800">
+                    <td className="whitespace-nowrap px-2 py-2 text-right font-mono font-bold text-[var(--brown)]">
                       {p.rateStatus === "UNFIXED" && parseFloat(p.ratePerGram) === 0 ? (
                         <span className="text-[10px] font-semibold text-amber-600">Awaiting fix</span>
                       ) : (
@@ -536,7 +536,7 @@ export function PurchasesClient({
                             : isBankPurchase(p.paymentMode)
                             ? "bg-[var(--brown)]/10 text-[var(--brown)]"
                             : p.paymentMode === "CASH"
-                            ? "bg-emerald-500/10 text-emerald-700"
+                            ? "bg-[var(--gs-primary)]/10 text-[var(--brown)]"
                             : "bg-[var(--cream-dark)] text-[var(--text-secondary)]"
                         }`}
                         title={
@@ -564,7 +564,7 @@ export function PurchasesClient({
                             <span
                               className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
                                 status === "PAID"
-                                  ? "bg-emerald-500/15 text-emerald-700"
+                                  ? "bg-[var(--gs-primary)]/10 text-[var(--brown)]"
                                   : status === "PARTIAL"
                                     ? "bg-amber-500/15 text-amber-800"
                                     : "bg-[var(--cream-dark)] text-[var(--text-muted)]"
@@ -623,7 +623,7 @@ export function PurchasesClient({
                       <span
                         className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
                           p.status === "POSTED"
-                            ? "border border-green-500/20 bg-green-500/10 text-green-600"
+                            ? "border border-[var(--gs-primary)]/30 bg-[var(--gs-primary)]/10 text-[var(--brown)]"
                             : p.status === "DRAFT"
                             ? "border border-amber-500/20 bg-amber-500/10 text-amber-600"
                             : "border border-red-500/20 bg-red-500/10 text-red-600"
@@ -696,7 +696,7 @@ export function PurchasesClient({
                                 if (!res.success) setErrorMsg(res.error || "Failed to post purchase");
                               });
                             }}
-                            className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md border border-green-500/30 bg-green-500/10 px-1.5 text-[9px] font-bold text-green-600 hover:bg-green-500/20"
+                            className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md border border-[var(--gs-primary)]/30 bg-[var(--gs-primary)]/10 px-1.5 text-[9px] font-bold text-[var(--brown)] hover:bg-[var(--gs-primary)]/20"
                             title="Post to ledger"
                           >
                             <Send className="h-3 w-3 shrink-0" />
@@ -767,6 +767,7 @@ export function PurchasesClient({
           customers={customers}
           bankAccounts={bankAccounts}
           denominations={denominations}
+          isAdmin={isAdmin}
           onClose={() => setSelectedPurchase(null)}
           onError={(msg) => setErrorMsg(msg)}
           onSaved={(updated, vouchers) => {
@@ -1508,6 +1509,7 @@ function EditPurchaseModal({
   customers,
   bankAccounts,
   denominations,
+  isAdmin,
   onClose,
   onError,
   onSaved,
@@ -1519,6 +1521,7 @@ function EditPurchaseModal({
   customers: PurchasesClientProps["customers"];
   bankAccounts: PurchasesClientProps["bankAccounts"];
   denominations: DenominationOption[];
+  isAdmin: boolean;
   onClose: () => void;
   onError: (msg: string) => void;
   onSaved: (updated: PurchaseRow, vouchers?: PaymentVoucherSlip[]) => void;
@@ -1527,6 +1530,8 @@ function EditPurchaseModal({
   const isDraft = purchase.status === "DRAFT";
   const rateLocked = purchase.rateStatus === "FIXED";
   const locked = purchase.status === "CANCELLED";
+  /** Draft: any staff. Posted: admin (stock reverse→repost). */
+  const canEditMetal = !locked && (isDraft || isAdmin);
   const allParties = [...suppliers, ...customers];
 
   const [invoiceNumber, setInvoiceNumber] = useState(purchase.invoiceNumber);
@@ -1587,7 +1592,7 @@ function EditPurchaseModal({
 
   const applyDenomination = (id: string) => {
     setDenominationId(id);
-    if (!id || !isDraft) return;
+    if (!id || !canEditMetal) return;
     const denom = denominations.find((d) => d.id === id);
     if (!denom) return;
     setMetalId(denom.metalId);
@@ -1616,7 +1621,7 @@ function EditPurchaseModal({
   };
 
   const handleMetalChange = (newMetalId: string) => {
-    if (!isDraft) return;
+    if (!canEditMetal) return;
     setMetalId(newMetalId);
     const m = metals.find((x) => x.id === newMetalId);
     const p = m?.purities.filter((x) => x.isActive) || [];
@@ -1663,12 +1668,12 @@ function EditPurchaseModal({
       supplierName: supplierName.trim(),
       supplierContact: supplierContact.trim() || null,
       counterpartyId: selectedSupplierId || null,
-      metalId: isDraft ? metalId : undefined,
-      purityId: isDraft ? purityId : undefined,
+      metalId: canEditMetal ? metalId : undefined,
+      purityId: canEditMetal ? purityId : undefined,
       itemCode: itemCode.trim() || null,
       itemName: itemName.trim() || null,
       denominationId: denominationId || null,
-      weightGrams: isDraft ? weightGrams : undefined,
+      weightGrams: canEditMetal ? weightGrams : undefined,
       ratePerGram: !rateLocked && isDraft ? ratePerGram : undefined,
       makingCharge: makingCharge.trim() || null,
       discountAmount: discountAmount.trim() || null,
@@ -1875,7 +1880,7 @@ function EditPurchaseModal({
               </label>
               <select
                 value={metalId}
-                disabled={locked || !isDraft}
+                disabled={!canEditMetal}
                 onChange={(e) => handleMetalChange(e.target.value)}
                 className="input-gold w-full text-sm"
               >
@@ -1890,7 +1895,7 @@ function EditPurchaseModal({
               <label className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
                 Purity
               </label>
-              {isDraft && !locked ? (
+              {canEditMetal ? (
                 <MetalPurityField
                   metalId={metalId}
                   metalCode={selectedMetal?.code}
@@ -1910,6 +1915,11 @@ function EditPurchaseModal({
               )}
             </div>
           </div>
+          {!isDraft && canEditMetal && (
+            <p className="text-[10px] text-[var(--brown-light)]">
+              Changing metal, purity, or weight reverses and re-posts vault stock for this invoice.
+            </p>
+          )}
 
           <div className="min-w-0">
             <label className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
@@ -1954,7 +1964,7 @@ function EditPurchaseModal({
               <input
                 type="text"
                 value={weightGrams}
-                disabled={locked || !isDraft}
+                disabled={!canEditMetal}
                 onChange={(e) => setWeightGrams(e.target.value)}
                 className="input-gold w-full border-amber-300 bg-amber-50 font-mono text-sm text-amber-800"
               />

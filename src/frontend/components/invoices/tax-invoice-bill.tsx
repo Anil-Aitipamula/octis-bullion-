@@ -12,6 +12,7 @@ import {
   type BillPrintMargins,
 } from "@/shared/print/bill-print-css";
 import type { TaxInvoiceBillData } from "@/shared/print/tax-invoice";
+import { splitRupeesPaise, splitWeightGrams } from "@/shared/print/bill-amount-weight";
 import type { ShopPrintProfile } from "@/frontend/components/payments/payment-voucher-bill";
 import { DEFAULT_SHOP_PRINT_PROFILE } from "@/shared/print/shop-print-profile";
 
@@ -197,74 +198,155 @@ export function TaxInvoiceBill({
               </div>
             </div>
 
-            {/* Line items */}
+            {/* Line items — matches shop GOLD PURCHASE / SALE bill columns */}
             <table
               className="bill-items-table"
               style={{ width: "100%", borderCollapse: "collapse" }}
             >
               <thead>
                 <tr>
-                  <th style={{ ...thStyle, textAlign: "left", width: "42%" }}>DESCRIPTION</th>
-                  <th style={{ ...thStyle, width: "10%" }}>PCS</th>
-                  <th style={{ ...thStyle, width: "12%" }}>HSN</th>
-                  <th style={{ ...thStyle, width: "18%" }}>Rate</th>
-                  <th style={{ ...thStyle, width: "18%" }}>Amount</th>
+                  <th style={{ ...thStyle, width: "6%" }} rowSpan={2}>
+                    S.No.
+                  </th>
+                  <th style={{ ...thStyle, textAlign: "left", width: "30%" }} rowSpan={2}>
+                    Description
+                  </th>
+                  <th style={{ ...thStyle, width: "16%" }} colSpan={2}>
+                    Gross Weight
+                  </th>
+                  <th style={{ ...thStyle, width: "10%" }} rowSpan={2}>
+                    HSN
+                  </th>
+                  <th style={{ ...thStyle, width: "12%" }} rowSpan={2}>
+                    Rate
+                  </th>
+                  <th style={{ ...thStyle, width: "16%" }} colSpan={2}>
+                    Total
+                  </th>
+                </tr>
+                <tr>
+                  <th style={{ ...thStyle, width: "8%", fontSize: 10 }}>Gr.</th>
+                  <th style={{ ...thStyle, width: "8%", fontSize: 10 }}>M.Gr.</th>
+                  <th style={{ ...thStyle, width: "8%", fontSize: 10 }}>Rs.</th>
+                  <th style={{ ...thStyle, width: "8%", fontSize: 10 }}>Ps.</th>
                 </tr>
               </thead>
               <tbody>
-                {bill.items.map((line, idx) => (
-                  <tr key={idx}>
-                    <td style={{ ...cellStyle, textAlign: "left" }}>{line.description}</td>
-                    <td style={{ ...cellStyle, textAlign: "center", fontFamily: "monospace" }}>
-                      {line.pcs}
-                    </td>
-                    <td style={{ ...cellStyle, textAlign: "center" }}>{line.hsn || "—"}</td>
-                    <td
-                      style={{
-                        ...cellStyle,
-                        textAlign: "right",
-                        fontFamily: "monospace",
-                      }}
-                    >
-                      {line.rate > 0 ? formatCurrency(line.rate) : "—"}
-                    </td>
-                    <td
-                      style={{
-                        ...cellStyle,
-                        textAlign: "right",
-                        fontFamily: "monospace",
-                        fontWeight: 700,
-                      }}
-                    >
-                      {formatCurrency(line.amount)}
-                    </td>
-                  </tr>
-                ))}
-                <tr>
-                  <td style={{ ...cellStyle, fontWeight: 700 }}>TOTAL</td>
-                  <td
-                    style={{
-                      ...cellStyle,
-                      textAlign: "center",
-                      fontWeight: 700,
-                      fontFamily: "monospace",
-                    }}
-                  >
-                    {bill.total_pcs}
-                  </td>
-                  <td style={cellStyle} />
-                  <td style={cellStyle} />
-                  <td
-                    style={{
-                      ...cellStyle,
-                      textAlign: "right",
-                      fontWeight: 700,
-                      fontFamily: "monospace",
-                    }}
-                  >
-                    {formatCurrency(bill.gross_amount)}
-                  </td>
-                </tr>
+                {bill.items.map((line, idx) => {
+                  const wt = splitWeightGrams(line.weightGrams);
+                  const money = splitRupeesPaise(line.amount);
+                  return (
+                    <tr key={idx}>
+                      <td style={{ ...cellStyle, textAlign: "center", fontFamily: "monospace" }}>
+                        {idx + 1}
+                      </td>
+                      <td style={{ ...cellStyle, textAlign: "left" }}>{line.description}</td>
+                      <td
+                        style={{
+                          ...cellStyle,
+                          textAlign: "right",
+                          fontFamily: "monospace",
+                        }}
+                      >
+                        {wt.grams > 0 || wt.milligrams > 0 ? wt.grams : "—"}
+                      </td>
+                      <td
+                        style={{
+                          ...cellStyle,
+                          textAlign: "right",
+                          fontFamily: "monospace",
+                        }}
+                      >
+                        {wt.grams > 0 || wt.milligrams > 0 ? wt.milligrams : "—"}
+                      </td>
+                      <td style={{ ...cellStyle, textAlign: "center" }}>{line.hsn || "7113"}</td>
+                      <td
+                        style={{
+                          ...cellStyle,
+                          textAlign: "right",
+                          fontFamily: "monospace",
+                        }}
+                      >
+                        {line.rate > 0 ? formatCurrency(line.rate) : "—"}
+                      </td>
+                      <td
+                        style={{
+                          ...cellStyle,
+                          textAlign: "right",
+                          fontFamily: "monospace",
+                          fontWeight: 700,
+                        }}
+                      >
+                        {money.rupees}
+                      </td>
+                      <td
+                        style={{
+                          ...cellStyle,
+                          textAlign: "right",
+                          fontFamily: "monospace",
+                          fontWeight: 700,
+                        }}
+                      >
+                        {String(money.paise).padStart(2, "0")}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {(() => {
+                  const grand = splitRupeesPaise(bill.net_payable || bill.gross_amount);
+                  const totalWt = splitWeightGrams(
+                    bill.items.reduce((s, l) => s + (l.weightGrams || 0), 0),
+                  );
+                  return (
+                    <tr>
+                      <td style={{ ...cellStyle, fontWeight: 700 }} colSpan={2}>
+                        GRAND TOTAL
+                      </td>
+                      <td
+                        style={{
+                          ...cellStyle,
+                          textAlign: "right",
+                          fontWeight: 700,
+                          fontFamily: "monospace",
+                        }}
+                      >
+                        {totalWt.grams > 0 || totalWt.milligrams > 0 ? totalWt.grams : "—"}
+                      </td>
+                      <td
+                        style={{
+                          ...cellStyle,
+                          textAlign: "right",
+                          fontWeight: 700,
+                          fontFamily: "monospace",
+                        }}
+                      >
+                        {totalWt.grams > 0 || totalWt.milligrams > 0 ? totalWt.milligrams : "—"}
+                      </td>
+                      <td style={cellStyle} />
+                      <td style={cellStyle} />
+                      <td
+                        style={{
+                          ...cellStyle,
+                          textAlign: "right",
+                          fontWeight: 700,
+                          fontFamily: "monospace",
+                        }}
+                      >
+                        {grand.rupees}
+                      </td>
+                      <td
+                        style={{
+                          ...cellStyle,
+                          textAlign: "right",
+                          fontWeight: 700,
+                          fontFamily: "monospace",
+                        }}
+                      >
+                        {String(grand.paise).padStart(2, "0")}
+                      </td>
+                    </tr>
+                  );
+                })()}
               </tbody>
             </table>
 
@@ -325,7 +407,7 @@ export function TaxInvoiceBill({
                     />
                   </>
                 )}
-                <SummaryLine label="NET PAYABLE" value={bill.net_payable} bold />
+                <SummaryLine label="GRAND TOTAL" value={bill.net_payable} bold />
                 {bill.metal_exchange_amount !== 0 && (
                   <SummaryLine
                     label="Metal Exchange"
