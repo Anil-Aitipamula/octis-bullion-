@@ -245,7 +245,7 @@ export function PaymentsClient({
 
   const netCashFlow = totalReceived - totalPaid;
 
-  // Available counterparties based on selected form type / capital
+  // Receive / Pay: any customer or party. Capital toolbar still needs Owner/Partner.
   const availableCounterparties = counterparties.filter((c) => {
     if (voucherKind === VOUCHER_KIND.CAPITAL_IN || voucherKind === VOUCHER_KIND.CAPITAL_OUT) {
       const role = String(
@@ -255,16 +255,7 @@ export function PaymentsClient({
       ).toUpperCase();
       return role === "OWNER" || role === "PARTNER";
     }
-    if (formType === "PAYMENT_RECEIVED") {
-      return c.type === "CUSTOMER" || c.type === "BOTH";
-    }
-    const role = String(
-      (c as { vendorType?: string | null; vendor_type?: string | null }).vendorType ||
-        (c as { vendor_type?: string | null }).vendor_type ||
-        "VENDOR",
-    ).toUpperCase();
-    if (role === "OWNER" || role === "PARTNER") return false;
-    return c.type === "SUPPLIER" || c.type === "BOTH";
+    return true;
   });
 
   const expensePreset = findShopExpensePreset(expenseCategory);
@@ -491,8 +482,9 @@ export function PaymentsClient({
         <button
           type="button"
           onClick={() => {
-            setFormType("PAYMENT_RECEIVED");
             resetForm();
+            setFormType("PAYMENT_RECEIVED");
+            setVoucherKind(VOUCHER_KIND.PARTY);
             setShowCreateModal(true);
           }}
           className="inline-flex items-center gap-1.5 rounded-xl btn-gold px-3.5 py-2 text-xs font-bold cursor-pointer"
@@ -503,8 +495,9 @@ export function PaymentsClient({
         <button
           type="button"
           onClick={() => {
-            setFormType("PAYMENT_MADE");
             resetForm();
+            setFormType("PAYMENT_MADE");
+            setVoucherKind(VOUCHER_KIND.PARTY);
             setShowCreateModal(true);
           }}
           className="btn-gold inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold"
@@ -666,7 +659,7 @@ export function PaymentsClient({
             <tbody>
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-[var(--text-tertiary)]">
+                  <td colSpan={8} className="py-12 text-center text-[var(--brown-light)]">
                     <Wallet className="mx-auto mb-2 h-8 w-8 opacity-30 text-[var(--gs-primary)]" />
                     <p className="font-medium text-[var(--brown)]">No payment transactions found</p>
                     <p className="mt-0.5 text-[11px]">Adjust filters or record a receipt / payment.</p>
@@ -682,7 +675,7 @@ export function PaymentsClient({
                   >
                     <td className="px-3 py-2.5">
                       <div className="font-mono font-bold text-[var(--gs-primary)]">{p.paymentNumber}</div>
-                      <div className="text-[11px] text-[var(--text-tertiary)]">{formatDate(p.date)}</div>
+                      <div className="text-[11px] text-[var(--brown-light)]">{formatDate(p.date)}</div>
                     </td>
                     <td className="px-3 py-2.5">
                       {p.type === "PAYMENT_RECEIVED" ? (
@@ -705,14 +698,14 @@ export function PaymentsClient({
                             type="button"
                             onClick={() => handleOpenPartyLedger(p.counterpartyId)}
                             title="View Party Ledger & Outstanding"
-                            className="text-[var(--text-tertiary)] hover:text-[var(--gs-primary)] transition cursor-pointer"
+                            className="cursor-pointer text-[var(--brown-light)] transition hover:text-[var(--gs-primary)]"
                           >
                             <Eye className="h-3.5 w-3.5" />
                           </button>
                         )}
                       </div>
                       {p.counterparty?.phone && (
-                        <div className="font-mono text-[10px] text-[var(--text-tertiary)]">
+                        <div className="font-mono text-[10px] text-[var(--brown-light)]">
                           {p.counterparty.phone}
                         </div>
                       )}
@@ -722,12 +715,12 @@ export function PaymentsClient({
                         {p.paymentMode}
                       </span>
                       {p.referenceNumber && (
-                        <div className="mt-0.5 max-w-[120px] truncate font-mono text-[10px] text-[var(--text-tertiary)]">
+                        <div className="mt-0.5 max-w-[120px] truncate font-mono text-[10px] text-[var(--brown-light)]">
                           Ref: {p.referenceNumber}
                         </div>
                       )}
                       {p.bankAccount && (
-                        <div className="mt-0.5 text-[10px] text-[var(--text-tertiary)]">
+                        <div className="mt-0.5 text-[10px] text-[var(--brown-light)]">
                           {p.bankAccount.accountName}
                         </div>
                       )}
@@ -742,7 +735,7 @@ export function PaymentsClient({
                           Sale: {p.sale.invoiceNumber}
                         </span>
                       ) : (
-                        <span className="text-[10px] text-[var(--text-tertiary)]">On Account</span>
+                        <span className="text-[10px] text-[var(--brown-light)]">On Account</span>
                       )}
                     </td>
                     <td className="px-3 py-2.5 text-right">
@@ -814,14 +807,14 @@ export function PaymentsClient({
       {/* ==================== CREATE PAYMENT MODAL ==================== */}
       {showCreateModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fadeIn">
-          <div className="bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-5">
-            <div className="flex items-center justify-between pb-3 border-b border-[var(--border-primary)]">
+          <div className="bg-[var(--bg-card)] border border-[var(--gs-border)] rounded-2xl w-full max-w-xl max-h-[90vh] overflow-y-auto p-6 space-y-5">
+            <div className="flex items-center justify-between pb-3 border-b border-[var(--gs-border)]">
               <div className="flex items-center gap-2">
                 <div
                   className={`w-8 h-8 rounded-lg flex items-center justify-center ${
                     formType === "PAYMENT_RECEIVED"
                       ? "bg-[var(--gs-primary)]/20 text-[var(--gs-primary)]"
-                      : "bg-amber-500/20 text-amber-400"
+                      : "bg-[var(--brown)]/15 text-[var(--brown)]"
                   }`}
                 >
                   {formType === "PAYMENT_RECEIVED" ? (
@@ -830,7 +823,7 @@ export function PaymentsClient({
                     <ArrowUpRight className="w-4 h-4" />
                   )}
                 </div>
-                <h3 className="font-bold text-base text-[var(--text-primary)]">
+                <h3 className="font-bold text-base text-[var(--brown)]">
                   {voucherKind === VOUCHER_KIND.SHOP_EXPENSE
                     ? "Shop Expense Voucher"
                     : voucherKind === VOUCHER_KIND.CAPITAL_IN
@@ -838,44 +831,19 @@ export function PaymentsClient({
                       : voucherKind === VOUCHER_KIND.CAPITAL_OUT
                         ? "Owner / Partner Drawing"
                         : formType === "PAYMENT_RECEIVED"
-                          ? "Record Payment Received (Customer Receipt)"
-                          : "Record Payment Made (Supplier Disbursal)"}
+                          ? "Record Payment Received"
+                          : "Record Payment Made"}
                 </h3>
               </div>
               <button
                 onClick={() => setShowCreateModal(false)}
-                className="text-[var(--text-muted)] hover:text-white"
+                className="text-[var(--brown-light)] hover:text-[var(--brown)]"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* Voucher kind — party / shop expense / capital / drawing */}
-            <div className="grid grid-cols-2 gap-2 p-1 rounded-xl border border-[var(--gs-border)] bg-[var(--cream)] text-[11px] font-bold sm:grid-cols-4">
-              {(
-                [
-                  { id: VOUCHER_KIND.PARTY, label: "Party" },
-                  { id: VOUCHER_KIND.SHOP_EXPENSE, label: "Shop Expense" },
-                  { id: VOUCHER_KIND.CAPITAL_IN, label: "Capital In" },
-                  { id: VOUCHER_KIND.CAPITAL_OUT, label: "Drawing" },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => applyVoucherKind(tab.id)}
-                  className={`rounded-lg px-2 py-2 transition cursor-pointer ${
-                    voucherKind === tab.id
-                      ? "bg-[var(--gs-primary)] text-white shadow-sm"
-                      : "text-[var(--brown-light)] hover:bg-[var(--cream-dark)] hover:text-[var(--brown)]"
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Direction — party vouchers only */}
+            {/* Direction — party vouchers only (no expense/capital kind tabs in modal) */}
             {voucherKind === VOUCHER_KIND.PARTY && (
               <div className="grid grid-cols-2 gap-2 p-1 rounded-xl border border-[var(--gs-border)] bg-[var(--cream)] text-xs font-semibold">
                 <button
@@ -893,7 +861,7 @@ export function PaymentsClient({
                       : "text-[var(--brown-light)] hover:bg-[var(--cream-dark)] hover:text-[var(--brown)]"
                   }`}
                 >
-                  Money Received (Customer)
+                  Money Received
                 </button>
                 <button
                   type="button"
@@ -910,7 +878,7 @@ export function PaymentsClient({
                       : "text-[var(--brown-light)] hover:bg-[var(--cream-dark)] hover:text-[var(--brown)]"
                   }`}
                 >
-                  Money Paid (Supplier)
+                  Money Paid
                 </button>
               </div>
             )}
@@ -919,7 +887,7 @@ export function PaymentsClient({
               {voucherKind === VOUCHER_KIND.SHOP_EXPENSE && (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="space-y-1">
-                    <label className="font-semibold text-[var(--text-secondary)]">Category *</label>
+                    <label className="font-semibold text-[var(--brown)]">Category *</label>
                     <select
                       value={expenseCategory}
                       onChange={(e) => {
@@ -930,7 +898,7 @@ export function PaymentsClient({
                           preset && "defaultSub" in preset ? preset.defaultSub || "" : "",
                         );
                       }}
-                      className="w-full px-3 py-2 rounded-xl border border-[var(--gs-border)] bg-[var(--cream)] text-[var(--brown)]"
+                      className="input-gold w-full text-sm"
                       required
                     >
                       {SHOP_EXPENSE_PRESETS.map((p) => (
@@ -941,12 +909,12 @@ export function PaymentsClient({
                     </select>
                   </div>
                   <div className="space-y-1">
-                    <label className="font-semibold text-[var(--text-secondary)]">Subcategory</label>
+                    <label className="font-semibold text-[var(--brown)]">Subcategory</label>
                     {expensePreset && "subs" in expensePreset && expensePreset.subs ? (
                       <select
                         value={expenseSubcategory}
                         onChange={(e) => setExpenseSubcategory(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-[var(--gs-border)] bg-[var(--cream)] text-[var(--brown)]"
+                        className="input-gold w-full text-sm"
                       >
                         {expensePreset.subs.map((s) => (
                           <option key={s} value={s}>
@@ -959,7 +927,7 @@ export function PaymentsClient({
                         type="text"
                         value={expenseSubcategory}
                         onChange={(e) => setExpenseSubcategory(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-[var(--gs-border)] bg-[var(--cream)] text-[var(--brown)]"
+                        className="input-gold w-full text-sm"
                         placeholder="Optional detail"
                       />
                     )}
@@ -970,15 +938,15 @@ export function PaymentsClient({
               {/* Counterparty Selection */}
               {voucherKind !== VOUCHER_KIND.SHOP_EXPENSE && (
               <div className="space-y-1">
-                <label className="font-semibold text-[var(--text-secondary)]">
+                <label className="font-semibold text-[var(--brown)]">
                   {voucherKind === VOUCHER_KIND.CAPITAL_IN || voucherKind === VOUCHER_KIND.CAPITAL_OUT
                     ? "Owner / Partner *"
-                    : `Counterparty (${formType === "PAYMENT_RECEIVED" ? "Customer" : "Supplier"}) *`}
+                    : "Party (customer or supplier) *"}
                 </label>
                 <select
                   value={counterpartyId}
                   onChange={(e) => setCounterpartyId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-black/25 border border-[var(--border-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[#C59A58]"
+                  className="input-gold w-full text-sm"
                   required
                 >
                   <option value="">-- Select --</option>
@@ -991,12 +959,12 @@ export function PaymentsClient({
                 {(voucherKind === VOUCHER_KIND.CAPITAL_IN ||
                   voucherKind === VOUCHER_KIND.CAPITAL_OUT) &&
                   availableCounterparties.length === 0 && (
-                  <p className="text-[11px] text-amber-400">
+                  <p className="text-[11px] text-[var(--brown-light)]">
                     No Owner/Partner parties yet. Add one under Parties with role Owner or Partner.
                   </p>
                 )}
                 {counterpartyId && voucherKind === VOUCHER_KIND.PARTY && (
-                  <p className="text-[11px] text-[var(--text-muted)]">
+                  <p className="text-[11px] text-[var(--brown-light)]">
                     {partyPosition?.phone ? `Contact ${partyPosition.phone}. ` : ""}
                     {partyPosition
                       ? `Outstanding ${formatCurrency(partyPosition.net)} (${partyPosition.label}). This is one rupee figure. Cash and bank are not separated.`
@@ -1009,9 +977,9 @@ export function PaymentsClient({
               {/* Amount & Date */}
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="font-semibold text-[var(--text-secondary)]">Amount (INR) *</label>
+                  <label className="font-semibold text-[var(--brown)]">Amount (INR) *</label>
                   <div className="relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-bold text-[#C59A58]">
+                    <span className="absolute left-3 top-1/2 z-10 -translate-y-1/2 text-sm font-bold text-[var(--gs-primary)]">
                       ₹
                     </span>
                     <input
@@ -1020,19 +988,19 @@ export function PaymentsClient({
                       min="1"
                       value={amount}
                       onChange={(e) => setAmount(e.target.value)}
-                      className="w-full pl-8 pr-3 py-2 font-mono font-bold text-sm rounded-xl bg-black/25 border border-[var(--border-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[#C59A58]"
+                      className="input-gold w-full pl-8 font-mono text-sm font-bold"
                       required
                     />
                   </div>
                 </div>
 
                 <div className="space-y-1">
-                  <label className="font-semibold text-[var(--text-secondary)]">Payment Date *</label>
+                  <label className="font-semibold text-[var(--brown)]">Payment Date *</label>
                   <input
                     type="date"
                     value={date}
                     onChange={(e) => setDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-black/25 border border-[var(--border-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[#C59A58]"
+                    className="input-gold w-full text-sm"
                     required
                   />
                 </div>
@@ -1041,11 +1009,11 @@ export function PaymentsClient({
               {/* Payment Mode & Reference */}
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="font-semibold text-[var(--text-secondary)]">Payment Mode *</label>
+                  <label className="font-semibold text-[var(--brown)]">Payment Mode *</label>
                   <select
                     value={paymentMode}
                     onChange={(e) => { setPaymentMode(e.target.value as any); setBankAccountId(""); }}
-                    className="w-full px-3 py-2 rounded-xl bg-black/25 border border-[var(--border-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[#C59A58]"
+                    className="input-gold w-full text-sm"
                   >
                     <option value="CASH">Cash at Counter</option>
                     <option value="BANK_TRANSFER">Bank Transfer (NEFT/RTGS)</option>
@@ -1053,39 +1021,58 @@ export function PaymentsClient({
                     <option value="RTGS_NEFT">RTGS / NEFT</option>
                     <option value="OTHER">Other</option>
                   </select>
-                  {paymentMode === "OTHER" && <p className="text-[10px] text-[var(--text-muted)]">External/unallocated: does not change a bank balance.</p>}
+                  {paymentMode === "OTHER" && <p className="text-[10px] text-[var(--brown-light)]">External/unallocated: does not change a bank balance.</p>}
                 </div>
 
                 <div className="space-y-1">
-                  <label className="font-semibold text-[var(--text-secondary)]">
+                  <label className="font-semibold text-[var(--brown)]">
                     Reference / UTR
                   </label>
                   <input
                     type="text"
                     value={referenceNumber}
                     onChange={(e) => setReferenceNumber(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-black/25 border border-[var(--border-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[#C59A58]"
+                    className="input-gold w-full text-sm"
                   />
                 </div>
               </div>
 
-              {["BANK_TRANSFER", "UPI", "RTGS_NEFT"].includes(paymentMode) && <div className="space-y-1"><label className="font-semibold text-[var(--text-secondary)]">Bank account *</label><select value={bankAccountId} onChange={(e) => setBankAccountId(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-black/25 border border-[var(--border-primary)] text-[var(--text-primary)]"><option value="">-- Select account --</option>{bankAccounts.map((account) => <option key={account.id} value={account.id}>{account.accountName} · {account.bankName} ({account.accountReference})</option>)}</select><p className="text-[10px] text-[var(--text-muted)]">Transfer, UPI and RTGS/NEFT use the selected account.</p></div>}
+              {["BANK_TRANSFER", "UPI", "RTGS_NEFT"].includes(paymentMode) && (
+                <div className="space-y-1">
+                  <label className="font-semibold text-[var(--brown)]">Bank account *</label>
+                  <select
+                    value={bankAccountId}
+                    onChange={(e) => setBankAccountId(e.target.value)}
+                    className="input-gold w-full text-sm"
+                  >
+                    <option value="">-- Select account --</option>
+                    {bankAccounts.map((account) => (
+                      <option key={account.id} value={account.id}>
+                        {account.accountName} · {account.bankName} ({account.accountReference})
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[10px] text-[var(--brown-light)]">
+                    Transfer, UPI and RTGS/NEFT use the selected account.
+                  </p>
+                </div>
+              )}
 
-              {/* Cash Denominations (Requirement 9 & 10) */}
+              {/* Cash Denominations */}
               {paymentMode === "CASH" && (
-                <div className="p-3.5 rounded-xl bg-black/30 border border-white/10 space-y-2">
+                <div className="space-y-2 rounded-xl border border-[var(--gs-border)] bg-[var(--cream)] p-3.5">
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold text-xs text-[#C59A58] flex items-center gap-1.5">
+                    <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--gs-primary)]">
                       <Coins className="w-4 h-4" />
                       Physical Cash Denomination Counter
                     </span>
-                    <span className="text-[11px] font-mono">
+                    <span className="font-mono text-[11px] text-[var(--brown)]">
                       Denom Sum:{" "}
                       <strong
                         className={
                           cashDiff === 0 && calculatedCashTotal > 0
                             ? "text-[var(--gs-primary)]"
-                            : "text-amber-400"
+                            : "text-[var(--brown)]"
                         }
                       >
                         ₹{calculatedCashTotal.toLocaleString("en-IN")}
@@ -1093,7 +1080,7 @@ export function PaymentsClient({
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-4 sm:grid-cols-7 gap-2 pt-1 text-center">
+                  <div className="grid grid-cols-4 gap-2 pt-1 text-center sm:grid-cols-7">
                     {[
                       { note: 500, label: "₹500" },
                       { note: 200, label: "₹200" },
@@ -1104,7 +1091,7 @@ export function PaymentsClient({
                       { note: "coins", label: "Coins ₹" },
                     ].map((item) => (
                       <div key={item.note} className="space-y-1">
-                        <span className="text-[10px] text-[var(--text-muted)] font-mono">{item.label}</span>
+                        <span className="font-mono text-[10px] text-[var(--brown-light)]">{item.label}</span>
                         <input
                           type="number"
                           min="0"
@@ -1115,15 +1102,15 @@ export function PaymentsClient({
                               [item.note]: parseInt(e.target.value) || 0,
                             })
                           }
-                          className="w-full py-1 text-center font-mono font-bold text-xs rounded-lg bg-black/40 border border-white/10 focus:outline-none focus:border-[#C59A58]"
+                          className="input-gold w-full py-1 text-center font-mono text-xs font-bold"
                         />
                       </div>
                     ))}
                   </div>
 
                   {amountNum > 0 && calculatedCashTotal > 0 && cashDiff !== 0 && (
-                    <div className="text-[11px] text-red-400 flex items-center gap-1 pt-1">
-                      <AlertCircle className="w-3.5 h-3.5" />
+                    <div className="flex items-center gap-1 pt-1 text-[11px] text-red-600">
+                      <AlertCircle className="h-3.5 w-3.5" />
                       Difference: ₹{Math.abs(cashDiff).toLocaleString("en-IN")}{" "}
                       {cashDiff > 0 ? "short" : "excess"} of payment amount.
                     </div>
@@ -1133,18 +1120,18 @@ export function PaymentsClient({
 
               {/* Optional Linked Invoice */}
               <div className="space-y-1">
-                <label className="font-semibold text-[var(--text-secondary)]">
+                <label className="font-semibold text-[var(--brown)]">
                   Optional: Link to Invoice ({formType === "PAYMENT_RECEIVED" ? "Sale" : "Purchase"})
                 </label>
                 {voucherKind !== VOUCHER_KIND.PARTY ? (
-                  <p className="text-[11px] text-[var(--text-muted)]">
+                  <p className="text-[11px] text-[var(--brown-light)]">
                     Expense and capital vouchers are not linked to purchase/sale invoices.
                   </p>
                 ) : formType === "PAYMENT_RECEIVED" ? (
                   <select
                     value={linkedSaleId}
                     onChange={(e) => setLinkedSaleId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-black/25 border border-[var(--border-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[#C59A58]"
+                    className="input-gold w-full text-sm"
                   >
                     <option value="">-- None / On Account --</option>
                     {availableSales.map((s) => (
@@ -1157,7 +1144,7 @@ export function PaymentsClient({
                   <select
                     value={linkedPurchaseId}
                     onChange={(e) => setLinkedPurchaseId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-black/25 border border-[var(--border-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[#C59A58]"
+                    className="input-gold w-full text-sm"
                   >
                     <option value="">-- None / On Account --</option>
                     {availablePurchases.map((p) => (
@@ -1171,37 +1158,37 @@ export function PaymentsClient({
 
               {/* Notes */}
               <div className="space-y-1">
-                <label className="font-semibold text-[var(--text-secondary)]">Remarks / Notes</label>
+                <label className="font-semibold text-[var(--brown)]">Remarks / Notes</label>
                 <textarea
                   rows={2}
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-black/25 border border-[var(--border-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[#C59A58]"
+                  className="input-gold w-full text-sm"
                 />
               </div>
 
               {/* Submit Buttons */}
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-[var(--border-primary)]">
+              <div className="flex items-center justify-end gap-3 border-t border-[var(--gs-border)] pt-3">
                 <button
                   type="button"
                   onClick={() => setShowCreateModal(false)}
-                  className="px-4 py-2 rounded-xl border border-[var(--border-primary)] text-[var(--text-secondary)] hover:text-white"
+                  className="rounded-xl border border-[var(--gs-border)] bg-[var(--cream)] px-4 py-2 font-semibold text-[var(--brown)] hover:bg-[var(--cream-dark)]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isPending}
-                  className={`px-5 py-2 rounded-xl text-white font-bold flex items-center gap-2 cursor-pointer ${
+                  className={`flex cursor-pointer items-center gap-2 rounded-xl px-5 py-2 font-bold text-white ${
                     formType === "PAYMENT_RECEIVED"
                       ? "btn-gold"
                       : "bg-[var(--brown)] hover:opacity-90"
                   }`}
                 >
                   {isPending ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
-                    <CheckCircle2 className="w-4 h-4" />
+                    <CheckCircle2 className="h-4 w-4" />
                   )}
                   <span>Post Payment</span>
                 </button>
@@ -1214,114 +1201,112 @@ export function PaymentsClient({
       {/* ==================== PARTY OUTSTANDING / LEDGER MODAL ==================== */}
       {(partyLedger || loadingLedger) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fadeIn">
-          <div className="bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-5">
-            <div className="flex items-center justify-between pb-3 border-b border-[var(--border-primary)]">
+          <div className="max-h-[90vh] w-full max-w-2xl space-y-5 overflow-y-auto rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)] p-6">
+            <div className="flex items-center justify-between border-b border-[var(--gs-border)] pb-3">
               <div>
-                <h3 className="font-bold text-base text-[var(--text-primary)] flex items-center gap-2">
-                  <Building className="w-4 h-4 text-[#C59A58]" />
+                <h3 className="flex items-center gap-2 text-base font-bold text-[var(--brown)]">
+                  <Building className="h-4 w-4 text-[var(--gs-primary)]" />
                   <span>Party Outstanding & Ledger Statement</span>
                 </h3>
                 {partyLedger && (
-                  <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                  <p className="mt-0.5 text-xs text-[var(--brown-light)]">
                     {partyLedger.counterparty.name} [{partyLedger.counterparty.type}]
                   </p>
                 )}
               </div>
               <button
                 onClick={() => setPartyLedger(null)}
-                className="text-[var(--text-muted)] hover:text-white"
+                className="text-[var(--brown-light)] hover:text-[var(--brown)]"
               >
-                <X className="w-5 h-5" />
+                <X className="h-5 w-5" />
               </button>
             </div>
 
             {loadingLedger ? (
-              <div className="py-12 flex items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
-                <Loader2 className="w-5 h-5 animate-spin text-[#C59A58]" />
+              <div className="flex items-center justify-center gap-2 py-12 text-xs text-[var(--brown-light)]">
+                <Loader2 className="h-5 w-5 animate-spin text-[var(--gs-primary)]" />
                 <span>Computing live outstanding balance...</span>
               </div>
             ) : partyLedger ? (
               <div className="space-y-5 text-xs">
-                {/* Summary Scorecard */}
                 <div className="grid grid-cols-3 gap-3">
-                  <div className="p-3.5 rounded-xl bg-white/5 border border-white/10">
-                    <div className="text-[10px] text-[var(--text-muted)] uppercase tracking-wider">
+                  <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--cream)] p-3.5">
+                    <div className="text-[10px] uppercase tracking-wider text-[var(--brown-light)]">
                       Total Purchases
                     </div>
-                    <div className="text-base font-bold font-mono text-amber-400 mt-0.5">
+                    <div className="mt-0.5 font-mono text-base font-bold text-[var(--brown)]">
                       {formatCurrency(partyLedger.totalPurchasesAmount.toString())}
                     </div>
-                    <div className="text-[10px] text-[var(--text-muted)] mt-1">
+                    <div className="mt-1 text-[10px] text-[var(--brown-light)]">
                       Paid: {formatCurrency(partyLedger.totalPaymentsMade.toString())}
                     </div>
                   </div>
 
-                  <div className="p-3.5 rounded-xl bg-white/5 border border-white/10">
-                    <div className="text-[10px] text-[var(--text-muted)] uppercase tracking-wider">
+                  <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--cream)] p-3.5">
+                    <div className="text-[10px] uppercase tracking-wider text-[var(--brown-light)]">
                       Total Sales
                     </div>
-                    <div className="text-base font-bold font-mono text-[var(--gs-primary)] mt-0.5">
+                    <div className="mt-0.5 font-mono text-base font-bold text-[var(--gs-primary)]">
                       {formatCurrency(partyLedger.totalSalesAmount.toString())}
                     </div>
-                    <div className="text-[10px] text-[var(--text-muted)] mt-1">
+                    <div className="mt-1 text-[10px] text-[var(--brown-light)]">
                       Received: {formatCurrency(partyLedger.totalPaymentsReceived.toString())}
                     </div>
                   </div>
 
-                  <div className="p-3.5 rounded-xl bg-[#C59A58]/10 border border-[#C59A58]/30">
-                    <div className="text-[10px] text-[#E4BE85] uppercase tracking-wider font-semibold">
+                  <div className="rounded-xl border border-[var(--gs-primary)]/30 bg-[var(--gs-primary)]/10 p-3.5">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--brown)]">
                       Net Outstanding
                     </div>
-                    <div className="text-base font-bold font-mono text-[#E4BE85] mt-0.5">
+                    <div className="mt-0.5 font-mono text-base font-bold text-[var(--brown)]">
                       {formatCurrency(partyLedger.netOutstanding.toString())}
                     </div>
-                    <div className="text-[10px] text-[#A69A8E] mt-1">
+                    <div className="mt-1 text-[10px] text-[var(--brown-light)]">
                       {partyLedger.netOutstanding >= 0 ? "Receivable from Party" : "Payable to Party"}
                     </div>
                   </div>
                 </div>
 
-                {/* Chronological Ledger Table */}
                 <div className="space-y-2">
-                  <h4 className="font-bold text-xs text-[var(--text-primary)]">
+                  <h4 className="text-xs font-bold text-[var(--brown)]">
                     Transaction History & Payments
                   </h4>
-                  <div className="rounded-xl border border-[var(--border-primary)] overflow-hidden">
+                  <div className="overflow-hidden rounded-xl border border-[var(--gs-border)]">
                     <table className="w-full text-left text-xs">
-                      <thead className="bg-white/5 text-[var(--text-muted)] text-[10px] uppercase">
+                      <thead className="bg-[var(--cream-dark)] text-[10px] uppercase text-[var(--brown)]">
                         <tr>
-                          <th className="py-2.5 px-3">Date</th>
-                          <th className="py-2.5 px-3">Type</th>
-                          <th className="py-2.5 px-3">Reference</th>
-                          <th className="py-2.5 px-3 text-right">Amount</th>
+                          <th className="px-3 py-2.5">Date</th>
+                          <th className="px-3 py-2.5">Type</th>
+                          <th className="px-3 py-2.5">Reference</th>
+                          <th className="px-3 py-2.5 text-right">Amount</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[var(--border-primary)]">
+                      <tbody className="divide-y divide-[var(--gs-border)]">
                         {partyLedger.recentTransactions.length === 0 ? (
                           <tr>
-                            <td colSpan={4} className="py-6 text-center text-[var(--text-muted)]">
+                            <td colSpan={4} className="py-6 text-center text-[var(--brown-light)]">
                               No history recorded yet for this party.
                             </td>
                           </tr>
                         ) : (
                           partyLedger.recentTransactions.map((tx: any, idx: number) => (
-                            <tr key={`${tx.id}-${idx}`} className="hover:bg-white/2">
-                              <td className="py-2 px-3 text-[var(--text-muted)] font-mono">
+                            <tr key={`${tx.id}-${idx}`} className="hover:bg-[var(--cream)]/60">
+                              <td className="px-3 py-2 font-mono text-[var(--brown-light)]">
                                 {formatDate(tx.date)}
                               </td>
-                              <td className="py-2 px-3">
+                              <td className="px-3 py-2">
                                 <span
-                                  className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                                  className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
                                     tx.type === "SALE" || tx.type === "PAYMENT_RECEIVED"
-                                      ? "bg-[var(--gs-primary)]/10 text-[var(--gs-primary)]"
-                                      : "bg-amber-500/10 text-amber-400"
+                                      ? "bg-[var(--gs-primary)]/10 text-[var(--brown)]"
+                                      : "bg-[var(--cream-dark)] text-[var(--brown)]"
                                   }`}
                                 >
                                   {tx.type}
                                 </span>
                               </td>
-                              <td className="py-2 px-3 font-mono text-[#C59A58]">{tx.reference}</td>
-                              <td className="py-2 px-3 text-right font-mono font-semibold">
+                              <td className="px-3 py-2 font-mono text-[var(--gs-primary)]">{tx.reference}</td>
+                              <td className="px-3 py-2 text-right font-mono font-semibold text-[var(--brown)]">
                                 {formatCurrency(tx.amount.toString())}
                               </td>
                             </tr>
@@ -1340,38 +1325,38 @@ export function PaymentsClient({
       {/* ==================== CANCELLATION / REVERSAL MODAL ==================== */}
       {cancelModalItem && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fadeIn">
-          <div className="bg-[var(--bg-card)] border border-red-500/30 rounded-2xl w-full max-w-md p-6 space-y-4">
-            <div className="flex items-center gap-2 text-red-400">
-              <RotateCcw className="w-5 h-5" />
-              <h3 className="font-bold text-base">Reverse Payment Transaction</h3>
+          <div className="w-full max-w-md space-y-4 rounded-2xl border border-red-500/30 bg-[var(--bg-card)] p-6">
+            <div className="flex items-center gap-2 text-red-600">
+              <RotateCcw className="h-5 w-5" />
+              <h3 className="text-base font-bold text-[var(--brown)]">Reverse Payment Transaction</h3>
             </div>
 
-            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-              <strong>Non-Destructive Audit Rule:</strong> Reversing payment{" "}
-              <strong className="font-mono text-white">{cancelModalItem.paymentNumber}</strong> (₹
+            <p className="text-xs leading-relaxed text-[var(--brown-light)]">
+              <strong className="text-[var(--brown)]">Non-Destructive Audit Rule:</strong> Reversing payment{" "}
+              <strong className="font-mono text-[var(--brown)]">{cancelModalItem.paymentNumber}</strong> (₹
               {parseFloat(cancelModalItem.amount).toLocaleString("en-IN")}) will restore the
-              party's outstanding balance. The record will remain permanently preserved as{" "}
-              <strong className="text-red-400">CANCELLED</strong>.
+              party&apos;s outstanding balance. The record will remain permanently preserved as{" "}
+              <strong className="text-red-600">CANCELLED</strong>.
             </p>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-[var(--text-secondary)]">
+              <label className="text-xs font-semibold text-[var(--brown)]">
                 Reason for Reversal *
               </label>
               <input
                 type="text"
                 value={cancelReason}
                 onChange={(e) => setCancelReason(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-black/25 border border-[var(--border-primary)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-red-500"
+                className="input-gold w-full text-xs"
                 required
               />
             </div>
 
-            <div className="flex items-center justify-end gap-3 pt-2 border-t border-[var(--border-primary)]">
+            <div className="flex items-center justify-end gap-3 border-t border-[var(--gs-border)] pt-2">
               <button
                 type="button"
                 onClick={() => setCancelModalItem(null)}
-                className="px-3.5 py-1.5 rounded-xl border border-[var(--border-primary)] text-xs text-[var(--text-secondary)] hover:text-white"
+                className="rounded-xl border border-[var(--gs-border)] bg-[var(--cream)] px-3.5 py-1.5 text-xs font-semibold text-[var(--brown)] hover:bg-[var(--cream-dark)]"
               >
                 Back
               </button>
