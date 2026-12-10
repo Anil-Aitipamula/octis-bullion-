@@ -8,6 +8,7 @@ import {
 } from "@/backend/services/purchase-service";
 import { attachSalePaymentSummaries, listSales } from "@/backend/services/sale-service";
 import { requireUser } from "@/backend/auth/session";
+import { ensurePaymentSchema } from "@/backend/db/ensure-payment";
 import { ensurePurchaseSchema } from "@/backend/db/ensure-purchase";
 import { ensureSaleItemSchema } from "@/backend/db/ensure-sale-item";
 import { PaymentsClient } from "./payments-client";
@@ -34,7 +35,7 @@ export default async function PaymentsPage({
   const query = await searchParams;
 
   // Hosted Postgres may lag migrations; ensure item/denomination columns before listSales/listPurchases.
-  await Promise.all([ensureSaleItemSchema(), ensurePurchaseSchema()]);
+  await Promise.all([ensureSaleItemSchema(), ensurePurchaseSchema(), ensurePaymentSchema()]);
 
   const [{ payments }, counterparties, purchases, sales, bankAccounts] = await Promise.all([
     getPaymentsList(),

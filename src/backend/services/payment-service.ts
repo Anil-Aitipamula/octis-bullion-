@@ -481,6 +481,7 @@ export async function cancelPayment(
  * List payment records with filters
  */
 export async function getPaymentsList(filters: PaymentFilterInput = {}) {
+  await ensurePaymentSchema();
   const where: any = {};
 
   if (filters.counterpartyId) {
@@ -552,6 +553,7 @@ export async function getPaymentsList(filters: PaymentFilterInput = {}) {
  * Calculates live party outstanding balance and chronological ledger
  */
 export async function getPartyOutstanding(counterpartyId: string): Promise<PartyOutstandingSummary> {
+  await ensurePaymentSchema();
   const counterparty = await Counterparty.findByPk(counterpartyId);
   if (!counterparty) {
     throw new Error("Counterparty not found");
