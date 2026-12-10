@@ -9,15 +9,99 @@ const MOVEMENT_ENUM = `
   'REFINE_OUT','REFINE_OUT_CANCEL','REFINE_IN','REFINE_IN_CANCEL'
 `;
 
+async function columnExists(table: string, column: string): Promise<boolean> {
+  const postgres = sequelize.getDialect() === "postgres";
+  const result = await sequelize.query(
+    postgres
+      ? `SELECT 1 AS ok FROM information_schema.columns
+         WHERE table_schema = current_schema()
+           AND table_name = :table
+           AND column_name = :column`
+      : `SELECT 1 AS ok FROM information_schema.columns
+         WHERE table_schema = DATABASE()
+           AND table_name = :table
+           AND column_name = :column`,
+    { replacements: { table, column } },
+  );
+  const rows = Array.isArray(result) ? result[0] : result;
+  return Array.isArray(rows) && rows.length > 0;
+}
+
+/** Ensure exchange_entry GST / settlement columns exist (MySQL + Postgres). */
+async function ensureExchangeEntryColumns() {
+  const postgres = sequelize.getDialect() === "postgres";
+  const columns: Array<{ name: string; mysql: string; postgres: string }> = [
+    { name: "targetFineWeight", mysql: "DECIMAL(14,4) NULL", postgres: "numeric(14,4)" },
+    { name: "paymentMode", mysql: "VARCHAR(32) NULL DEFAULT 'CASH'", postgres: "varchar(32) DEFAULT 'CASH'" },
+    { name: "bankAccountId", mysql: "VARCHAR(191) NULL", postgres: "varchar(191)" },
+    { name: "gstPct", mysql: "DECIMAL(5,2) NULL", postgres: "numeric(5,2)" },
+    { name: "gstAmount", mysql: "DECIMAL(16,2) NULL", postgres: "numeric(16,2)" },
+  ];
+
+  for (const column of columns) {
+    if (await columnExists("exchange_entry", column.name)) continue;
+    try {
+      if (postgres) {
+        await sequelize.query(
+          `ALTER TABLE exchange_entry ADD COLUMN "${column.name}" ${column.postgres}`,
+        );
+      } else {
+        await sequelize.query(
+          `ALTER TABLE exchange_entry ADD COLUMN ${column.name} ${column.mysql}`,
+        );
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      if (!/duplicate column|already exists/i.test(message)) throw error;
+    }
+  }
+}
+
+/** Ensure exchange_item commercial columns exist (MySQL + Postgres). */
+async function ensureExchangeItemColumns() {
+  const postgres = sequelize.getDialect() === "postgres";
+  const columns: Array<{ name: string; mysql: string; postgres: string }> = [
+    { name: "metalId", mysql: "VARCHAR(191) NULL", postgres: "varchar(191)" },
+    { name: "purityId", mysql: "VARCHAR(191) NULL", postgres: "varchar(191)" },
+    { name: "applicableRate", mysql: "DECIMAL(12,4) NULL", postgres: "numeric(12,4)" },
+    { name: "metalValue", mysql: "DECIMAL(16,2) NULL", postgres: "numeric(16,2)" },
+    { name: "makingCharges", mysql: "DECIMAL(16,2) NULL", postgres: "numeric(16,2)" },
+    { name: "wastage", mysql: "DECIMAL(12,4) NULL", postgres: "numeric(12,4)" },
+    { name: "additionalCharges", mysql: "DECIMAL(16,2) NULL", postgres: "numeric(16,2)" },
+  ];
+
+  for (const column of columns) {
+    if (await columnExists("exchange_item", column.name)) continue;
+    try {
+      if (postgres) {
+        await sequelize.query(
+          `ALTER TABLE exchange_item ADD COLUMN "${column.name}" ${column.postgres}`,
+        );
+      } else {
+        await sequelize.query(
+          `ALTER TABLE exchange_item ADD COLUMN ${column.name} ${column.mysql}`,
+        );
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      if (!/duplicate column|already exists/i.test(message)) throw error;
+    }
+  }
+}
+
 /** Creates the exchange tables and the stock columns they post into. Existing purchase and sale rows are not changed. */
 export function ensureExchangeSchema() {
   if (!exchangeSchemaReady) {
-    if (sequelize.getDialect() === "postgres") {
-      // Schema comes from supabase/migrations — skip request-time asserts on Vercel.
-      exchangeSchemaReady = Promise.resolve();
-      return exchangeSchemaReady;
-    }
     exchangeSchemaReady = (async () => {
+      const postgres = sequelize.getDialect() === "postgres";
+
+      if (postgres) {
+        // Hosted Postgres may lag migrations; add missing columns at request time.
+        await ensureExchangeEntryColumns();
+        await ensureExchangeItemColumns();
+        return;
+      }
+
       await sequelize.query(`
         CREATE TABLE IF NOT EXISTS exchange_entry (
           id VARCHAR(191) NOT NULL,
@@ -77,47 +161,10 @@ export function ensureExchangeSchema() {
           CONSTRAINT exchange_item_entry_fk FOREIGN KEY (exchangeId) REFERENCES exchange_entry (id) ON DELETE CASCADE
         )
       `);
-      for (const [column, definition] of [
-        ["metalId", "VARCHAR(191) NULL"],
-        ["purityId", "VARCHAR(191) NULL"],
-        ["applicableRate", "DECIMAL(12,4) NULL"],
-        ["metalValue", "DECIMAL(16,2) NULL"],
-        ["makingCharges", "DECIMAL(16,2) NULL"],
-        ["wastage", "DECIMAL(12,4) NULL"],
-        ["additionalCharges", "DECIMAL(16,2) NULL"],
-      ]) {
-        const [rows] = await sequelize.query(
-          `SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'exchange_item' AND COLUMN_NAME = '${column}'`
-        );
-        if (Number((rows as { n: number }[])[0]?.n || 0) === 0) {
-          await sequelize.query(`ALTER TABLE exchange_item ADD COLUMN ${column} ${definition}`);
-        }
-      }
 
-      {
-        const [rows] = await sequelize.query(
-          `SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'exchange_entry' AND COLUMN_NAME = 'targetFineWeight'`
-        );
-        if (Number((rows as { n: number }[])[0]?.n || 0) === 0) {
-          await sequelize.query(
-            `ALTER TABLE exchange_entry ADD COLUMN targetFineWeight DECIMAL(14,4) NULL`
-          );
-        }
-      }
+      await ensureExchangeItemColumns();
+      await ensureExchangeEntryColumns();
 
-      for (const [column, definition] of [
-        ["paymentMode", "VARCHAR(32) NULL DEFAULT 'CASH'"],
-        ["bankAccountId", "VARCHAR(191) NULL"],
-        ["gstPct", "DECIMAL(5,2) NULL"],
-        ["gstAmount", "DECIMAL(16,2) NULL"],
-      ] as const) {
-        const [rows] = await sequelize.query(
-          `SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'exchange_entry' AND COLUMN_NAME = '${column}'`
-        );
-        if (Number((rows as { n: number }[])[0]?.n || 0) === 0) {
-          await sequelize.query(`ALTER TABLE exchange_entry ADD COLUMN ${column} ${definition}`);
-        }
-      }
       // Allow OTHER (cash+bank split) on older ENUM columns.
       {
         const [rows] = await sequelize.query(
@@ -137,28 +184,20 @@ export function ensureExchangeSchema() {
          FROM information_schema.COLUMNS
          WHERE TABLE_SCHEMA = DATABASE()
            AND TABLE_NAME = 'stock_movement'
-           AND COLUMN_NAME = 'movementType'`
+           AND COLUMN_NAME = 'movementType'`,
       );
       const columnType = String((typeRows as { columnType: string }[])[0]?.columnType || "");
       if (!columnType.includes("EXCHANGE_RECEIPT")) {
         await sequelize.query(
-          `ALTER TABLE stock_movement MODIFY movementType ENUM(${MOVEMENT_ENUM}) NOT NULL`
+          `ALTER TABLE stock_movement MODIFY movementType ENUM(${MOVEMENT_ENUM}) NOT NULL`,
         );
       }
 
-      const [idRows] = await sequelize.query(
-        `SELECT COUNT(*) AS n
-         FROM information_schema.COLUMNS
-         WHERE TABLE_SCHEMA = DATABASE()
-           AND TABLE_NAME = 'stock_movement'
-           AND COLUMN_NAME = 'exchangeId'`
-      );
-      const exists = Number((idRows as { n: number }[])[0]?.n || 0) > 0;
-      if (!exists) {
+      if (!(await columnExists("stock_movement", "exchangeId"))) {
         await sequelize.query(
           `ALTER TABLE stock_movement
              ADD COLUMN exchangeId VARCHAR(191) NULL,
-             ADD KEY stock_movement_exchange (exchangeId)`
+             ADD KEY stock_movement_exchange (exchangeId)`,
         );
       }
     })().catch((error) => {
