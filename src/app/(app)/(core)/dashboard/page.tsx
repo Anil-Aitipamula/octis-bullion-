@@ -4,6 +4,7 @@ import { DateFilterBar } from "@/frontend/components/ui/date-filter-bar";
 import { requireUser } from "@/backend/auth/session";
 import { Counterparty } from "@/backend/db";
 import { ensurePurchaseSchema } from "@/backend/db/ensure-purchase";
+import { ensurePaymentSchema } from "@/backend/db/ensure-payment";
 import { getDashboardSnapshot } from "@/backend/services/dashboard-service";
 import { serializeForClient } from "@/shared/utils/serialize";
 import { DashboardView } from "./dashboard-view";
@@ -16,7 +17,7 @@ interface PageProps {
 
 export default async function DashboardPage(props: PageProps) {
   await requireUser();
-  await ensurePurchaseSchema();
+  await Promise.all([ensurePurchaseSchema(), ensurePaymentSchema()]);
   const searchParams = await props.searchParams;
   const [snapshot, parties] = await Promise.all([
     getDashboardSnapshot({

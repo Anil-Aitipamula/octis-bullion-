@@ -11,6 +11,7 @@ import {
   StockMovement,
 } from "@/backend/db";
 import { BANK_LEDGER_UNASSIGNED } from "@/shared/domain/ledger-constants";
+import { ensurePaymentSchema } from "@/backend/db/ensure-payment";
 import { getCashLedgerOpening } from "./ledger-opening-service";
 
 export { BANK_LEDGER_UNASSIGNED };
@@ -125,6 +126,7 @@ function signedCash(payment: { type: string; amount: string | number; status: st
 
 /** Cash Flow Ledger — posted cash payments with running balance (Gold Shop style). */
 export async function getCashLedgerReport(filters: LedgerDateFilter = {}) {
+  await ensurePaymentSchema();
   const where: Record<string, unknown> = { paymentMode: "CASH" };
   if (filters.dateFrom || filters.dateTo) {
     where.date = {
@@ -245,6 +247,7 @@ function bankShortLabel(account: { bankName: string; accountName: string }) {
 
 /** Bank Transaction Ledger — multi-bank, linked to BankLedger + Payment. */
 export async function getBankLedgerReport(filters: BankLedgerFilter = {}) {
+  await ensurePaymentSchema();
   const accounts = await BankAccount.findAll({
     order: [
       ["bankName", "ASC"],
