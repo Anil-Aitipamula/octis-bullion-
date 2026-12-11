@@ -391,8 +391,14 @@ async function writeExchangeStockMovements(
   const receiptBuckets = new Map<string, Decimal>();
   for (const item of items) {
     const fine = postedFineWeight(item);
-    const metalId = item.metalId || entry.metalId;
-    const purityId = item.purityId || entry.purityId;
+    // Exchange Ex.fine is issued from the header stock purity. Incoming assay lines
+    // always cover that same vault bucket (touch % is assay only, not a stock bucket).
+    const metalId =
+      entry.mode === "EXCHANGE" ? entry.metalId : item.metalId || entry.metalId;
+    const purityId =
+      entry.mode === "EXCHANGE"
+        ? entry.purityId
+        : item.purityId || entry.purityId;
     if (!purityId) {
       throw new Error(
         "Select a purity for every item before posting. Stock is kept by metal and purity.",
@@ -428,6 +434,7 @@ async function writeExchangeStockMovements(
     issueBuckets.set(key, (issueBuckets.get(key) || new Decimal(0)).plus(targetFine));
   }
 
+  // Vault only needs the shortfall: Ex.fine issued − incoming item fine (same stock bucket).
   for (const [key, required] of issueBuckets) {
     const [metalId, purityId] = key.split(":");
     const incoming = receiptBuckets.get(key) || new Decimal(0);
@@ -440,8 +447,12 @@ async function writeExchangeStockMovements(
   if (entry.mode === "PURCHASE" || entry.mode === "EXCHANGE") {
     for (const item of items) {
       const fine = postedFineWeight(item);
-      const metalId = item.metalId || entry.metalId;
-      const purityId = item.purityId || entry.purityId!;
+      const metalId =
+        entry.mode === "EXCHANGE" ? entry.metalId : item.metalId || entry.metalId;
+      const purityId =
+        entry.mode === "EXCHANGE"
+          ? entry.purityId!
+          : item.purityId || entry.purityId!;
       await StockMovement.create(
         {
           metalId,

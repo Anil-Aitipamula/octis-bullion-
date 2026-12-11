@@ -794,10 +794,15 @@ export function ExchangesClient({
       items: rows.map((row, index) => {
         const rowMetalId = row.metalId || metalId;
         const rowMetal = metals.find((option) => option.id === rowMetalId);
+        // Exchange posts Ex.fine from header stock purity; keep line stock purity aligned.
         const rowPurityId =
-          row.purityId ||
-          resolvedPurityId ||
-          defaultPurityId(rowMetal?.purities || [], rowMetal?.code);
+          mode === "EXCHANGE"
+            ? resolvedPurityId ||
+              row.purityId ||
+              defaultPurityId(rowMetal?.purities || [], rowMetal?.code)
+            : row.purityId ||
+              resolvedPurityId ||
+              defaultPurityId(rowMetal?.purities || [], rowMetal?.code);
         return {
           itemCode: row.itemCode,
           itemName: row.itemName,
