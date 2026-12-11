@@ -16,9 +16,11 @@ import {
   Printer,
   Send,
   Ban,
+  Loader2,
 } from "lucide-react";
 import { formatCurrency, formatGrams, formatDate } from "@/shared/utils/helpers";
 import { getPartyDualBalanceAction } from "@/backend/actions/settlement-actions";
+import { getAvailableStockAction } from "@/backend/actions/stock-actions";
 import {
   saveExchangeAction,
   postExchangeAction,
@@ -351,6 +353,8 @@ export function ExchangesClient({
     cashLabel: "Receivable" | "Settled";
     bankLabel: "Payable" | "Settled";
   } | null>(null);
+  const [availableStockGrams, setAvailableStockGrams] = useState("0.0000");
+  const [checkingStock, setCheckingStock] = useState(false);
   const [cancelId, setCancelId] = useState("");
   const [cancelReason, setCancelReason] = useState("");
   const [search, setSearch] = useState("");
@@ -359,17 +363,37 @@ export function ExchangesClient({
 
   const metal = metals.find((row) => row.id === metalId);
   const [purities, setPurities] = useState<PurityRow[]>(() => metal?.purities || []);
+  const selectedPurity = purities.find((row) => row.id === purityId);
 
   useEffect(() => {
     const next = metal?.purities || [];
     setPurities(next);
-    // Header purity is hidden; keep the metal default so stock can still post by bucket.
+    // Keep a valid purity so Ex. fine / Sell posts against the same Stock Master bucket.
     setPurityId((prev) =>
       !prev || next.some((p) => p.id === prev)
         ? prev || defaultPurityId(next, metal?.code)
         : defaultPurityId(next, metal?.code),
     );
   }, [metalId, metal]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!metalId || !purityId) {
+      setAvailableStockGrams("0.0000");
+      return;
+    }
+    setCheckingStock(true);
+    void getAvailableStockAction(metalId, purityId).then((res) => {
+      if (cancelled) return;
+      setAvailableStockGrams(
+        res.success && res.availableGrams ? res.availableGrams : "0.0000",
+      );
+      setCheckingStock(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [metalId, purityId, open]);
 
   const isAdmin = role === "ADMIN";
   /** Cancelled always locked. Posted metal/items editable for admin (stock reverse→repost). */
@@ -1009,7 +1033,16 @@ export function ExchangesClient({
             </div>
           </header>
 
-          <div className="grid flex-shrink-0 grid-cols-2 gap-2 border-b border-[var(--gs-border)] bg-white/70 px-4 py-2.5 sm:grid-cols-4">
+          <div className="grid flex-shrink-0 grid-cols-2 gap-2 border-b border-[var(--gs-border)] bg-white/70 px-4 py-2.5 sm:grid-cols-5">
+            <Balance
+              label="Shop stock"
+              value={checkingStock ? "…" : formatGrams(availableStockGrams)}
+              sub={
+                selectedPurity
+                  ? `${metal?.name || "Metal"} · ${selectedPurity.label}`
+                  : "Vault (Stock Master)"
+              }
+            />
             <Balance
               label="Gold"
               value={position ? formatGrams(position.gold) : "—"}
@@ -1059,6 +1092,38 @@ export function ExchangesClient({
                       {option.name}
                     </button>
                   ))}
+                  <label className="ml-auto flex min-w-[9rem] flex-col gap-0.5">
+                    <span className="text-[9px] font-bold uppercase text-[var(--brown-light)]">
+                      Stock purity
+                    </span>
+                    <select
+                      disabled={locked}
+                      value={purityId}
+                      onChange={(event) => setPurityId(event.target.value)}
+                      className={`${fieldSm} min-w-[9rem]`}
+                    >
+                      {purities.map((row) => (
+                        <option key={row.id} value={row.id}>
+                          {row.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <div className="flex items-center justify-between rounded-lg border border-[var(--gs-border)] bg-white/80 px-2.5 py-1.5">
+                  <div className="flex items-center gap-1.5 text-[11px]">
+                    <Scale className="h-3.5 w-3.5 text-[var(--gs-primary)]" />
+                    <span className="font-semibold text-[var(--brown)]">
+                      Shop vault · {metal?.name || "Metal"} {selectedPurity?.label || ""}
+                    </span>
+                  </div>
+                  <div className="font-mono text-[11px] font-bold text-[var(--brown)]">
+                    {checkingStock ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--gs-primary)]" />
+                    ) : (
+                      formatGrams(availableStockGrams)
+                    )}
+                  </div>
                 </div>
                 <PartyCustomerSelectRow
                   customers={customers}

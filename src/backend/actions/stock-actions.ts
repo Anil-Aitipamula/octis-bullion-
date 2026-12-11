@@ -29,6 +29,9 @@ export async function setOpeningStockAction(formData: unknown) {
     });
 
     revalidatePath("/stock");
+    revalidatePath("/stock-inventory");
+    revalidatePath("/exchanges");
+    revalidatePath("/sales");
     revalidatePath("/transactions");
     revalidatePath("/dashboard");
     return { success: true, data: serializeForClient(opening) };
