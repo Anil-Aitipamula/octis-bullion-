@@ -39,6 +39,7 @@ export const SaleItemSchema = z.object({
   weightGrams: positiveDecimalString("Weight"),
   ratePerGram: z.string().optional(),
   makingCharge: optionalMaking,
+  wastage: optionalNonNegative("Wastage"),
   bookingRatePerGram: z.string().optional(),
   origin: z.string().max(191).optional(),
   discountAmount: optionalNonNegative("Discount"),
@@ -76,6 +77,8 @@ export const CreateSaleSchema = z
     bankAmount: z.string().optional(),
     creditUsed: optionalNonNegative("Credit amount"),
     creditBook: z.enum(["CUSTOMER", "VENDOR"]).optional(),
+    writeOffAmount: optionalNonNegative("Write-off amount"),
+    waiveExcess: z.boolean().optional(),
     bankAccountId: z.string().optional(),
   })
   .superRefine((data, ctx) => {
@@ -156,6 +159,7 @@ export const UpdateSaleSchema = z.object({
   rateType: z.enum(["FIXED", "UNFIXED"]).optional(),
   ratePerGram: z.string().optional(),
   makingCharge: z.string().optional().nullable(),
+  wastage: z.string().optional().nullable(),
   gstPct: z.string().optional().nullable(),
   gstAmount: z.string().optional().nullable(),
   paymentMode: z
@@ -170,6 +174,8 @@ export const UpdateSaleSchema = z.object({
   bankAmount: z.string().optional(),
   creditUsed: optionalNonNegative("Credit amount"),
   creditBook: z.enum(["CUSTOMER", "VENDOR"]).optional(),
+  writeOffAmount: optionalNonNegative("Write-off amount"),
+  waiveExcess: z.boolean().optional(),
   bankAccountId: z.string().optional(),
   fulfillmentKey: z
     .enum([

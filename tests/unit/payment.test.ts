@@ -4,6 +4,8 @@ import Decimal from "decimal.js";
 import {
   sequelize,
   AuditLog,
+  BankAccount,
+  BankLedger,
   Counterparty,
   Payment,
   Purchase,
@@ -14,6 +16,7 @@ import {
 } from "../../src/backend/db";
 import {
   createPayment,
+  editPayment,
   cancelPayment,
   getPartyOutstanding,
   calculateCashDenominationsTotal,
@@ -21,6 +24,7 @@ import {
 import * as partyCreditSchema from "../../src/backend/db/ensure-party-credit";
 import { getCashLedgerReport } from "../../src/backend/services/ledger-report-service";
 import { CreatePaymentSchema } from "../../src/backend/validations/payment";
+import { saveBankAccount } from "../../src/backend/services/bank-account-service";
 
 describe("Bullion — Payment & Party Outstanding Engine (P0)", () => {
   let testUser: User;
@@ -29,6 +33,8 @@ describe("Bullion — Payment & Party Outstanding Engine (P0)", () => {
   let goldMetal: Metal;
   let gold24k: Purity;
   let expensePaymentId: string | undefined;
+  let editBankId: string | undefined;
+  const correctedPaymentIds: string[] = [];
 
   beforeAll(async () => {
     await sequelize.authenticate();
@@ -77,8 +83,13 @@ describe("Bullion — Payment & Party Outstanding Engine (P0)", () => {
       await AuditLog.destroy({ where: { entityId: expensePaymentId } });
       await Payment.destroy({ where: { id: expensePaymentId } });
     }
+    if (editBankId) {
+      await BankLedger.destroy({ where: { bankAccountId: editBankId } });
+    }
+    await AuditLog.destroy({ where: { entityId: correctedPaymentIds } });
     // Clean test records
     await Payment.destroy({ where: { counterpartyId: [supplier.id, customer.id] } });
+    if (editBankId) await BankAccount.destroy({ where: { id: editBankId } });
     await Purchase.destroy({ where: { counterpartyId: supplier.id } });
     await Sale.destroy({ where: { counterpartyId: customer.id } });
     await Counterparty.destroy({ where: { id: [supplier.id, customer.id] } });
@@ -104,6 +115,15 @@ describe("Bullion — Payment & Party Outstanding Engine (P0)", () => {
       expect(expense.status).toBe("POSTED");
       expect(expense.counterpartyId).toBeNull();
       expect(expense.expenseSubcategory).toBe("glass film");
+      expect(ensureCredit).not.toHaveBeenCalled();
+
+      const edited = await editPayment(testUser.id, "ADMIN", expense.id, expense.updatedAt, "Improve expense details", {
+        ...input, expenseSubcategory: "Window glass film", notes: "Front counter",
+      });
+      expect(edited).toEqual({ paymentNumber: expense.paymentNumber, replaced: false });
+      await expense.reload();
+      expect(expense.expenseSubcategory).toBe("Window glass film");
+      expect(expense.notes).toBe("Front counter");
       expect(ensureCredit).not.toHaveBeenCalled();
 
       const ledger = await getCashLedgerReport({ dateFrom: date, dateTo: date });
@@ -292,5 +312,76 @@ describe("Bullion — Payment & Party Outstanding Engine (P0)", () => {
     await BankLedger.destroy({ where: { bankAccountId: account.id } });
     await Payment.destroy({ where: { id: payment.id } });
     await BankAccount.destroy({ where: { id: account.id } });
+  });
+
+  it("replaces an edited payment atomically and reconciles the bank and purchase", async () => {
+    const account = await saveBankAccount({
+      accountName: "Correction test",
+      bankName: "Test Bank",
+      accountReference: `EDIT-${Date.now()}`,
+      openingBalance: "0",
+      isActive: true,
+    });
+    editBankId = account.id;
+    const purchase = await Purchase.create({
+      invoiceNumber: `EDIT-PUR-${Date.now()}`,
+      date: new Date("2026-11-11"),
+      counterpartyId: supplier.id,
+      supplierName: supplier.name,
+      metalId: goldMetal.id,
+      purityId: gold24k.id,
+      weightGrams: "1",
+      ratePerGram: "250",
+      totalAmount: "250",
+      paymentMode: "BANK_TRANSFER",
+      status: "POSTED",
+      createdById: testUser.id,
+    });
+    const originalInput = {
+      type: "PAYMENT_MADE" as const,
+      counterpartyId: supplier.id,
+      amount: "100",
+      paymentMode: "BANK_TRANSFER" as const,
+      bankAccountId: account.id,
+      linkedPurchaseId: purchase.id,
+      date: "2026-11-11",
+      createdById: testUser.id,
+    };
+    const original = await createPayment(originalInput);
+    correctedPaymentIds.push(original.id);
+    await expect(editPayment(testUser.id, "STAFF", original.id, original.updatedAt, "Fix amount", originalInput))
+      .rejects.toThrow(/not authorized/);
+    await expect(editPayment(testUser.id, "ADMIN", original.id, original.updatedAt, "Fix account", {
+      ...originalInput, bankAccountId: "invalid-account",
+    })).rejects.toThrow(/bank account is unavailable/);
+    expect((await original.reload()).status).toBe("POSTED");
+    expect((await purchase.reload()).paymentDone).toBe(false);
+    expect(await BankLedger.count({ where: { paymentId: original.id } })).toBe(1);
+
+    const corrected = await editPayment(testUser.id, "ADMIN", original.id, original.updatedAt, "Correct amount and mode", {
+      ...originalInput,
+      amount: "250",
+      paymentMode: "CASH",
+      bankAccountId: null,
+      cashDenominations: { 200: 1, 50: 1 },
+      date: "2026-11-12",
+    });
+    expect(corrected.replaced).toBe(true);
+    const replacement = await Payment.findOne({ where: { paymentNumber: corrected.paymentNumber } });
+    correctedPaymentIds.push(replacement!.id);
+    expect(replacement).toMatchObject({
+      status: "POSTED",
+      linkedPurchaseId: purchase.id,
+      paymentMode: "CASH",
+    });
+    expect(new Decimal(replacement!.amount).toFixed(2)).toBe("250.00");
+    expect((await original.reload()).cancelReason).toContain(replacement!.paymentNumber);
+    expect(original.status).toBe("CANCELLED");
+    expect((await purchase.reload()).paymentDone).toBe(true);
+    const ledger = await BankLedger.findAll({ where: { paymentId: original.id } });
+    expect(ledger.map((row) => row.direction).sort()).toEqual(["CREDIT", "DEBIT"]);
+    expect(new Set(ledger.map((row) => row.entryDate.toISOString())).size).toBe(1);
+    await expect(editPayment(testUser.id, "ADMIN", original.id, original.updatedAt, "Retry correction", originalInput))
+      .rejects.toThrow(/Only posted vouchers/);
   });
 });

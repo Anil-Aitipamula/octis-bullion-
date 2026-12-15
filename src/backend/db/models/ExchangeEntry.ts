@@ -36,6 +36,7 @@ export interface ExchangeEntryAttributes {
   bankAccountId?: string | null;
   creditUsed?: number | string | null;
   excessCredit?: number | string | null;
+  writeOffAmount?: number | string | null;
   pendingInvoice: boolean;
   status: "DRAFT" | "POSTED" | "CANCELLED";
   cancelReason?: string | null;
@@ -73,6 +74,7 @@ export type ExchangeEntryCreationAttributes = Optional<
   | "bankAccountId"
   | "creditUsed"
   | "excessCredit"
+  | "writeOffAmount"
   | "pendingInvoice"
   | "cancelReason"
   | "cancelledAt"
@@ -112,6 +114,7 @@ export class ExchangeEntry
   declare bankAccountId: string | null;
   declare creditUsed: number | string;
   declare excessCredit: number | string;
+  declare writeOffAmount: number | string;
   declare pendingInvoice: boolean;
   declare status: "DRAFT" | "POSTED" | "CANCELLED";
   declare cancelReason: string | null;
@@ -159,6 +162,7 @@ ExchangeEntry.init(
     bankAccountId: { type: DataTypes.STRING(191), allowNull: true },
     creditUsed: { type: DataTypes.DECIMAL(16, 2), allowNull: false, defaultValue: 0 },
     excessCredit: { type: DataTypes.DECIMAL(16, 2), allowNull: false, defaultValue: 0 },
+    writeOffAmount: { type: DataTypes.DECIMAL(16, 2), allowNull: false, defaultValue: 0 },
     pendingInvoice: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     status: { type: DataTypes.ENUM("DRAFT", "POSTED", "CANCELLED"), allowNull: false },
     cancelReason: { type: DataTypes.TEXT, allowNull: true },

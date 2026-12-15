@@ -22,6 +22,7 @@ export interface SaleAttributes {
   makingCharge?: number | string | null;
   creditUsed?: number | string | null;
   excessCredit?: number | string | null;
+  writeOffAmount?: number | string | null;
   notes?: string | null;
   status: "DRAFT" | "POSTED" | "CANCELLED";
   cancelReason?: string | null;
@@ -55,6 +56,7 @@ export type SaleCreationAttributes = Optional<
   | "makingCharge"
   | "creditUsed"
   | "excessCredit"
+  | "writeOffAmount"
   | "notes"
   | "status"
   | "cancelReason"
@@ -88,6 +90,7 @@ export class Sale extends Model<SaleAttributes, SaleCreationAttributes> implemen
   declare makingCharge: number | string | null;
   declare creditUsed: number | string;
   declare excessCredit: number | string;
+  declare writeOffAmount: number | string;
   declare notes: string | null;
   declare status: "DRAFT" | "POSTED" | "CANCELLED";
   declare cancelReason: string | null;
@@ -180,6 +183,11 @@ Sale.init(
       defaultValue: 0,
     },
     excessCredit: {
+      type: DataTypes.DECIMAL(16, 2),
+      allowNull: false,
+      defaultValue: 0,
+    },
+    writeOffAmount: {
       type: DataTypes.DECIMAL(16, 2),
       allowNull: false,
       defaultValue: 0,

@@ -109,7 +109,47 @@ describe("cash/bank settlement with store & vendor credit", () => {
 
     expect(filterPartyOptions(rows, "ram").map((r) => r.id)).toEqual(["2"]);
     expect(filterPartyOptions(rows, "98111").map((r) => r.id)).toEqual(["2", "3"]);
+    expect(filterPartyOptions(rows, "rat").length).toBe(0);
     expect(filterPartyOptions(rows, "jaipur").map((r) => r.id)).toEqual(["1"]);
     expect(formatPartySecondaryLine(rows[0])).toBe("9988776655 · C-10 · Jaipur");
+  });
+
+  it("writes off remaining unpaid invoice balance without cash/bank movement", () => {
+    const settlement = validateCashBankSettlement({
+      invoiceTotal: "26333.16",
+      cashAmount: "26300.00",
+      writeOffAmount: "33.16",
+    });
+
+    expect(settlement.writeOff.toFixed(2)).toBe("33.16");
+    expect(settlement.balanceDue.toFixed(2)).toBe("0.00");
+    expect(settlement.totalPaid.toFixed(2)).toBe("26333.16");
+    expect(settlement.excessCredit.toFixed(2)).toBe("0.00");
+    expect(settlement.paymentStatus).toBe("PAID");
+    expect(settlement.statusLabel).toBe("Paid (Write-off)");
+  });
+
+  it("waives unwanted overpayment excess (e.g. +199.84 on 26,333.16 bill) instead of crediting", () => {
+    const settlement = validateCashBankSettlement({
+      invoiceTotal: "26333.16",
+      cashAmount: "26533.00",
+      waiveExcess: true,
+    });
+
+    expect(settlement.excessCredit.toFixed(2)).toBe("0.00");
+    expect(settlement.excessWaived.toFixed(2)).toBe("199.84");
+    expect(settlement.balanceDue.toFixed(2)).toBe("0.00");
+    expect(settlement.paymentStatus).toBe("PAID");
+    expect(settlement.statusLabel).toBe("Paid (Write-off)");
+  });
+
+  it("rejects write-off exceeding remaining unpaid balance", () => {
+    expect(() =>
+      validateCashBankSettlement({
+        invoiceTotal: "100.00",
+        cashAmount: "80.00",
+        writeOffAmount: "25.00",
+      }),
+    ).toThrow(/cannot exceed remaining unpaid balance/i);
   });
 });

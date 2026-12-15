@@ -70,6 +70,22 @@ describe("sale billing formula", () => {
     expect(saleOutstandingFromBill(bill.grandTotal, "99999").toFixed(2)).toBe("0.00");
   });
 
+  it("adds wastage rupees into the taxable subtotal before GST", () => {
+    const line = calculateSaleLineBilling({
+      weightGrams: "10",
+      ratePerGram: "100",
+      makingCharge: "50",
+      wastage: "25",
+      otherCharges: "10",
+      discountAmount: "5",
+      gstPct: "3",
+    });
+    expect(line.wastage.toFixed(2)).toBe("25.00");
+    expect(line.subtotal.toFixed(2)).toBe("1080.00");
+    expect(line.gstAmount.toFixed(2)).toBe("32.40");
+    expect(line.lineTotal.toFixed(2)).toBe("1112.40");
+  });
+
   it("treats empty making/other/discount as zero", () => {
     const line = calculateSaleLineBilling({
       weightGrams: "2",

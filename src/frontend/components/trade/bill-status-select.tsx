@@ -1,7 +1,7 @@
 type BillStatusSelectProps = {
   pending: boolean;
   onChange: (pending: boolean) => void;
-  completedLabel: "Received" | "Delivered";
+  completedLabel: "Received" | "Issued";
   disabled?: boolean;
   className: string;
 };

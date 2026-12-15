@@ -91,6 +91,13 @@ export const CancelPaymentSchema = z.object({
   reason: z.string().min(3, "Cancellation reason must be at least 3 characters"),
 });
 
+export const EditPaymentSchema = z.object({
+  paymentId: z.string().min(1),
+  expectedUpdatedAt: z.coerce.date(),
+  reason: z.string().trim().min(3, "Enter a reason for the edit").max(180),
+  voucher: CreatePaymentSchema,
+});
+
 export const SetLedgerOpeningSchema = z.object({
   ledger: z.enum(["cash", "bank", "party"]),
   amount: z.coerce.number(),

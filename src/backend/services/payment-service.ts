@@ -7,12 +7,20 @@ import {
   Counterparty,
   Purchase,
   Sale,
+  Metal,
+  Purity,
   AuditLog,
   User,
   BankAccount,
   BankLedger,
   ExchangeEntry,
+  PartySettlement,
+  PartyCreditEntry,
+  PartyWriteOff,
+  sequelize,
 } from "../db";
+import type { Role } from "../db/types";
+import { UnauthorizedError } from "./stock-service";
 import { modeRequiresBankAccount } from "./bank-account-service";
 import type { CashDenominationBreakdown } from "../db/models/Payment";
 import { generateVoucherNumber } from "@/shared/voucher/generate-voucher-number";
@@ -50,6 +58,8 @@ export interface CreatePaymentInput {
   expenseSubcategory?: string | null;
   /** Internal: caller (sale/purchase/exchange) manages invoice excess credit directly. */
   skipCreditTracking?: boolean;
+  /** Preserve the original credit book when replacing an invoice-linked voucher. */
+  linkedCreditBook?: PartyCreditBook;
 }
 
 export interface PaymentFilterInput {
@@ -92,10 +102,18 @@ export interface PartyOutstandingSummary {
       | "PAYMENT_MADE"
       | "PAYMENT_RECEIVED"
       | "CAPITAL_IN"
-      | "CAPITAL_OUT";
+      | "CAPITAL_OUT"
+      | "WRITE_OFF";
+    typeLabel: string;
     reference: string;
     amount: Decimal;
     status: string;
+    metal: string | null;
+    weightGrams: string | null;
+    ratePerGram: string | null;
+    cashAmount: string | null;
+    bankAmount: string | null;
+    mode: string | null;
   }>;
 }
 
@@ -365,7 +383,7 @@ export async function createPaymentInTransaction(
         await linkedSale.save({ transaction: t });
         await addOverpaymentCreditInTransaction(t, {
           counterpartyId: counterparty.id,
-          creditBook: "CUSTOMER",
+          creditBook: input.linkedCreditBook ?? "CUSTOMER",
           amount: excess,
           actorId: input.createdById,
           saleId: linkedSale.id,
@@ -385,7 +403,7 @@ export async function createPaymentInTransaction(
         await linkedPurchase.save({ transaction: t });
         await addOverpaymentCreditInTransaction(t, {
           counterpartyId: counterparty.id,
-          creditBook: "VENDOR",
+          creditBook: input.linkedCreditBook ?? "VENDOR",
           amount: excess,
           actorId: input.createdById,
           purchaseId: linkedPurchase.id,
@@ -569,7 +587,7 @@ export async function refreshInvoicePaymentDoneFlag(
   await ensurePartyCreditSchema();
   if (linkedPurchaseId) {
     const purchase = await Purchase.findByPk(linkedPurchaseId, {
-      attributes: ["id", "totalAmount", "paymentDone", "creditUsed", "excessCredit"],
+      attributes: ["id", "totalAmount", "paymentDone", "creditUsed", "excessCredit", "writeOffAmount"],
       transaction: t,
       lock: t.LOCK.UPDATE,
     });
@@ -580,7 +598,9 @@ export async function refreshInvoicePaymentDoneFlag(
         transaction: t,
       });
       const paid = rows.reduce((sum, row) => sum.plus(row.amount || 0), new Decimal(0));
-      const applied = Decimal.max(0, paid.minus(purchase.excessCredit || 0)).plus(purchase.creditUsed || 0);
+      const applied = Decimal.max(0, paid.minus(purchase.excessCredit || 0))
+        .plus(purchase.creditUsed || 0)
+        .plus(purchase.writeOffAmount || 0);
       const total = new Decimal(purchase.totalAmount || 0);
       const paymentDone = total.lte(0) ? applied.gt(0) : applied.plus(0.009).gte(total);
       if (purchase.paymentDone !== paymentDone) {
@@ -591,7 +611,7 @@ export async function refreshInvoicePaymentDoneFlag(
   }
   if (linkedSaleId) {
     const sale = await Sale.findByPk(linkedSaleId, {
-      attributes: ["id", "totalAmount", "paymentDone", "creditUsed", "excessCredit"],
+      attributes: ["id", "totalAmount", "paymentDone", "creditUsed", "excessCredit", "writeOffAmount"],
       transaction: t,
       lock: t.LOCK.UPDATE,
     });
@@ -602,7 +622,9 @@ export async function refreshInvoicePaymentDoneFlag(
         transaction: t,
       });
       const paid = rows.reduce((sum, row) => sum.plus(row.amount || 0), new Decimal(0));
-      const applied = Decimal.max(0, paid.minus(sale.excessCredit || 0)).plus(sale.creditUsed || 0);
+      const applied = Decimal.max(0, paid.minus(sale.excessCredit || 0))
+        .plus(sale.creditUsed || 0)
+        .plus(sale.writeOffAmount || 0);
       const total = new Decimal(sale.totalAmount || 0);
       const paymentDone = total.lte(0) ? applied.gt(0) : applied.plus(0.009).gte(total);
       if (sale.paymentDone !== paymentDone) {
@@ -632,6 +654,169 @@ export async function sumLinkedPayments(
 /**
  * Reverses a posted payment non-destructively
  */
+export async function editPayment(
+  actorId: string,
+  actorRole: Role,
+  paymentId: string,
+  expectedUpdatedAt: Date,
+  reason: string,
+  input: Omit<CreatePaymentInput, "createdById" | "skipCreditTracking" | "linkedCreditBook">,
+) {
+  if (actorRole !== "ADMIN") throw new UnauthorizedError("edit posted payments");
+  if (reason.trim().length < 3 || reason.trim().length > 180) {
+    throw new Error("Enter a reason between 3 and 180 characters.");
+  }
+  const amount = new Decimal(input.amount).toDecimalPlaces(2);
+  if (!amount.isFinite() || amount.lte(0)) throw new Error("Payment amount must be greater than zero.");
+  if (input.paymentMode === "CASH" && input.cashDenominations &&
+      !calculateCashDenominationsTotal(input.cashDenominations).eq(amount)) {
+    throw new Error("Physical cash denominations must match the payment amount.");
+  }
+
+  const replacementInput = { ...input, amount: amount.toFixed(2), createdById: actorId };
+  await ensurePaymentPostingSchema(replacementInput);
+  return runTransaction(async (t) => {
+    const original = await Payment.findByPk(paymentId, { transaction: t, lock: t.LOCK.UPDATE });
+    if (!original || original.status !== "POSTED") throw new Error("Only posted vouchers can be edited.");
+    const currentTime = original.updatedAt.getTime();
+    const expectedTime = expectedUpdatedAt.getTime();
+    const sameVersion = currentTime === expectedTime ||
+      (sequelize.getDialect() === "mysql" && currentTime % 1000 === 0 &&
+        Math.floor(currentTime / 1000) === Math.floor(expectedTime / 1000));
+    if (!sameVersion) {
+      throw new Error("This voucher has changed. Reopen it before saving.");
+    }
+    const kind = original.voucherKind || VOUCHER_KIND.PARTY;
+    if ((input.voucherKind || VOUCHER_KIND.PARTY) !== kind) {
+      throw new Error("The voucher category must stay the same when editing.");
+    }
+
+    const date = input.date ? new Date(input.date) : original.date;
+    if (!Number.isFinite(date.getTime())) throw new Error("Enter a valid payment date.");
+    const referenceNumber = input.referenceNumber?.trim() || null;
+    const fromExchange = original.referenceNumber?.startsWith("EX-");
+    if (referenceNumber !== original.referenceNumber && (fromExchange || referenceNumber?.startsWith("EX-"))) {
+      throw new Error("Exchange references are managed by the Exchange voucher.");
+    }
+    const financialChange =
+      input.type !== original.type ||
+      (input.counterpartyId || null) !== original.counterpartyId ||
+      !amount.eq(original.amount) ||
+      date.toISOString().slice(0, 10) !== original.date.toISOString().slice(0, 10) ||
+      input.paymentMode !== original.paymentMode ||
+      (input.bankAccountId || null) !== original.bankAccountId ||
+      (input.linkedPurchaseId || null) !== original.linkedPurchaseId ||
+      (input.linkedSaleId || null) !== original.linkedSaleId;
+
+    const before = original.toJSON();
+    if (!financialChange) {
+      const isExpense = kind === VOUCHER_KIND.SHOP_EXPENSE;
+      const expenseCategory = input.expenseCategory?.trim() || null;
+      const expenseSubcategory = input.expenseSubcategory?.trim() || null;
+      if (isExpense && !findShopExpensePreset(expenseCategory)) {
+        throw new Error("Select an expense category.");
+      }
+      original.set({
+        referenceNumber,
+        notes: input.notes?.trim() || null,
+        cashDenominations: input.paymentMode === "CASH" ? input.cashDenominations ?? null : null,
+        ...(isExpense && {
+          expenseCategory,
+          expenseSubcategory,
+          partyName: shopExpensePartyLabel(expenseCategory!, expenseSubcategory),
+        }),
+      });
+      if (original.changed()) {
+        await original.save({ transaction: t });
+        await AuditLog.create({
+          action: "UPDATE",
+          entityType: "PAYMENT",
+          entityId: original.id,
+          actorId,
+          prevState: before,
+          nextState: original.toJSON(),
+          description: `Payment ${original.paymentNumber} edited: ${reason.trim()}`,
+        }, { transaction: t });
+      }
+      return { paymentNumber: original.paymentNumber, replaced: false };
+    }
+
+    if (fromExchange) throw new Error("Correct the payment from its Exchange voucher.");
+    if (await PartySettlement.findOne({
+      where: { linkedPaymentId: original.id },
+      attributes: ["id"],
+      transaction: t,
+    })) {
+      throw new Error("Correct the payment from its party settlement.");
+    }
+    await validateEditedPaymentLinks(t, input, kind);
+
+    const keepsInvoice = original.counterpartyId === input.counterpartyId &&
+      ((original.linkedSaleId && original.linkedSaleId === input.linkedSaleId) ||
+        (original.linkedPurchaseId && original.linkedPurchaseId === input.linkedPurchaseId));
+    const originalCredit = keepsInvoice
+      ? await PartyCreditEntry.findOne({
+          where: { paymentId: original.id, entryType: "OVERPAYMENT" },
+          attributes: ["creditBook"],
+          transaction: t,
+        })
+      : null;
+    await reversePaymentInTransaction(t, original, actorId, `Correction: ${reason.trim()}`, true);
+    const replacement = await createPaymentInTransaction(t, {
+      ...replacementInput,
+      date,
+      linkedCreditBook: originalCredit?.creditBook,
+    });
+    await original.update({
+      cancelReason: `Replaced by ${replacement.paymentNumber}: ${reason.trim()}`,
+    }, { transaction: t });
+    await AuditLog.create({
+      action: "UPDATE",
+      entityType: "PAYMENT",
+      entityId: original.id,
+      actorId,
+      prevState: before,
+      nextState: {
+        ...original.toJSON(),
+        replacementPaymentId: replacement.id,
+        replacementPaymentNumber: replacement.paymentNumber,
+      },
+      description: `Payment ${original.paymentNumber} corrected by ${replacement.paymentNumber}: ${reason.trim()}`,
+    }, { transaction: t });
+    return { paymentNumber: replacement.paymentNumber, replaced: true };
+  });
+}
+
+async function validateEditedPaymentLinks(
+  t: Transaction,
+  input: Omit<CreatePaymentInput, "createdById">,
+  kind: string,
+) {
+  if (kind !== VOUCHER_KIND.PARTY && (input.linkedSaleId || input.linkedPurchaseId)) {
+    throw new Error("Only party payments can link to an invoice.");
+  }
+  if ((input.linkedSaleId && input.type !== "PAYMENT_RECEIVED") ||
+      (input.linkedPurchaseId && input.type !== "PAYMENT_MADE")) {
+    throw new Error("Link a receipt to a sale or a payment to a purchase.");
+  }
+  const link = input.linkedSaleId
+    ? await Sale.findByPk(input.linkedSaleId, { transaction: t, lock: t.LOCK.UPDATE })
+    : input.linkedPurchaseId
+      ? await Purchase.findByPk(input.linkedPurchaseId, { transaction: t, lock: t.LOCK.UPDATE })
+      : null;
+  if ((input.linkedSaleId || input.linkedPurchaseId) &&
+      (!link || link.status === "CANCELLED" || link.counterpartyId !== input.counterpartyId)) {
+    throw new Error("Select an invoice for the selected party.");
+  }
+  if (kind === VOUCHER_KIND.CAPITAL_IN || kind === VOUCHER_KIND.CAPITAL_OUT) {
+    const party = input.counterpartyId
+      ? await Counterparty.findByPk(input.counterpartyId, { transaction: t })
+      : null;
+    const role = String(party?.vendorType || "").toUpperCase();
+    if (!["OWNER", "PARTNER"].includes(role)) throw new Error("Select an owner or partner party.");
+  }
+}
+
 export async function cancelPayment(
   paymentId: string,
   cancelledById: string,
@@ -648,131 +833,189 @@ export async function cancelPayment(
     const payment = await Payment.findByPk(paymentId, { transaction: t, lock: t.LOCK.UPDATE });
     if (!payment) throw new Error("Payment record not found");
 
-    if (payment.status === "CANCELLED") {
-      throw new Error("Payment is already cancelled");
-    }
-
-    const beforeState = payment.toJSON();
-    const now = new Date();
-
-    await payment.update(
-      {
-        status: "CANCELLED",
-        cancelledAt: now,
-        cancelledById,
-        cancelReason: reason.trim(),
-      },
-      { transaction: t }
-    );
-    if (payment.bankAccountId) await BankLedger.create({ bankAccountId: payment.bankAccountId, paymentId: payment.id, entryType: "REVERSAL", direction: payment.type === "PAYMENT_RECEIVED" ? "DEBIT" : "CREDIT", amount: payment.amount, entryDate: now }, { transaction: t });
-
-    // Reconcile store/vendor credit tied to this payment
-    if (payment.linkedSaleId && payment.counterpartyId) {
-      const sale = await Sale.findByPk(payment.linkedSaleId, { transaction: t, lock: t.LOCK.UPDATE });
-      if (sale) {
-        const prevExcess = new Decimal(sale.excessCredit || 0).toDecimalPlaces(2);
-        const remaining = await sumLinkedPayments({ saleId: sale.id }, t);
-        const rawSettled = remaining.plus(sale.creditUsed || 0);
-        const nextExcess = Decimal.max(0, rawSettled.minus(sale.totalAmount || 0)).toDecimalPlaces(2);
-        const delta = prevExcess.minus(nextExcess).toDecimalPlaces(2);
-        if (delta.gt(0.009)) {
-          await deductPartyCreditForReversal(t, {
-            counterpartyId: payment.counterpartyId,
-            creditBook: "CUSTOMER",
-            amount: delta,
-            actorId: cancelledById,
-            saleId: sale.id,
-            paymentId: payment.id,
-            reference: payment.paymentNumber,
-          });
-          sale.excessCredit = nextExcess.toFixed(2);
-          await sale.save({ transaction: t });
-        }
-      }
-    } else if (payment.linkedPurchaseId && payment.counterpartyId) {
-      const purchase = await Purchase.findByPk(payment.linkedPurchaseId, { transaction: t, lock: t.LOCK.UPDATE });
-      if (purchase) {
-        const prevExcess = new Decimal(purchase.excessCredit || 0).toDecimalPlaces(2);
-        const remaining = await sumLinkedPayments({ purchaseId: purchase.id }, t);
-        const rawSettled = remaining.plus(purchase.creditUsed || 0);
-        const nextExcess = Decimal.max(0, rawSettled.minus(purchase.totalAmount || 0)).toDecimalPlaces(2);
-        const delta = prevExcess.minus(nextExcess).toDecimalPlaces(2);
-        if (delta.gt(0.009)) {
-          await deductPartyCreditForReversal(t, {
-            counterpartyId: payment.counterpartyId,
-            creditBook: "VENDOR",
-            amount: delta,
-            actorId: cancelledById,
-            purchaseId: purchase.id,
-            paymentId: payment.id,
-            reference: payment.paymentNumber,
-          });
-          purchase.excessCredit = nextExcess.toFixed(2);
-          await purchase.save({ transaction: t });
-        }
-      }
-    } else if (payment.referenceNumber?.startsWith("EX-") && payment.counterpartyId) {
-      const exchangeId = payment.referenceNumber.slice(3);
-      const entry = await ExchangeEntry.findByPk(exchangeId, {
-        attributes: ["id", "sellReceipt", "purchaseReceipt", "creditUsed", "excessCredit"],
-        transaction: t,
-        lock: t.LOCK.UPDATE,
-      });
-      if (entry) {
-        const sell = new Decimal(entry.sellReceipt || 0);
-        const pur = new Decimal(entry.purchaseReceipt || 0);
-        const netDue = sell.gt(0) && pur.gt(0) ? sell.minus(pur).abs() : sell.gt(0) ? sell : pur;
-        const creditBook: PartyCreditBook = payment.type === "PAYMENT_MADE" ? "VENDOR" : "CUSTOMER";
-        const prevExcess = new Decimal(entry.excessCredit || 0).toDecimalPlaces(2);
-        const rows = await Payment.findAll({
-          where: { referenceNumber: payment.referenceNumber, status: "POSTED" },
-          attributes: ["amount"],
-          transaction: t,
-        });
-        const remaining = rows.reduce((s, r) => s.plus(r.amount || 0), new Decimal(0));
-        const rawSettled = remaining.plus(entry.creditUsed || 0);
-        const nextExcess = Decimal.max(0, rawSettled.minus(netDue)).toDecimalPlaces(2);
-        const delta = prevExcess.minus(nextExcess).toDecimalPlaces(2);
-        if (delta.gt(0.009)) {
-          await deductPartyCreditForReversal(t, {
-            counterpartyId: payment.counterpartyId,
-            creditBook,
-            amount: delta,
-            actorId: cancelledById,
-            exchangeId: entry.id,
-            paymentId: payment.id,
-            reference: payment.paymentNumber,
-          });
-          entry.excessCredit = nextExcess.toFixed(2);
-          await entry.save({ transaction: t });
-        }
-      }
-    } else {
-      await reverseCreditForWhereInTransaction(t, {
-        where: { paymentId: payment.id },
-        actorId: cancelledById,
-        paymentId: payment.id,
-        reference: payment.paymentNumber,
-        reason,
-      });
-    }
-
-    await refreshInvoicePaymentDoneFlag(t, payment.linkedPurchaseId, payment.linkedSaleId);
-
-    await AuditLog.create(
-      {
-        entityType: "PAYMENT",
-        entityId: payment.id,
-        action: "CANCEL",
-        actorId: cancelledById,
-        prevState: beforeState,
-        nextState: payment.toJSON(),
-      },
-      { transaction: t }
-    );
-
-    return payment;
+    return reversePaymentInTransaction(t, payment, cancelledById, reason);
   });
+}
+
+async function reversePaymentInTransaction(
+  t: Transaction,
+  payment: Payment,
+  cancelledById: string,
+  reason: string,
+  correction = false,
+): Promise<Payment> {
+  if (payment.status === "CANCELLED") {
+    throw new Error("Payment is already cancelled");
+  }
+
+  const beforeState = payment.toJSON();
+  const now = new Date();
+
+  await payment.update(
+    {
+      status: "CANCELLED",
+      cancelledAt: now,
+      cancelledById,
+      cancelReason: reason.trim(),
+    },
+    { transaction: t }
+  );
+  if (payment.bankAccountId) {
+    const posting = correction
+      ? await BankLedger.findOne({ where: { paymentId: payment.id, entryType: "POSTING" }, transaction: t })
+      : null;
+    if (!correction || posting) {
+      const direction = posting?.direction ?? (payment.type === "PAYMENT_RECEIVED" ? "CREDIT" : "DEBIT");
+      await BankLedger.create({
+        bankAccountId: posting?.bankAccountId ?? payment.bankAccountId,
+        paymentId: payment.id,
+        entryType: "REVERSAL",
+        direction: direction === "CREDIT" ? "DEBIT" : "CREDIT",
+        amount: posting?.amount ?? payment.amount,
+        entryDate: posting?.entryDate ?? now,
+      }, { transaction: t });
+    }
+  }
+
+  // Reconcile store/vendor credit tied to this payment
+  if (payment.linkedSaleId && payment.counterpartyId) {
+    const sale = await Sale.findByPk(payment.linkedSaleId, { transaction: t, lock: t.LOCK.UPDATE });
+    if (sale) {
+      const prevExcess = new Decimal(sale.excessCredit || 0).toDecimalPlaces(2);
+      const remaining = await sumLinkedPayments({ saleId: sale.id }, t);
+      const rawSettled = remaining.plus(sale.creditUsed || 0);
+      const nextExcess = Decimal.max(0, rawSettled.minus(sale.totalAmount || 0)).toDecimalPlaces(2);
+      const delta = prevExcess.minus(nextExcess).toDecimalPlaces(2);
+      if (delta.gt(0.009)) {
+        await deductLinkedCreditForReversal(t, {
+          counterpartyId: payment.counterpartyId,
+          creditBook: "CUSTOMER",
+          amount: delta,
+          actorId: cancelledById,
+          saleId: sale.id,
+          paymentId: payment.id,
+          reference: payment.paymentNumber,
+        }, correction);
+        sale.excessCredit = nextExcess.toFixed(2);
+        await sale.save({ transaction: t });
+      }
+    }
+  } else if (payment.linkedPurchaseId && payment.counterpartyId) {
+    const purchase = await Purchase.findByPk(payment.linkedPurchaseId, { transaction: t, lock: t.LOCK.UPDATE });
+    if (purchase) {
+      const prevExcess = new Decimal(purchase.excessCredit || 0).toDecimalPlaces(2);
+      const remaining = await sumLinkedPayments({ purchaseId: purchase.id }, t);
+      const rawSettled = remaining.plus(purchase.creditUsed || 0);
+      const nextExcess = Decimal.max(0, rawSettled.minus(purchase.totalAmount || 0)).toDecimalPlaces(2);
+      const delta = prevExcess.minus(nextExcess).toDecimalPlaces(2);
+      if (delta.gt(0.009)) {
+        await deductLinkedCreditForReversal(t, {
+          counterpartyId: payment.counterpartyId,
+          creditBook: "VENDOR",
+          amount: delta,
+          actorId: cancelledById,
+          purchaseId: purchase.id,
+          paymentId: payment.id,
+          reference: payment.paymentNumber,
+        }, correction);
+        purchase.excessCredit = nextExcess.toFixed(2);
+        await purchase.save({ transaction: t });
+      }
+    }
+  } else if (payment.referenceNumber?.startsWith("EX-") && payment.counterpartyId) {
+    const exchangeId = payment.referenceNumber.slice(3);
+    const entry = await ExchangeEntry.findByPk(exchangeId, {
+      attributes: ["id", "sellReceipt", "purchaseReceipt", "creditUsed", "excessCredit"],
+      transaction: t,
+      lock: t.LOCK.UPDATE,
+    });
+    if (entry) {
+      const sell = new Decimal(entry.sellReceipt || 0);
+      const pur = new Decimal(entry.purchaseReceipt || 0);
+      const netDue = sell.gt(0) && pur.gt(0) ? sell.minus(pur).abs() : sell.gt(0) ? sell : pur;
+      const creditBook: PartyCreditBook = payment.type === "PAYMENT_MADE" ? "VENDOR" : "CUSTOMER";
+      const prevExcess = new Decimal(entry.excessCredit || 0).toDecimalPlaces(2);
+      const rows = await Payment.findAll({
+        where: { referenceNumber: payment.referenceNumber, status: "POSTED" },
+        attributes: ["amount"],
+        transaction: t,
+      });
+      const remaining = rows.reduce((s, r) => s.plus(r.amount || 0), new Decimal(0));
+      const rawSettled = remaining.plus(entry.creditUsed || 0);
+      const nextExcess = Decimal.max(0, rawSettled.minus(netDue)).toDecimalPlaces(2);
+      const delta = prevExcess.minus(nextExcess).toDecimalPlaces(2);
+      if (delta.gt(0.009)) {
+        await deductPartyCreditForReversal(t, {
+          counterpartyId: payment.counterpartyId,
+          creditBook,
+          amount: delta,
+          actorId: cancelledById,
+          exchangeId: entry.id,
+          paymentId: payment.id,
+          reference: payment.paymentNumber,
+        });
+        entry.excessCredit = nextExcess.toFixed(2);
+        await entry.save({ transaction: t });
+      }
+    }
+  } else if (!payment.voucherKind || payment.voucherKind === VOUCHER_KIND.PARTY) {
+    await reverseCreditForWhereInTransaction(t, {
+      where: { paymentId: payment.id },
+      actorId: cancelledById,
+      paymentId: payment.id,
+      reference: payment.paymentNumber,
+      reason,
+    });
+  }
+
+  await refreshInvoicePaymentDoneFlag(t, payment.linkedPurchaseId, payment.linkedSaleId);
+
+  await AuditLog.create(
+    {
+      entityType: "PAYMENT",
+      entityId: payment.id,
+      action: "CANCEL",
+      actorId: cancelledById,
+      prevState: beforeState,
+      nextState: payment.toJSON(),
+    },
+    { transaction: t }
+  );
+
+  return payment;
+}
+
+async function deductLinkedCreditForReversal(
+  t: Transaction,
+  opts: Parameters<typeof deductPartyCreditForReversal>[1],
+  correction: boolean,
+) {
+  if (!correction) return deductPartyCreditForReversal(t, opts);
+  const entries = await PartyCreditEntry.findAll({
+    where: {
+      counterpartyId: opts.counterpartyId,
+      ...(opts.saleId ? { saleId: opts.saleId } : { purchaseId: opts.purchaseId }),
+      entryType: { [Op.in]: ["OVERPAYMENT", "REVERSAL"] },
+    },
+    attributes: ["creditBook", "amount", "paymentId", "entryType"],
+    transaction: t,
+  });
+  const originalBook = entries.find((entry) =>
+    entry.paymentId === opts.paymentId && entry.entryType === "OVERPAYMENT",
+  )?.creditBook ?? opts.creditBook;
+  const otherBook = originalBook === "CUSTOMER" ? "VENDOR" : "CUSTOMER";
+  let remaining = opts.amount;
+  for (const creditBook of [originalBook, otherBook] as const) {
+    const recorded = entries
+      .filter((entry) => entry.creditBook === creditBook)
+      .reduce((sum, entry) => sum.plus(entry.amount), new Decimal(0));
+    const amount = Decimal.min(remaining, Decimal.max(0, recorded));
+    if (amount.gt(0)) {
+      await deductPartyCreditForReversal(t, { ...opts, amount, creditBook });
+      remaining = remaining.minus(amount);
+    }
+  }
+  if (remaining.gt(0)) await deductPartyCreditForReversal(t, { ...opts, amount: remaining });
 }
 
 async function deductPartyCreditForReversal(
@@ -897,40 +1140,108 @@ export async function getPartyOutstanding(counterpartyId: string): Promise<Party
   // 1. Fetch all POSTED purchases for supplier
   const purchases = await Purchase.findAll({
     where: { counterpartyId, status: "POSTED" },
-    attributes: ["id", "invoiceNumber", "date", "totalAmount", "status"],
+    attributes: [
+      "id",
+      "invoiceNumber",
+      "date",
+      "totalAmount",
+      "writeOffAmount",
+      "status",
+      "weightGrams",
+      "ratePerGram",
+      "paymentMode",
+    ],
+    include: [
+      { model: Metal, as: "metal", attributes: ["name"] },
+      { model: Purity, as: "purity", attributes: ["label"] },
+    ],
     order: [["date", "ASC"]],
   });
 
   // 2. Fetch all POSTED sales for customer
   const sales = await Sale.findAll({
     where: { counterpartyId, status: "POSTED" },
-    attributes: ["id", "invoiceNumber", "date", "totalAmount", "status"],
+    attributes: [
+      "id",
+      "invoiceNumber",
+      "date",
+      "totalAmount",
+      "writeOffAmount",
+      "status",
+      "weightGrams",
+      "ratePerGram",
+      "paymentMode",
+    ],
+    include: [
+      { model: Metal, as: "metal", attributes: ["name"] },
+      { model: Purity, as: "purity", attributes: ["label"] },
+    ],
+    order: [["date", "ASC"]],
+  });
+
+  // 2b. Fetch all POSTED write-offs
+  const writeOffs = await PartyWriteOff.findAll({
+    where: { counterpartyId, status: "POSTED" },
     order: [["date", "ASC"]],
   });
 
   // 3. Fetch all POSTED payments made to supplier (includes drawings / expense-linked party pays)
   const paymentsMade = await Payment.findAll({
     where: { counterpartyId, type: "PAYMENT_MADE", status: "POSTED" },
-    attributes: ["id", "paymentNumber", "date", "amount", "status", "voucherKind"],
+    attributes: [
+      "id",
+      "paymentNumber",
+      "date",
+      "amount",
+      "status",
+      "voucherKind",
+      "paymentMode",
+      "linkedPurchaseId",
+      "linkedSaleId",
+    ],
+    include: [{ model: BankAccount, as: "bankAccount", attributes: ["accountName", "bankName"] }],
     order: [["date", "ASC"]],
   });
 
   // 4. Fetch all POSTED payments received from customer (includes capital introduction)
   const paymentsReceived = await Payment.findAll({
     where: { counterpartyId, type: "PAYMENT_RECEIVED", status: "POSTED" },
-    attributes: ["id", "paymentNumber", "date", "amount", "status", "voucherKind"],
+    attributes: [
+      "id",
+      "paymentNumber",
+      "date",
+      "amount",
+      "status",
+      "voucherKind",
+      "paymentMode",
+      "linkedPurchaseId",
+      "linkedSaleId",
+    ],
+    include: [{ model: BankAccount, as: "bankAccount", attributes: ["accountName", "bankName"] }],
     order: [["date", "ASC"]],
   });
 
   // Computations
   let totalPurchasesAmount = new Decimal(0);
+  let totalPurchasesWriteOff = new Decimal(0);
   purchases.forEach((p) => {
     totalPurchasesAmount = totalPurchasesAmount.plus(new Decimal(p.totalAmount.toString()));
+    totalPurchasesWriteOff = totalPurchasesWriteOff.plus(new Decimal(p.writeOffAmount || 0));
   });
 
   let totalSalesAmount = new Decimal(0);
+  let totalSalesWriteOff = new Decimal(0);
   sales.forEach((s) => {
     totalSalesAmount = totalSalesAmount.plus(new Decimal(s.totalAmount.toString()));
+    totalSalesWriteOff = totalSalesWriteOff.plus(new Decimal(s.writeOffAmount || 0));
+  });
+
+  let standaloneReceivableWriteOff = new Decimal(0);
+  let standalonePayableWriteOff = new Decimal(0);
+  writeOffs.forEach((w) => {
+    const amt = new Decimal(w.amount || 0);
+    if (w.book === "RECEIVABLE") standaloneReceivableWriteOff = standaloneReceivableWriteOff.plus(amt);
+    if (w.book === "PAYABLE") standalonePayableWriteOff = standalonePayableWriteOff.plus(amt);
   });
 
   let totalPaymentsMade = new Decimal(0);
@@ -945,28 +1256,116 @@ export async function getPartyOutstanding(counterpartyId: string): Promise<Party
 
   const openingDebit = new Decimal(counterparty.openingDebit || 0);
   const openingCredit = new Decimal(counterparty.openingCredit || 0);
-  const supplierPayableOutstanding = totalPurchasesAmount.minus(totalPaymentsMade).plus(openingCredit);
-  const customerReceivableOutstanding = totalSalesAmount.minus(totalPaymentsReceived).plus(openingDebit);
+  const supplierPayableOutstanding = totalPurchasesAmount
+    .minus(totalPurchasesWriteOff)
+    .minus(standalonePayableWriteOff)
+    .minus(totalPaymentsMade)
+    .plus(openingCredit);
+  const customerReceivableOutstanding = totalSalesAmount
+    .minus(totalSalesWriteOff)
+    .minus(standaloneReceivableWriteOff)
+    .minus(totalPaymentsReceived)
+    .plus(openingDebit);
 
-  // Net: (Sales + Payments Made) - (Purchases + Payments Received)
+  // Net: (Sales + Payments Made) - (Purchases + Payments Received) adjusted for write-offs
   const netOutstanding = customerReceivableOutstanding.minus(supplierPayableOutstanding);
 
+  const blankDetail = {
+    metal: null as string | null,
+    weightGrams: null as string | null,
+    ratePerGram: null as string | null,
+    cashAmount: null as string | null,
+    bankAmount: null as string | null,
+    mode: null as string | null,
+  };
+
+  function moneyFixed(value: Decimal) {
+    return value.gt(0) ? value.toFixed(2) : null;
+  }
+
+  function isCashMode(mode: string | null | undefined) {
+    return String(mode || "").toUpperCase() === "CASH";
+  }
+
+  function modeLabel(mode: string | null | undefined) {
+    const value = String(mode || "").toUpperCase();
+    if (!value) return null;
+    if (value === "CASH") return "Cash";
+    if (value === "OTHER") return "Cash + Bank";
+    if (value === "UPI") return "UPI";
+    if (value === "BANK_TRANSFER" || value === "RTGS_NEFT" || value === "CHEQUE" || value === "CARD") {
+      return "Bank";
+    }
+    return value.replace(/_/g, " ");
+  }
+
+  function ledgerTypeLabel(type: string) {
+    if (type === "OPENING") return "Opening";
+    if (type === "PURCHASE") return "Purchase";
+    if (type === "SALE") return "Sale";
+    if (type === "PAYMENT_MADE") return "Money Paid";
+    if (type === "PAYMENT_RECEIVED") return "Money Received";
+    if (type === "CAPITAL_IN") return "Capital In";
+    if (type === "CAPITAL_OUT") return "Drawing";
+    if (type === "WRITE_OFF") return "Write-off";
+    return type.replace(/_/g, " ");
+  }
+
+  const invoiceMoney = new Map<string, { cash: Decimal; bank: Decimal }>();
+  function addInvoiceMoney(id: string | null | undefined, mode: string | null | undefined, amount: Decimal) {
+    if (!id) return;
+    const current = invoiceMoney.get(id) || { cash: new Decimal(0), bank: new Decimal(0) };
+    if (isCashMode(mode)) current.cash = current.cash.plus(amount);
+    else current.bank = current.bank.plus(amount);
+    invoiceMoney.set(id, current);
+  }
+  for (const payment of [...paymentsMade, ...paymentsReceived]) {
+    const paid = new Decimal(payment.amount.toString());
+    addInvoiceMoney(payment.linkedPurchaseId, payment.paymentMode, paid);
+    addInvoiceMoney(payment.linkedSaleId, payment.paymentMode, paid);
+  }
+
+  function metalLabel(row: Purchase | Sale) {
+    const named = row as Purchase & {
+      metal?: { name?: string } | null;
+      purity?: { label?: string } | null;
+    };
+    const label = [named.metal?.name, named.purity?.label].filter(Boolean).join(" · ");
+    return label || null;
+  }
+
+  function invoiceSettlement(id: string, fallbackMode: string | null | undefined) {
+    const split = invoiceMoney.get(id);
+    const cash = split?.cash || new Decimal(0);
+    const bank = split?.bank || new Decimal(0);
+    let mode = modeLabel(fallbackMode);
+    if (cash.gt(0) && bank.gt(0)) mode = "Cash + Bank";
+    else if (cash.gt(0)) mode = "Cash";
+    else if (bank.gt(0)) mode = "Bank";
+    return {
+      cashAmount: moneyFixed(cash),
+      bankAmount: moneyFixed(bank),
+      mode,
+    };
+  }
+
+  function paymentSettlement(payment: (typeof paymentsMade)[number]) {
+    const paid = new Decimal(payment.amount.toString());
+    const cash = isCashMode(payment.paymentMode);
+    const account = (payment as Payment & {
+      bankAccount?: { accountName?: string | null; bankName?: string | null } | null;
+    }).bankAccount;
+    const bankName = account?.accountName || account?.bankName || null;
+    const label = modeLabel(payment.paymentMode);
+    return {
+      cashAmount: cash ? paid.toFixed(2) : null,
+      bankAmount: cash ? null : paid.toFixed(2),
+      mode: !cash && bankName ? `${label} · ${bankName}` : label,
+    };
+  }
+
   // Combine chronological history (opening first in list when present)
-  const recentTransactions: Array<{
-    id: string;
-    date: Date;
-    type:
-      | "OPENING"
-      | "PURCHASE"
-      | "SALE"
-      | "PAYMENT_MADE"
-      | "PAYMENT_RECEIVED"
-      | "CAPITAL_IN"
-      | "CAPITAL_OUT";
-    reference: string;
-    amount: Decimal;
-    status: string;
-  }> = [];
+  const recentTransactions: PartyOutstandingSummary["recentTransactions"] = [];
 
   if (!openingDebit.isZero() || !openingCredit.isZero()) {
     const openingDate = counterparty.openingBalanceDate
@@ -976,9 +1375,11 @@ export async function getPartyOutstanding(counterpartyId: string): Promise<Party
       id: `opening-${counterparty.id}`,
       date: openingDate,
       type: "OPENING",
+      typeLabel: ledgerTypeLabel("OPENING"),
       reference: "Opening Balance",
       amount: openingDebit.minus(openingCredit),
       status: "OPENING",
+      ...blankDetail,
     });
   }
 
@@ -987,9 +1388,14 @@ export async function getPartyOutstanding(counterpartyId: string): Promise<Party
       id: p.id,
       date: p.date,
       type: "PURCHASE",
+      typeLabel: ledgerTypeLabel("PURCHASE"),
       reference: p.invoiceNumber,
       amount: new Decimal(p.totalAmount.toString()),
       status: p.status,
+      metal: metalLabel(p),
+      weightGrams: p.weightGrams != null ? String(p.weightGrams) : null,
+      ratePerGram: p.ratePerGram != null ? String(p.ratePerGram) : null,
+      ...invoiceSettlement(p.id, p.paymentMode),
     });
   });
 
@@ -998,9 +1404,14 @@ export async function getPartyOutstanding(counterpartyId: string): Promise<Party
       id: s.id,
       date: s.date,
       type: "SALE",
+      typeLabel: ledgerTypeLabel("SALE"),
       reference: s.invoiceNumber,
       amount: new Decimal(s.totalAmount.toString()),
       status: s.status,
+      metal: metalLabel(s),
+      weightGrams: s.weightGrams != null ? String(s.weightGrams) : null,
+      ratePerGram: s.ratePerGram != null ? String(s.ratePerGram) : null,
+      ...invoiceSettlement(s.id, s.paymentMode),
     });
   });
 
@@ -1015,24 +1426,49 @@ export async function getPartyOutstanding(counterpartyId: string): Promise<Party
   }
 
   paymentsMade.forEach((p) => {
+    const type = paymentLedgerType(p.voucherKind, "PAYMENT_MADE");
     recentTransactions.push({
       id: p.id,
       date: p.date,
-      type: paymentLedgerType(p.voucherKind, "PAYMENT_MADE"),
+      type,
+      typeLabel: ledgerTypeLabel(type),
       reference: p.paymentNumber,
       amount: new Decimal(p.amount.toString()),
       status: p.status,
+      metal: null,
+      weightGrams: null,
+      ratePerGram: null,
+      ...paymentSettlement(p),
     });
   });
 
   paymentsReceived.forEach((p) => {
+    const type = paymentLedgerType(p.voucherKind, "PAYMENT_RECEIVED");
     recentTransactions.push({
       id: p.id,
       date: p.date,
-      type: paymentLedgerType(p.voucherKind, "PAYMENT_RECEIVED"),
+      type,
+      typeLabel: ledgerTypeLabel(type),
       reference: p.paymentNumber,
       amount: new Decimal(p.amount.toString()),
       status: p.status,
+      metal: null,
+      weightGrams: null,
+      ratePerGram: null,
+      ...paymentSettlement(p),
+    });
+  });
+
+  writeOffs.forEach((w) => {
+    recentTransactions.push({
+      id: w.id,
+      date: w.date,
+      type: "WRITE_OFF",
+      typeLabel: ledgerTypeLabel("WRITE_OFF"),
+      reference: `${w.writeOffNumber} · ${w.book.replace(/_/g, " ")}${w.reason ? ` (${w.reason})` : ""}`,
+      amount: new Decimal(w.amount.toString()),
+      status: w.status,
+      ...blankDetail,
     });
   });
 

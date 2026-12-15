@@ -34,6 +34,7 @@ import { OperationalRecord } from "./models/OperationalRecord";
 import { BankAccount } from "./models/BankAccount";
 import { BankLedger } from "./models/BankLedger";
 import { PartyCreditEntry } from "./models/PartyCreditEntry";
+import { PartyWriteOff } from "./models/PartyWriteOff";
 
 export * from "./types";
 
@@ -228,6 +229,11 @@ export function initAssociations() {
   PartyCreditEntry.belongsTo(Counterparty, { foreignKey: "counterpartyId", as: "counterparty" });
   PartyCreditEntry.belongsTo(User, { foreignKey: "createdById", as: "createdBy" });
 
+  // PartyWriteOff relations
+  Counterparty.hasMany(PartyWriteOff, { foreignKey: "counterpartyId", as: "writeOffs" });
+  PartyWriteOff.belongsTo(Counterparty, { foreignKey: "counterpartyId", as: "counterparty" });
+  PartyWriteOff.belongsTo(User, { foreignKey: "createdById", as: "createdBy" });
+
   associationsInitialized = true;
 }
 
@@ -284,6 +290,7 @@ export {
   BankAccount,
   BankLedger,
   PartyCreditEntry,
+  PartyWriteOff,
 };
 
 export default sequelize;

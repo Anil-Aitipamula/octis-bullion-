@@ -3,6 +3,7 @@ import { AppSetting } from "@/backend/db/models/AppSetting";
 import { BankAccount } from "@/backend/db/models/BankAccount";
 import { Counterparty } from "@/backend/db/models/Counterparty";
 import { runTransaction } from "@/backend/db";
+import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
 import { writeAudit } from "./audit-service";
 
 export const CASH_LEDGER_OPENING_KEY = "cash_ledger_opening";
@@ -93,6 +94,7 @@ export async function setPartyLedgerOpening(input: {
   if (!amount.isFinite() || amount.isNegative()) {
     throw new Error("Opening balance must be zero or positive.");
   }
+  await ensurePartyCreditSchema();
   return runTransaction(async (t) => {
     const party = await Counterparty.findByPk(input.counterpartyId, {
       transaction: t,

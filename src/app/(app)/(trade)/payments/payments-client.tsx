@@ -2,13 +2,14 @@
 
 import React, { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { formatCurrency, formatDate, formatPartyLabel } from "@/shared/utils/helpers";
+import { formatCurrency, formatDate, formatGrams, formatPartyLabel } from "@/shared/utils/helpers";
 import {
   Wallet,
   ArrowDownLeft,
   ArrowUpRight,
   Search,
   Printer,
+  Pencil,
   RotateCcw,
   CheckCircle2,
   AlertCircle,
@@ -23,9 +24,11 @@ import {
 import {
   createPaymentAction,
   cancelPaymentAction,
+  editPaymentAction,
   getPartyOutstandingAction,
 } from "@/backend/actions/payment-actions";
 import { DateFilterBar, useUrlDateRange } from "@/frontend/components/ui/date-filter-bar";
+import { PartyCustomerSelectRow } from "@/frontend/components/parties/party-customer-select-row";
 import { GsKpiCard, GsKpiGrid } from "@/frontend/components/ui/gs-kpi";
 import { inDateRange } from "@/shared/utils/dates";
 import { PaymentVoucherSlipDialog } from "@/frontend/components/payments/payment-voucher-slip-dialog";
@@ -53,7 +56,7 @@ interface PaymentItem {
   id: string;
   paymentNumber: string;
   type: "PAYMENT_MADE" | "PAYMENT_RECEIVED";
-  counterpartyId: string;
+  counterpartyId: string | null;
   partyName: string;
   date: string;
   amount: string;
@@ -64,6 +67,10 @@ interface PaymentItem {
   linkedPurchaseId: string | null;
   linkedSaleId: string | null;
   cashDenominations: any;
+  voucherKind?: VoucherKind | null;
+  expenseCategory?: string | null;
+  expenseSubcategory?: string | null;
+  updatedAt: string;
   status: "POSTED" | "CANCELLED";
   cancelReason: string | null;
   cancelledAt: string | null;
@@ -137,6 +144,8 @@ export function PaymentsClient({
 
   // Create Modal State
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [editingPayment, setEditingPayment] = useState<PaymentItem | null>(null);
+  const [editReason, setEditReason] = useState("");
   const [formType, setFormType] = useState<"PAYMENT_RECEIVED" | "PAYMENT_MADE">("PAYMENT_RECEIVED");
   const [voucherKind, setVoucherKind] = useState<VoucherKind>(VOUCHER_KIND.PARTY);
   const [expenseCategory, setExpenseCategory] = useState<string>("utilities");
@@ -268,6 +277,12 @@ export function PaymentsClient({
   });
 
   const expensePreset = findShopExpensePreset(expenseCategory);
+  const paymentCustomers = availableCounterparties.filter(
+    (c) => c.type === "CUSTOMER" || c.type === "BOTH",
+  );
+  const paymentVendors = availableCounterparties.filter(
+    (c) => c.type === "SUPPLIER" || c.type === "BOTH",
+  );
 
   // Linked invoice choices
   const availablePurchases = purchases.filter((p) => p.counterpartyId === counterpartyId);
@@ -293,6 +308,10 @@ export function PaymentsClient({
     }
     if (isExpense && !expenseCategory) {
       setCreateError("Select an expense category");
+      return;
+    }
+    if (editingPayment && editReason.trim().length < 3) {
+      setCreateError("Enter a reason for the edit.");
       return;
     }
     if (amountNum <= 0) {
@@ -329,6 +348,30 @@ export function PaymentsClient({
 
       if (paymentMode === "CASH" && calculatedCashTotal > 0) {
         payload.cashDenominations = denoms;
+      }
+
+      if (editingPayment) {
+        try {
+          const result = await editPaymentAction({
+            paymentId: editingPayment.id,
+            expectedUpdatedAt: editingPayment.updatedAt,
+            reason: editReason,
+            voucher: payload,
+          });
+          if (!result.success) {
+            setCreateError(result.error || "Failed to save the voucher.");
+            return;
+          }
+          setSuccessMsg(result.replaced
+            ? `Voucher corrected. Replacement ${result.paymentNumber} posted.`
+            : `Voucher ${result.paymentNumber} updated.`);
+          setShowCreateModal(false);
+          resetForm();
+          router.refresh();
+        } catch {
+          setCreateError("The edit could not be confirmed. Check the Payments register before trying again.");
+        }
+        return;
       }
 
       let res: Awaited<ReturnType<typeof createPaymentAction>>;
@@ -418,7 +461,8 @@ export function PaymentsClient({
   };
 
   // Load Party Ledger
-  const handleOpenPartyLedger = async (cId: string) => {
+  const handleOpenPartyLedger = async (cId: string | null) => {
+    if (!cId) return;
     setLoadingLedger(true);
     setPartyLedger(null);
     try {
@@ -437,6 +481,8 @@ export function PaymentsClient({
 
   const resetForm = () => {
     setCreateError(null);
+    setEditingPayment(null);
+    setEditReason("");
     setCounterpartyId("");
     setAmount("");
     setBankAccountId("");
@@ -468,6 +514,37 @@ export function PaymentsClient({
   const openVoucher = (kind: VoucherKind) => {
     resetForm();
     applyVoucherKind(kind);
+    setShowCreateModal(true);
+  };
+
+  const openEditVoucher = (payment: PaymentItem) => {
+    if (payment.paymentMode === "CHEQUE") return;
+    resetForm();
+    setEditingPayment(payment);
+    setVoucherKind(payment.voucherKind || VOUCHER_KIND.PARTY);
+    setFormType(payment.type);
+    setCounterpartyId(payment.counterpartyId || "");
+    setAmount(payment.amount);
+    setPaymentMode(payment.paymentMode as typeof paymentMode);
+    setBankAccountId(payment.bankAccountId || "");
+    setDate(payment.date.slice(0, 10));
+    setReferenceNumber(payment.referenceNumber || "");
+    setLinkedPurchaseId(payment.linkedPurchaseId || "");
+    setLinkedSaleId(payment.linkedSaleId || "");
+    setNotes(payment.notes || "");
+    setExpenseCategory(payment.expenseCategory || "utilities");
+    setExpenseSubcategory(payment.expenseSubcategory || "");
+    const cash = payment.cashDenominations;
+    if (typeof cash === "string") {
+      try {
+        const counts = JSON.parse(cash);
+        if (counts && typeof counts === "object") setDenoms(counts);
+      } catch {
+        // Older records can carry an empty or invalid denomination string.
+      }
+    } else if (cash) {
+      setDenoms(cash);
+    }
     setShowCreateModal(true);
   };
 
@@ -801,6 +878,18 @@ export function PaymentsClient({
                         >
                           <Printer className="h-3.5 w-3.5" />
                         </button>
+                        {p.status === "POSTED" && currentUser.role === "ADMIN" && p.paymentMode !== "CHEQUE" && (
+                          <button
+                            type="button"
+                            disabled={isPending}
+                            onClick={() => openEditVoucher(p)}
+                            title="Edit voucher"
+                            aria-label={`Edit voucher ${p.paymentNumber}`}
+                            className="rounded-lg p-1.5 text-[var(--brown-light)] hover:bg-[var(--cream-dark)] hover:text-[var(--brown)] disabled:opacity-40"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                         {p.status === "POSTED" && currentUser.role === "ADMIN" && (
                           <button
                             type="button"
@@ -849,7 +938,9 @@ export function PaymentsClient({
                   )}
                 </div>
                 <h3 id="payment-voucher-title" className="font-bold text-base text-[var(--brown)]">
-                  {voucherKind === VOUCHER_KIND.SHOP_EXPENSE
+                  {editingPayment
+                    ? `Edit ${editingPayment.paymentNumber}`
+                    : voucherKind === VOUCHER_KIND.SHOP_EXPENSE
                     ? "Shop Expense Voucher"
                     : voucherKind === VOUCHER_KIND.CAPITAL_IN
                       ? "Capital Introduction"
@@ -943,6 +1034,10 @@ export function PaymentsClient({
                         onChange={(e) => setExpenseSubcategory(e.target.value)}
                         className="input-gold w-full text-sm"
                       >
+                        {editingPayment && expenseSubcategory &&
+                          !expensePreset.subs.some((subcategory) => subcategory === expenseSubcategory) && (
+                            <option value={expenseSubcategory}>{expenseSubcategory}</option>
+                          )}
                         {expensePreset.subs.map((s) => (
                           <option key={s} value={s}>
                             {s}
@@ -963,34 +1058,25 @@ export function PaymentsClient({
               )}
 
               {/* Counterparty Selection */}
-              {voucherKind !== VOUCHER_KIND.SHOP_EXPENSE && (
+              {voucherKind === VOUCHER_KIND.PARTY && (
               <div className="space-y-1">
-                <label className="font-semibold text-[var(--brown)]">
-                  {voucherKind === VOUCHER_KIND.CAPITAL_IN || voucherKind === VOUCHER_KIND.CAPITAL_OUT
-                    ? "Owner / Partner *"
-                    : "Party (customer or supplier) *"}
-                </label>
-                <select
+                <PartyCustomerSelectRow
+                  customers={paymentCustomers}
+                  parties={paymentVendors}
                   value={counterpartyId}
-                  onChange={(e) => setCounterpartyId(e.target.value)}
-                  className="input-gold w-full text-sm"
+                  onChange={(id) => {
+                    setCounterpartyId(id);
+                    setLinkedPurchaseId("");
+                    setLinkedSaleId("");
+                  }}
                   required
-                >
-                  <option value="">-- Select --</option>
-                  {availableCounterparties.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {formatPartyLabel(c)} {c.phone ? `(${c.phone})` : ""} [{c.type}]
-                    </option>
-                  ))}
-                </select>
-                {(voucherKind === VOUCHER_KIND.CAPITAL_IN ||
-                  voucherKind === VOUCHER_KIND.CAPITAL_OUT) &&
-                  availableCounterparties.length === 0 && (
-                  <p className="text-[11px] text-[var(--brown-light)]">
-                    No Owner/Partner parties yet. Add one under Parties with role Owner or Partner.
-                  </p>
-                )}
-                {counterpartyId && voucherKind === VOUCHER_KIND.PARTY && (
+                  returnTo="/payments"
+                  customerLabel="Customer"
+                  partyLabel="Vendor"
+                  fieldClassName="input-gold w-full text-sm"
+                  labelClassName="font-semibold text-[var(--brown)]"
+                />
+                {counterpartyId && (
                   <p className="text-[11px] text-[var(--brown-light)]">
                     {partyPosition?.phone ? `Contact ${partyPosition.phone}. ` : ""}
                     {partyPosition
@@ -1002,6 +1088,37 @@ export function PaymentsClient({
                     {partyPosition && Number(partyPosition.vendorCredit || 0) > 0
                       ? ` · Vendor credit: ${formatCurrency(partyPosition.vendorCredit!)}`
                       : ""}
+                  </p>
+                )}
+              </div>
+              )}
+              {(voucherKind === VOUCHER_KIND.CAPITAL_IN || voucherKind === VOUCHER_KIND.CAPITAL_OUT) && (
+              <div className="space-y-1">
+                <label className="font-semibold text-[var(--brown)]">Owner / Partner *</label>
+                <select
+                  value={counterpartyId}
+                  onChange={(e) => {
+                    setCounterpartyId(e.target.value);
+                    setLinkedPurchaseId("");
+                    setLinkedSaleId("");
+                  }}
+                  className="input-gold w-full text-sm"
+                  required
+                >
+                  <option value="">-- Select --</option>
+                  {editingPayment?.counterpartyId &&
+                    !availableCounterparties.some((party) => party.id === editingPayment.counterpartyId) && (
+                      <option value={editingPayment.counterpartyId}>{editingPayment.partyName}</option>
+                    )}
+                  {availableCounterparties.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {formatPartyLabel(c)} {c.phone ? `(${c.phone})` : ""}
+                    </option>
+                  ))}
+                </select>
+                {availableCounterparties.length === 0 && (
+                  <p className="text-[11px] text-[var(--brown-light)]">
+                    No Owner/Partner parties yet. Add one under Parties with role Owner or Partner.
                   </p>
                 )}
               </div>
@@ -1079,6 +1196,12 @@ export function PaymentsClient({
                     className="input-gold w-full text-sm"
                   >
                     <option value="">-- Select account --</option>
+                    {editingPayment?.bankAccountId &&
+                      !bankAccounts.some((account) => account.id === editingPayment.bankAccountId) && (
+                        <option value={editingPayment.bankAccountId}>
+                          {editingPayment.bankAccount?.accountName || "Previous bank account"}
+                        </option>
+                      )}
                     {bankAccounts.map((account) => (
                       <option key={account.id} value={account.id}>
                         {account.accountName} · {account.bankName} ({account.accountReference})
@@ -1172,6 +1295,10 @@ export function PaymentsClient({
                     className="input-gold w-full text-sm"
                   >
                     <option value="">-- None / On Account --</option>
+                    {editingPayment?.sale && linkedSaleId === editingPayment.sale.id &&
+                      !availableSales.some((sale) => sale.id === linkedSaleId) && (
+                        <option value={linkedSaleId}>{editingPayment.sale.invoiceNumber}</option>
+                      )}
                     {availableSales.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.invoiceNumber} (₹{parseFloat(s.totalAmount).toLocaleString("en-IN")})
@@ -1185,6 +1312,10 @@ export function PaymentsClient({
                     className="input-gold w-full text-sm"
                   >
                     <option value="">-- None / On Account --</option>
+                    {editingPayment?.purchase && linkedPurchaseId === editingPayment.purchase.id &&
+                      !availablePurchases.some((purchase) => purchase.id === linkedPurchaseId) && (
+                        <option value={linkedPurchaseId}>{editingPayment.purchase.invoiceNumber}</option>
+                      )}
                     {availablePurchases.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.invoiceNumber} (₹{parseFloat(p.totalAmount).toLocaleString("en-IN")})
@@ -1205,6 +1336,26 @@ export function PaymentsClient({
                 />
               </div>
 
+              {editingPayment && (
+                <div className="space-y-1">
+                  <label htmlFor="payment-edit-reason" className="font-semibold text-[var(--brown)]">
+                    Reason for edit *
+                  </label>
+                  <input
+                    id="payment-edit-reason"
+                    type="text"
+                    required
+                    minLength={3}
+                    maxLength={180}
+                    value={editReason}
+                    onChange={(e) => setEditReason(e.target.value)}
+                    className="input-gold w-full text-sm"
+                  />
+                  <p className="text-[11px] text-[var(--brown-light)]">
+                    Changes to the amount, date, party, direction, payment mode, or invoice reverse this voucher and post a replacement.
+                  </p>
+                </div>
+              )}
               {/* Submit Buttons */}
               {createError && (
                 <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
@@ -1234,7 +1385,7 @@ export function PaymentsClient({
                   ) : (
                     <CheckCircle2 className="h-4 w-4" />
                   )}
-                  <span>{voucherKind === VOUCHER_KIND.SHOP_EXPENSE ? "Post Expense" : "Post Payment"}</span>
+                  <span>{editingPayment ? "Save Changes" : voucherKind === VOUCHER_KIND.SHOP_EXPENSE ? "Post Expense" : "Post Payment"}</span>
                 </button>
               </div>
             </form>
@@ -1245,7 +1396,7 @@ export function PaymentsClient({
       {/* ==================== PARTY OUTSTANDING / LEDGER MODAL ==================== */}
       {(partyLedger || loadingLedger) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fadeIn">
-          <div className="max-h-[90vh] w-full max-w-2xl space-y-5 overflow-y-auto rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)] p-6">
+          <div className="max-h-[90vh] w-full max-w-6xl space-y-5 overflow-y-auto rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)] p-6">
             <div className="flex items-center justify-between border-b border-[var(--gs-border)] pb-3">
               <div>
                 <h3 className="flex items-center gap-2 text-base font-bold text-[var(--brown)]">
@@ -1315,30 +1466,36 @@ export function PaymentsClient({
                   <h4 className="text-xs font-bold text-[var(--brown)]">
                     Transaction History & Payments
                   </h4>
-                  <div className="overflow-hidden rounded-xl border border-[var(--gs-border)]">
-                    <table className="w-full text-left text-xs">
+                  <div className="overflow-x-auto rounded-xl border border-[var(--gs-border)]">
+                    <table className="w-full min-w-[52rem] text-left text-xs">
                       <thead className="bg-[var(--cream-dark)] text-[10px] uppercase text-[var(--brown)]">
                         <tr>
                           <th className="px-3 py-2.5">Date</th>
                           <th className="px-3 py-2.5">Type</th>
                           <th className="px-3 py-2.5">Reference</th>
+                          <th className="px-3 py-2.5">Metal</th>
+                          <th className="px-3 py-2.5 text-right">Weight</th>
+                          <th className="px-3 py-2.5 text-right">Rate/g</th>
+                          <th className="px-3 py-2.5">Mode</th>
+                          <th className="px-3 py-2.5 text-right">Cash</th>
+                          <th className="px-3 py-2.5 text-right">Bank</th>
                           <th className="px-3 py-2.5 text-right">Amount</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[var(--gs-border)]">
                         {partyLedger.recentTransactions.length === 0 ? (
                           <tr>
-                            <td colSpan={4} className="py-6 text-center text-[var(--brown-light)]">
+                            <td colSpan={10} className="py-6 text-center text-[var(--brown-light)]">
                               No history recorded yet for this party.
                             </td>
                           </tr>
                         ) : (
                           partyLedger.recentTransactions.map((tx: any, idx: number) => (
                             <tr key={`${tx.id}-${idx}`} className="hover:bg-[var(--cream)]/60">
-                              <td className="px-3 py-2 font-mono text-[var(--brown-light)]">
+                              <td className="whitespace-nowrap px-3 py-2 font-mono text-[var(--brown-light)]">
                                 {formatDate(tx.date)}
                               </td>
-                              <td className="px-3 py-2">
+                              <td className="whitespace-nowrap px-3 py-2">
                                 <span
                                   className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
                                     tx.type === "SALE" || tx.type === "PAYMENT_RECEIVED"
@@ -1346,11 +1503,25 @@ export function PaymentsClient({
                                       : "bg-[var(--cream-dark)] text-[var(--brown)]"
                                   }`}
                                 >
-                                  {tx.type}
+                                  {tx.typeLabel || tx.type}
                                 </span>
                               </td>
-                              <td className="px-3 py-2 font-mono text-[var(--gs-primary)]">{tx.reference}</td>
-                              <td className="px-3 py-2 text-right font-mono font-semibold text-[var(--brown)]">
+                              <td className="whitespace-nowrap px-3 py-2 font-mono text-[var(--gs-primary)]">{tx.reference}</td>
+                              <td className="whitespace-nowrap px-3 py-2 text-[var(--brown)]">{tx.metal || "—"}</td>
+                              <td className="whitespace-nowrap px-3 py-2 text-right font-mono text-[var(--brown)]">
+                                {tx.weightGrams ? formatGrams(tx.weightGrams) : "—"}
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2 text-right font-mono text-[var(--brown)]">
+                                {tx.ratePerGram && Number(tx.ratePerGram) > 0 ? formatCurrency(tx.ratePerGram) : "—"}
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2 text-[var(--brown)]">{tx.mode || "—"}</td>
+                              <td className="whitespace-nowrap px-3 py-2 text-right font-mono text-[var(--brown)]">
+                                {tx.cashAmount ? formatCurrency(tx.cashAmount) : "—"}
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2 text-right font-mono text-[var(--brown)]">
+                                {tx.bankAmount ? formatCurrency(tx.bankAmount) : "—"}
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2 text-right font-mono font-semibold text-[var(--brown)]">
                                 {formatCurrency(tx.amount.toString())}
                               </td>
                             </tr>

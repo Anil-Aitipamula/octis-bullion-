@@ -10,6 +10,7 @@ export const VOUCHER_PREFIX = {
   CAPITAL_OUT: "DRW",
   SETTLEMENT: "SET",
   RATE_BLOCK: "RB",
+  WRITE_OFF: "WO",
 } as const;
 
 export type VoucherPrefix = (typeof VOUCHER_PREFIX)[keyof typeof VOUCHER_PREFIX];

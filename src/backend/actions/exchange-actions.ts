@@ -51,6 +51,8 @@ export async function postExchangeAction(
     bankAmount?: string;
     creditUsed?: string;
     creditBook?: "CUSTOMER" | "VENDOR";
+    writeOffAmount?: string;
+    waiveExcess?: boolean;
     bankAccountId?: string | null;
   },
 ) {
@@ -61,6 +63,8 @@ export async function postExchangeAction(
       bankAmount: cashBank?.bankAmount,
       creditUsed: cashBank?.creditUsed,
       creditBook: cashBank?.creditBook,
+      writeOffAmount: cashBank?.writeOffAmount,
+      waiveExcess: cashBank?.waiveExcess,
       bankAccountId: cashBank?.bankAccountId,
     });
     refresh();
@@ -79,6 +83,8 @@ export async function recordExchangePaymentAction(formData: unknown) {
       bankAmount: parsed.bankAmount,
       creditUsed: parsed.creditUsed,
       creditBook: parsed.creditBook,
+      writeOffAmount: parsed.writeOffAmount,
+      waiveExcess: parsed.waiveExcess,
       bankAccountId: parsed.bankAccountId,
     });
     refresh();

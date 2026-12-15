@@ -154,6 +154,11 @@ export function MetalPurityField({
                 applyCustom();
               }
             }}
+            onBlur={(e) => {
+              const nextTarget = e.relatedTarget as HTMLElement | null;
+              if (nextTarget && e.currentTarget.parentElement?.contains(nextTarget)) return;
+              if (customText.trim()) applyCustom();
+            }}
             className={`${className} flex-1 font-mono`}
             placeholder="%"
             title="Percent, fineness, or karat — 8 or 8K, 91.6, 916"
@@ -212,6 +217,9 @@ export function MetalPurityField({
             {option.label}
           </option>
         ))}
+        {selectedValue && !choices.some((c) => c.value === selectedValue) && (
+          <option value={selectedValue}>{selectedRow?.label || selectedValue}</option>
+        )}
         <option value="CUSTOM">Custom</option>
       </select>
       {error && <p className="text-[10px] text-rose-600">{error}</p>}

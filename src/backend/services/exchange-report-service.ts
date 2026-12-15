@@ -15,6 +15,7 @@ import Decimal from "decimal.js";
 import { Op } from "sequelize";
 import { ExchangeEntry, ExchangeItem, Metal } from "@/backend/db";
 import { ensureExchangeSchema } from "@/backend/db/ensure-exchange";
+import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
 import { lineMetrics } from "@/shared/assay/line-metrics";
 
 export type ExchangeReportLine = {
@@ -97,7 +98,7 @@ export async function getExchangeReport(filters: {
   metalId?: string | null;
   search?: string | null;
 }): Promise<ExchangeReportResult> {
-  await ensureExchangeSchema();
+  await Promise.all([ensureExchangeSchema(), ensurePartyCreditSchema()]);
 
   const metals = (
     await Metal.findAll({

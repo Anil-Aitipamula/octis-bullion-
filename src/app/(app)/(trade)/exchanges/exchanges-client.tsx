@@ -271,7 +271,7 @@ function exchangeTxnLabel(mode: Mode) {
 }
 
 function exchangeBillLabel(mode: Mode) {
-  return mode === "SELL" ? "Delivered" : "Received";
+  return mode === "SELL" ? "Issued" : "Received";
 }
 
 function exchangeRateDisplay(entry: ExchangeRow) {
@@ -359,6 +359,8 @@ export function ExchangesClient({
   const [bankAmount, setBankAmount] = useState("");
   const [creditUsed, setCreditUsed] = useState("");
   const [creditTouched, setCreditTouched] = useState(false);
+  const [writeOffAmount, setWriteOffAmount] = useState("");
+  const [waiveExcess, setWaiveExcess] = useState(false);
   const [availableCustomerCredit, setAvailableCustomerCredit] = useState("0");
   const [availableVendorCredit, setAvailableVendorCredit] = useState("0");
   const [bankAccountError, setBankAccountError] = useState<string | null>(null);
@@ -600,6 +602,8 @@ export function ExchangesClient({
     setBankAmount("");
     setCreditUsed("");
     setCreditTouched(false);
+    setWriteOffAmount("");
+    setWaiveExcess(false);
     setAvailableCustomerCredit("0");
     setAvailableVendorCredit("0");
     setBankAccountError(null);
@@ -701,6 +705,8 @@ export function ExchangesClient({
     setBankAmount("");
     setCreditUsed("");
     setCreditTouched(true);
+    setWriteOffAmount("");
+    setWaiveExcess(false);
     setAvailableCustomerCredit("0");
     setAvailableVendorCredit("0");
     setBankAccountError(null);
@@ -904,9 +910,19 @@ export function ExchangesClient({
         cashAmount,
         bankAmount,
         creditUsed,
+        writeOffAmount,
+        waiveExcess,
         alreadyPaid,
       }),
-    [settlementInvoiceTotal, cashAmount, bankAmount, creditUsed, alreadyPaid],
+    [
+      settlementInvoiceTotal,
+      cashAmount,
+      bankAmount,
+      creditUsed,
+      writeOffAmount,
+      waiveExcess,
+      alreadyPaid,
+    ],
   );
 
   function save(postAfter: boolean) {
@@ -945,6 +961,9 @@ export function ExchangesClient({
         bankAmount,
         creditUsed: liveSettlement.creditUsed.gt(0) ? liveSettlement.creditUsed.toFixed(2) : undefined,
         creditBook: activeExchangeCreditBook,
+        writeOffAmount:
+          liveSettlement.writeOff.gt(0) ? liveSettlement.writeOff.toFixed(2) : undefined,
+        waiveExcess,
         bankAccountId: bankAccountId || null,
       });
       if (!posted.success) {
@@ -975,8 +994,12 @@ export function ExchangesClient({
 
   function savePostedPayment() {
     if (!editingId) return;
-    if (liveSettlement.amountPaid.lte(0) && liveSettlement.creditUsed.lte(0)) {
-      setError("Enter a cash, bank, or credit amount.");
+    if (
+      liveSettlement.amountPaid.lte(0) &&
+      liveSettlement.creditUsed.lte(0) &&
+      liveSettlement.writeOff.lte(0)
+    ) {
+      setError("Enter a cash, bank, credit, or write-off amount.");
       return;
     }
     if (liveSettlement.bank.gt(0) && !bankAccountId.trim()) {
@@ -991,6 +1014,9 @@ export function ExchangesClient({
         bankAmount,
         creditUsed: liveSettlement.creditUsed.gt(0) ? liveSettlement.creditUsed.toFixed(2) : undefined,
         creditBook: activeExchangeCreditBook,
+        writeOffAmount:
+          liveSettlement.writeOff.gt(0) ? liveSettlement.writeOff.toFixed(2) : undefined,
+        waiveExcess,
         bankAccountId: bankAccountId || null,
       });
       if (!result.success) {
@@ -1706,6 +1732,10 @@ export function ExchangesClient({
                     }}
                     creditLabel={activeExchangeCreditLabels.creditLabel}
                     excessLabel={activeExchangeCreditLabels.excessLabel}
+                    writeOffAmount={writeOffAmount}
+                    onWriteOffAmountChange={setWriteOffAmount}
+                    waiveExcess={waiveExcess}
+                    onWaiveExcessChange={setWaiveExcess}
                     disabled={paymentLocked}
                     showDelivery={false}
                     labelStyle={{ color: "#8b4513" }}
@@ -1755,7 +1785,20 @@ export function ExchangesClient({
           </div>
 
           {/* Fixed footer */}
-          <footer className="flex flex-shrink-0 flex-col gap-2 border-t border-[var(--gs-border)] bg-[#fefdfb] px-4 py-3 sm:flex-row sm:items-center sm:justify-end">
+          <footer className="flex flex-shrink-0 flex-col gap-2 border-t border-[var(--gs-border)] bg-[#fefdfb] px-4 py-3">
+            {error && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700">
+                <span>{error}</span>
+                <button
+                  type="button"
+                  onClick={() => setError("")}
+                  className="shrink-0 text-[10px] font-bold uppercase text-red-600 hover:underline"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
             <button
               type="button"
               onClick={() => {
@@ -1835,6 +1878,7 @@ export function ExchangesClient({
                 Delete
               </button>
             )}
+            </div>
           </footer>
         </form>
 

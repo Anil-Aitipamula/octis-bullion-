@@ -129,6 +129,7 @@ export default async function SalesPage() {
       ratePerGram: String(item.ratePerGram),
       totalAmount: String(item.totalAmount),
       makingCharge: item.makingCharge != null ? String(item.makingCharge) : null,
+      wastage: item.wastage != null ? String(item.wastage) : null,
       bookingRatePerGram: item.bookingRatePerGram != null ? String(item.bookingRatePerGram) : null,
       discountAmount: item.discountAmount != null ? String(item.discountAmount) : null,
       otherCharges: item.otherCharges != null ? String(item.otherCharges) : null,

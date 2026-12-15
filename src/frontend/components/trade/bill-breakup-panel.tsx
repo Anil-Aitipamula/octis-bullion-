@@ -22,6 +22,7 @@ function formatInr(value: string | number | Decimal) {
 export type BillBreakupValues = {
   metalAmount?: string | number | Decimal | null;
   makingCharge?: string | number | Decimal | null;
+  wastage?: string | number | Decimal | null;
   otherCharges?: string | number | Decimal | null;
   /** Optional label for "other" row (e.g. Wastage / Additional) */
   otherLabel?: string;
@@ -39,6 +40,7 @@ export type BillBreakupValues = {
 export function BillBreakupPanel({
   metalAmount,
   makingCharge,
+  wastage,
   otherCharges,
   otherLabel = "Other charges",
   discountAmount,
@@ -51,6 +53,7 @@ export function BillBreakupPanel({
 }: BillBreakupValues & { className?: string }) {
   const metal = money(metalAmount);
   const making = money(makingCharge);
+  const waste = money(wastage);
   const other = money(otherCharges);
   const discount = money(discountAmount);
   const gst = money(gstAmount);
@@ -58,13 +61,14 @@ export function BillBreakupPanel({
   const taxable =
     subtotal != null && subtotal !== ""
       ? money(subtotal)
-      : Decimal.max(metal.plus(making).plus(other).minus(discount), 0).toDecimalPlaces(2);
+      : Decimal.max(metal.plus(making).plus(waste).plus(other).minus(discount), 0).toDecimalPlaces(2);
   const grand = money(grandTotal);
 
   const rows: Array<{ label: string; value: string; tone?: "muted" | "minus" | "gst" | "grand" }> = [
     { label: "Metal", value: `₹${formatInr(metal)}` },
   ];
   if (making.gt(0)) rows.push({ label: "Making", value: `+ ₹${formatInr(making)}` });
+  if (waste.gt(0)) rows.push({ label: "Wastage", value: `+ ₹${formatInr(waste)}` });
   if (other.gt(0)) rows.push({ label: otherLabel, value: `+ ₹${formatInr(other)}` });
   if (discount.gt(0)) rows.push({ label: "Discount", value: `− ₹${formatInr(discount)}`, tone: "minus" });
   rows.push({ label: "Taxable", value: `₹${formatInr(taxable)}`, tone: "muted" });
@@ -133,6 +137,7 @@ export function GstFields({
   onAmountChange,
   taxable,
   disabled,
+  compact = false,
 }: {
   gstPct: string;
   gstAmount: string;
@@ -140,13 +145,20 @@ export function GstFields({
   onAmountChange: (amount: string) => void;
   taxable: string | number | Decimal;
   disabled?: boolean;
+  compact?: boolean;
 }) {
   const taxableDec = money(taxable);
+  const labelClass = compact
+    ? "mb-1 block text-[10px] font-semibold uppercase tracking-wide text-[var(--brown)]"
+    : "mb-1 block text-[10px] font-semibold text-[var(--brown)]";
+  const fieldClass = compact
+    ? "input-gold input-gold-sm font-mono text-right"
+    : "w-full rounded-lg border border-[var(--gs-border)] bg-white px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)] focus:border-[#C59A58] focus:outline-none";
 
   return (
-    <div className="grid grid-cols-2 gap-2">
-      <div>
-        <label className="mb-1 block text-[10px] font-semibold text-[var(--brown)]">GST %</label>
+    <div className={compact ? "grid grid-cols-2 gap-2.5" : "grid grid-cols-2 gap-2"}>
+      <label className="block min-w-0">
+        <span className={labelClass}>GST %</span>
         <input
           type="number"
           min="0"
@@ -163,12 +175,12 @@ export function GstFields({
                 : "";
             onPctChange(pct, computed);
           }}
-          className="w-full rounded-lg border border-[var(--gs-border)] bg-white px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)] focus:border-[#C59A58] focus:outline-none"
+          className={fieldClass}
           placeholder="0"
         />
-      </div>
-      <div>
-        <label className="mb-1 block text-[10px] font-semibold text-[var(--brown)]">GST ₹</label>
+      </label>
+      <label className="block min-w-0">
+        <span className={labelClass}>GST ₹</span>
         <input
           type="number"
           min="0"
@@ -176,10 +188,10 @@ export function GstFields({
           disabled={disabled}
           value={gstAmount}
           onChange={(e) => onAmountChange(e.target.value)}
-          className="w-full rounded-lg border border-[var(--gs-border)] bg-white px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)] focus:border-[#C59A58] focus:outline-none"
+          className={fieldClass}
           placeholder="0.00"
         />
-      </div>
+      </label>
     </div>
   );
 }

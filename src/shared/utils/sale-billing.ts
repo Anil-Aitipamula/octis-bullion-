@@ -4,7 +4,7 @@ import Decimal from "decimal.js";
  * Bullion invoice billing (Purchase / Sale / shared):
  *
  *   Metal Amount = Weight (g) × Rate / g
- *   Subtotal     = Metal Amount + Making + Other − Discount   (floored at 0)
+ *   Subtotal     = Metal Amount + Making + Wastage + Other − Discount   (floored at 0)
  *   GST Amount   = gstAmount override, else Subtotal × gstPct / 100
  *   Grand Total  = Subtotal + GST
  *   Outstanding  = Grand Total − Total Payments
@@ -16,6 +16,8 @@ export type SaleLineBillingInput = {
   weightGrams?: string | number | Decimal | null;
   ratePerGram?: string | number | Decimal | null;
   makingCharge?: string | number | Decimal | null;
+  /** Wastage (₹), added with making before discount and GST. */
+  wastage?: string | number | Decimal | null;
   otherCharges?: string | number | Decimal | null;
   discountAmount?: string | number | Decimal | null;
   /** GST percent (0–100). Used to compute gstAmount when amount is blank. */
@@ -32,6 +34,7 @@ export type SaleLineBillingInput = {
 export type SaleLineBilling = {
   metalAmount: Decimal;
   makingCharge: Decimal;
+  wastage: Decimal;
   otherCharges: Decimal;
   discountAmount: Decimal;
   subtotal: Decimal;
@@ -82,6 +85,7 @@ export function calculateSaleLineBilling(input: SaleLineBillingInput): SaleLineB
   const weight = money(input.weightGrams);
   const rate = money(input.ratePerGram);
   const makingCharge = money(input.makingCharge).toDecimalPlaces(2);
+  const wastage = money(input.wastage).toDecimalPlaces(2);
   const otherCharges = money(input.otherCharges).toDecimalPlaces(2);
   const discountAmount = money(input.discountAmount).toDecimalPlaces(2);
 
@@ -91,7 +95,7 @@ export function calculateSaleLineBilling(input: SaleLineBillingInput): SaleLineB
       : new Decimal(0);
 
   const subtotal = Decimal.max(
-    metalAmount.plus(makingCharge).plus(otherCharges).minus(discountAmount),
+    metalAmount.plus(makingCharge).plus(wastage).plus(otherCharges).minus(discountAmount),
     0,
   ).toDecimalPlaces(2);
 
@@ -107,6 +111,7 @@ export function calculateSaleLineBilling(input: SaleLineBillingInput): SaleLineB
   return {
     metalAmount,
     makingCharge,
+    wastage,
     otherCharges,
     discountAmount,
     subtotal,
@@ -122,6 +127,7 @@ export function calculatePurchaseBilling(input: {
   weightGrams?: string | number | Decimal | null;
   ratePerGram?: string | number | Decimal | null;
   makingCharge?: string | number | Decimal | null;
+  wastage?: string | number | Decimal | null;
   discountAmount?: string | number | Decimal | null;
   gstPct?: string | number | Decimal | null;
   gstAmount?: string | number | Decimal | null;
@@ -135,6 +141,7 @@ export function calculatePurchaseBilling(input: {
 export function calculateSaleBill(lines: SaleLineBillingInput[]): {
   metalAmount: Decimal;
   makingCharge: Decimal;
+  wastage: Decimal;
   otherCharges: Decimal;
   discountAmount: Decimal;
   subtotal: Decimal;
@@ -147,6 +154,7 @@ export function calculateSaleBill(lines: SaleLineBillingInput[]): {
   const computed = lines.map(calculateSaleLineBilling);
   const metalAmount = computed.reduce((s, l) => s.plus(l.metalAmount), new Decimal(0)).toDecimalPlaces(2);
   const makingCharge = computed.reduce((s, l) => s.plus(l.makingCharge), new Decimal(0)).toDecimalPlaces(2);
+  const wastage = computed.reduce((s, l) => s.plus(l.wastage), new Decimal(0)).toDecimalPlaces(2);
   const otherCharges = computed.reduce((s, l) => s.plus(l.otherCharges), new Decimal(0)).toDecimalPlaces(2);
   const discountAmount = computed.reduce((s, l) => s.plus(l.discountAmount), new Decimal(0)).toDecimalPlaces(2);
   const subtotal = computed.reduce((s, l) => s.plus(l.subtotal), new Decimal(0)).toDecimalPlaces(2);
@@ -164,6 +172,7 @@ export function calculateSaleBill(lines: SaleLineBillingInput[]): {
   return {
     metalAmount,
     makingCharge,
+    wastage,
     otherCharges,
     discountAmount,
     subtotal,

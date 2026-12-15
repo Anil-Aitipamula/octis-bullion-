@@ -74,6 +74,8 @@ export const SaveExchangeSchema = z.object({
   bankAmount: optionalDecimal("Bank amount"),
   creditUsed: optionalDecimal("Credit amount"),
   creditBook: z.enum(["CUSTOMER", "VENDOR"]).optional(),
+  writeOffAmount: optionalDecimal("Write-off amount"),
+  waiveExcess: z.boolean().optional(),
   items: z.array(ExchangeItemSchema).min(1, "Add at least one item"),
 }).superRefine((data, ctx) => {
   const paid = Number(data.purchaseReceipt || 0);
@@ -106,6 +108,8 @@ export const ExchangeCashBankSchema = z.object({
   bankAmount: optionalDecimal("Bank amount"),
   creditUsed: optionalDecimal("Credit amount"),
   creditBook: z.enum(["CUSTOMER", "VENDOR"]).optional(),
+  writeOffAmount: optionalDecimal("Write-off amount"),
+  waiveExcess: z.boolean().optional(),
   bankAccountId: z.string().optional().nullable(),
 }).superRefine((data, ctx) => {
   const cash = Number(data.cashAmount || 0);

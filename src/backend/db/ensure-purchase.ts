@@ -10,6 +10,7 @@ export function ensurePurchaseSchema() {
       { name: "paymentDone", mysql: "TINYINT(1) NOT NULL DEFAULT 0", postgres: "boolean NOT NULL DEFAULT false" },
       { name: "deliveryDone", mysql: "TINYINT(1) NOT NULL DEFAULT 0", postgres: "boolean NOT NULL DEFAULT false" },
       { name: "makingCharge", mysql: "DECIMAL(16,2) NULL", postgres: "numeric(16,2)" },
+      { name: "wastage", mysql: "DECIMAL(16,2) NULL", postgres: "numeric(16,2)" },
       { name: "discountAmount", mysql: "DECIMAL(16,2) NULL", postgres: "numeric(16,2)" },
       { name: "gstPct", mysql: "DECIMAL(5,2) NULL", postgres: "numeric(5,2)" },
       { name: "gstAmount", mysql: "DECIMAL(16,2) NULL", postgres: "numeric(16,2)" },

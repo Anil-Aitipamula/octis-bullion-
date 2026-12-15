@@ -34,6 +34,7 @@ async function ensureSaleCommercialSchema() {
     { name: "itemCode", mysql: "VARCHAR(100) NULL", postgres: "varchar(100)" },
     { name: "itemName", mysql: "VARCHAR(191) NULL", postgres: "varchar(191)" },
     { name: "makingCharge", mysql: "DECIMAL(16,2) NULL", postgres: "numeric(16,2)" },
+    { name: "wastage", mysql: "DECIMAL(16,2) NULL", postgres: "numeric(16,2)" },
     { name: "bookingRatePerGram", mysql: "DECIMAL(12,4) NULL", postgres: "numeric(12,4)" },
     { name: "gstPct", mysql: "DECIMAL(5,2) NULL", postgres: "numeric(5,2)" },
     { name: "gstAmount", mysql: "DECIMAL(16,2) NULL", postgres: "numeric(16,2)" },

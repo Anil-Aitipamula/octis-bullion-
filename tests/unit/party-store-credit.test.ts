@@ -11,6 +11,9 @@ import {
   Sale,
   Purchase,
   PartyCreditEntry,
+  PartyWriteOff,
+  ExchangeEntry,
+  ExchangeItem,
   StockMovement,
 } from "../../src/backend/db";
 import { ensurePartyCreditSchema } from "../../src/backend/db/ensure-party-credit";
@@ -22,10 +25,14 @@ import {
 } from "../../src/backend/services/sale-service";
 import {
   createAndPostPurchase,
+  updatePurchase,
   cancelPurchase,
   attachPurchasePaymentSummaries,
 } from "../../src/backend/services/purchase-service";
-import { getPartyOutstanding, cancelPayment } from "../../src/backend/services/payment-service";
+import { saveExchange, postExchange, cancelExchange } from "../../src/backend/services/exchange-service";
+import { getPartyOutstanding, cancelPayment, editPayment } from "../../src/backend/services/payment-service";
+import { createPartyWriteOff, cancelPartyWriteOff } from "../../src/backend/services/party-writeoff-service";
+import { listOutstandingMaster } from "../../src/backend/services/outstanding-service";
 
 describe("Customer Store Credit & Vendor Credit Lifecycle", () => {
   let admin: User;
@@ -33,9 +40,11 @@ describe("Customer Store Credit & Vendor Credit Lifecycle", () => {
   let vendor: Counterparty;
   let metal: Metal;
   let purity: Purity;
+  let purityAlt: Purity;
   const createdSaleIds: string[] = [];
   const createdPurchaseIds: string[] = [];
-  let openingStockId: string | null = null;
+  const createdExchangeIds: string[] = [];
+  const openingStockIds: string[] = [];
 
   beforeAll(async () => {
     await sequelize.authenticate();
@@ -63,7 +72,16 @@ describe("Customer Store Credit & Vendor Credit Lifecycle", () => {
         isActive: true,
       }));
 
-    // Ensure enough stock for sales
+    purityAlt =
+      (await Purity.findOne({ where: { metalId: metal.id, label: "24K" } })) ||
+      (await Purity.create({
+        metalId: metal.id,
+        label: "24K",
+        fineness: "0.9990",
+        isActive: true,
+      }));
+
+    // Ensure enough stock for sales in both purities
     const opening = await StockMovement.create({
       metalId: metal.id,
       purityId: purity.id,
@@ -72,7 +90,16 @@ describe("Customer Store Credit & Vendor Credit Lifecycle", () => {
       createdById: admin.id,
       reference: "Store credit test opening",
     });
-    openingStockId = opening.id;
+    openingStockIds.push(opening.id);
+    const openingAlt = await StockMovement.create({
+      metalId: metal.id,
+      purityId: purityAlt.id,
+      movementType: "OPENING",
+      weightGrams: "1000.0000",
+      createdById: admin.id,
+      reference: "Store credit test opening alt purity",
+    });
+    openingStockIds.push(openingAlt.id);
 
     customer = await Counterparty.create({
       name: `Credit Customer ${Date.now()}`,
@@ -90,22 +117,32 @@ describe("Customer Store Credit & Vendor Credit Lifecycle", () => {
   });
 
   afterAll(async () => {
+    for (const id of createdExchangeIds) {
+      await PartyWriteOff.destroy({ where: { exchangeId: id } }).catch(() => undefined);
+      await PartyCreditEntry.destroy({ where: { exchangeId: id } }).catch(() => undefined);
+      await StockMovement.destroy({ where: { exchangeId: id } }).catch(() => undefined);
+      await ExchangeItem.destroy({ where: { exchangeId: id } }).catch(() => undefined);
+      await ExchangeEntry.destroy({ where: { id } }).catch(() => undefined);
+    }
     for (const id of createdSaleIds) {
+      await PartyWriteOff.destroy({ where: { saleId: id } }).catch(() => undefined);
       await PartyCreditEntry.destroy({ where: { saleId: id } }).catch(() => undefined);
       await Payment.destroy({ where: { linkedSaleId: id } }).catch(() => undefined);
       await StockMovement.destroy({ where: { saleId: id } }).catch(() => undefined);
       await Sale.destroy({ where: { id } }).catch(() => undefined);
     }
     for (const id of createdPurchaseIds) {
+      await PartyWriteOff.destroy({ where: { purchaseId: id } }).catch(() => undefined);
       await PartyCreditEntry.destroy({ where: { purchaseId: id } }).catch(() => undefined);
       await Payment.destroy({ where: { linkedPurchaseId: id } }).catch(() => undefined);
       await StockMovement.destroy({ where: { purchaseId: id } }).catch(() => undefined);
       await Purchase.destroy({ where: { id } }).catch(() => undefined);
     }
+    await PartyWriteOff.destroy({ where: { counterpartyId: [customer.id, vendor.id] } }).catch(() => undefined);
     await PartyCreditEntry.destroy({ where: { counterpartyId: [customer.id, vendor.id] } }).catch(() => undefined);
     await Counterparty.destroy({ where: { id: [customer.id, vendor.id] } }).catch(() => undefined);
-    if (openingStockId) {
-      await StockMovement.destroy({ where: { id: openingStockId } }).catch(() => undefined);
+    for (const stockId of openingStockIds) {
+      await StockMovement.destroy({ where: { id: stockId } }).catch(() => undefined);
     }
   });
 
@@ -274,5 +311,254 @@ describe("Customer Store Credit & Vendor Credit Lifecycle", () => {
     await cancelPurchase(admin.id, "ADMIN", custPurchase.purchase.id, "Customer purchase reversed");
     const outReverted = await getPartyOutstanding(customer.id);
     expect(new Decimal(outReverted.storeCreditBalance).toFixed(2)).toBe(beforeStore.toFixed(2));
+  });
+
+  it("preserves a linked receipt's vendor credit book when replacing the voucher", async () => {
+    const before = await getPartyOutstanding(vendor.id);
+    const { sale } = await createAndPostSale(admin.id, "ADMIN", {
+      invoiceNumber: "",
+      date: new Date("2026-11-12"),
+      buyerName: vendor.name,
+      counterpartyId: vendor.id,
+      metalId: metal.id,
+      purityId: purity.id,
+      weightGrams: "1",
+      ratePerGram: "100",
+      paymentMode: "CASH",
+      cashAmount: "150",
+    });
+    createdSaleIds.push(sale.id);
+    const original = (await Payment.findOne({ where: { linkedSaleId: sale.id } }))!;
+    await editPayment(admin.id, "ADMIN", original.id, original.updatedAt, "Correct receipt amount", {
+      type: "PAYMENT_RECEIVED",
+      counterpartyId: vendor.id,
+      linkedSaleId: sale.id,
+      amount: "140",
+      paymentMode: "CASH",
+    });
+    const after = await getPartyOutstanding(vendor.id);
+    expect(after.vendorCreditBalance.minus(before.vendorCreditBalance).toFixed(2)).toBe("40.00");
+    expect(after.storeCreditBalance.eq(before.storeCreditBalance)).toBe(true);
+    expect(new Decimal((await Sale.findByPk(sale.id))!.excessCredit).toFixed(2)).toBe("40.00");
+  });
+
+  it("writes off excess overpayment or unpaid balance cleanly and supports standalone write-off reversal", async () => {
+    const woCustomer = await Counterparty.create({
+      name: `WO Customer ${Date.now()}`,
+      type: "CUSTOMER",
+      phone: "9900003333",
+      isActive: true,
+    });
+
+    try {
+      // Case A: Excess waived (photo: 26,333.16 bill paid 26,533.00 cash with waiveExcess=true)
+      const { sale: sWaive } = await createAndPostSale(admin.id, "ADMIN", {
+        invoiceNumber: `WO-EX-${Date.now()}`,
+        date: new Date(),
+        buyerName: woCustomer.name,
+        counterpartyId: woCustomer.id,
+        paymentMode: "CASH",
+        deliveryDone: true,
+        cashAmount: "26533.00",
+        waiveExcess: true,
+        items: [
+          {
+            metalId: metal.id,
+            purityId: purity.id,
+            weightGrams: "1.0000",
+            ratePerGram: "26333.16",
+          },
+        ],
+      });
+      createdSaleIds.push(sWaive.id);
+
+      const outAfterWaive = await getPartyOutstanding(woCustomer.id);
+      expect(outAfterWaive.storeCreditBalance.toFixed(2)).toBe("0.00");
+      expect(outAfterWaive.netOutstanding.toFixed(2)).toBe("0.00");
+      expect(new Decimal(sWaive.excessCredit).toFixed(2)).toBe("0.00");
+      const woRow = await PartyWriteOff.findOne({ where: { saleId: sWaive.id, status: "POSTED" } });
+      expect(woRow).not.toBeNull();
+      expect(new Decimal(woRow!.amount).toFixed(2)).toBe("199.84");
+
+      // Case B: Invoice write-off of unpaid balance (1000 bill, 990 cash, 10 write-off)
+      const { sale: sInvWo } = await createAndPostSale(admin.id, "ADMIN", {
+        invoiceNumber: `WO-BAL-${Date.now()}`,
+        date: new Date(),
+        buyerName: woCustomer.name,
+        counterpartyId: woCustomer.id,
+        paymentMode: "CASH",
+        deliveryDone: true,
+        cashAmount: "990.00",
+        writeOffAmount: "10.00",
+        items: [
+          {
+            metalId: metal.id,
+            purityId: purity.id,
+            weightGrams: "1.0000",
+            ratePerGram: "1000.00",
+          },
+        ],
+      });
+      createdSaleIds.push(sInvWo.id);
+      const [sInvWoRow] = await attachSalePaymentSummaries([
+        (await Sale.findByPk(sInvWo.id))!.get({ plain: true }),
+      ]);
+      expect(sInvWoRow.paymentStatus).toBe("PAID");
+      expect(new Decimal(sInvWoRow.amountPaid).toFixed(2)).toBe("1000.00");
+
+      // Case C: Standalone receivable write-off + cancellation
+      const { sale: sUnpaid } = await createAndPostSale(admin.id, "ADMIN", {
+        invoiceNumber: `WO-ST-${Date.now()}`,
+        date: new Date(),
+        buyerName: woCustomer.name,
+        counterpartyId: woCustomer.id,
+        paymentMode: "CASH",
+        deliveryDone: true,
+        items: [
+          {
+            metalId: metal.id,
+            purityId: purity.id,
+            weightGrams: "1.0000",
+            ratePerGram: "500.00",
+          },
+        ],
+      });
+      createdSaleIds.push(sUnpaid.id);
+
+      const outBeforeStandalone = await getPartyOutstanding(woCustomer.id);
+      const createdWo = await createPartyWriteOff(admin.id, "ADMIN", {
+        counterpartyId: woCustomer.id,
+        book: "RECEIVABLE",
+        amount: "50.00",
+        reason: "Test write-off",
+      });
+      const outAfterStandalone = await getPartyOutstanding(woCustomer.id);
+      expect(
+        outBeforeStandalone.customerReceivableOutstanding
+          .minus(outAfterStandalone.customerReceivableOutstanding)
+          .toFixed(2),
+      ).toBe("50.00");
+
+      const master = await listOutstandingMaster();
+      const custMaster = master.rows.find((r) => r.id === woCustomer.id);
+      expect(custMaster).toBeDefined();
+      expect(new Decimal(custMaster!.cash).toFixed(2)).toBe(
+        outAfterStandalone.netOutstanding.toFixed(2),
+      );
+
+      await cancelPartyWriteOff(admin.id, "ADMIN", createdWo.id, "Reverse test write-off");
+      const outReverted = await getPartyOutstanding(woCustomer.id);
+      expect(outReverted.customerReceivableOutstanding.toFixed(2)).toBe(
+        outBeforeStandalone.customerReceivableOutstanding.toFixed(2),
+      );
+    } finally {
+      const woSales = await Sale.findAll({
+        where: { counterpartyId: woCustomer.id },
+        attributes: ["id"],
+      });
+      const woSaleIds = woSales.map((s) => s.id);
+      if (woSaleIds.length > 0) {
+        await PartyWriteOff.destroy({ where: { saleId: woSaleIds } }).catch(() => undefined);
+        await PartyCreditEntry.destroy({ where: { saleId: woSaleIds } }).catch(() => undefined);
+        await Payment.destroy({ where: { linkedSaleId: woSaleIds } }).catch(() => undefined);
+        await StockMovement.destroy({ where: { saleId: woSaleIds } }).catch(() => undefined);
+        await Sale.destroy({ where: { id: woSaleIds } }).catch(() => undefined);
+      }
+      await PartyWriteOff.destroy({ where: { counterpartyId: woCustomer.id } }).catch(() => undefined);
+      await PartyCreditEntry.destroy({ where: { counterpartyId: woCustomer.id } }).catch(() => undefined);
+      await Payment.destroy({ where: { counterpartyId: woCustomer.id } }).catch(() => undefined);
+      await Counterparty.destroy({ where: { id: woCustomer.id } }).catch(() => undefined);
+    }
+  });
+
+  it("saves purity edits on posted purchase, sale, and exchange", async () => {
+    const { purchase } = await createAndPostPurchase(admin.id, "ADMIN", {
+      invoiceNumber: `PUR-EDIT-${Date.now()}`,
+      date: new Date(),
+      supplierName: vendor.name,
+      counterpartyId: vendor.id,
+      metalId: metal.id,
+      purityId: purity.id,
+      weightGrams: "5.0000",
+      ratePerGram: "1000.00",
+      paymentMode: "CASH",
+      deliveryDone: true,
+    });
+    createdPurchaseIds.push(purchase.id);
+
+    const updatedPurchase = await updatePurchase(admin.id, "ADMIN", purchase.id, {
+      purityId: purityAlt.id,
+    });
+    expect(updatedPurchase.purchase.purityId).toBe(purityAlt.id);
+
+    const { sale } = await createAndPostSale(admin.id, "ADMIN", {
+      invoiceNumber: `SALE-EDIT-${Date.now()}`,
+      date: new Date(),
+      buyerName: customer.name,
+      counterpartyId: customer.id,
+      paymentMode: "CASH",
+      deliveryDone: true,
+      items: [
+        {
+          metalId: metal.id,
+          purityId: purity.id,
+          weightGrams: "3.0000",
+          ratePerGram: "1000.00",
+        },
+      ],
+    });
+    createdSaleIds.push(sale.id);
+
+    const updatedSale = await updateSale(admin.id, "ADMIN", sale.id, {
+      purityId: purityAlt.id,
+    });
+    expect(updatedSale.sale.purityId).toBe(purityAlt.id);
+
+    const ex = await saveExchange(admin.id, "ADMIN", {
+      voucherNumber: `EX-EDIT-${Date.now()}`,
+      date: new Date().toISOString().slice(0, 10),
+      metalId: metal.id,
+      purityId: purity.id,
+      counterpartyId: customer.id,
+      partyName: customer.name,
+      mode: "PURCHASE",
+      purchaseRate: "1000",
+      purchaseReceipt: "2000.00",
+      items: [
+        {
+          itemName: "Old Gold",
+          metalId: metal.id,
+          purityId: purity.id,
+          grossWeight: "2.0000",
+          fineWeight: "2.0000",
+        },
+      ],
+    });
+    createdExchangeIds.push(ex.id);
+    await postExchange(admin.id, "ADMIN", ex.id, {});
+
+    const updatedEx = await saveExchange(admin.id, "ADMIN", {
+      id: ex.id,
+      voucherNumber: ex.voucherNumber,
+      date: new Date().toISOString().slice(0, 10),
+      metalId: metal.id,
+      purityId: purityAlt.id,
+      counterpartyId: customer.id,
+      partyName: customer.name,
+      mode: "PURCHASE",
+      purchaseRate: "1000",
+      purchaseReceipt: "2000.00",
+      items: [
+        {
+          itemName: "Old Gold",
+          metalId: metal.id,
+          purityId: purityAlt.id,
+          grossWeight: "2.0000",
+          fineWeight: "2.0000",
+        },
+      ],
+    });
+    expect(updatedEx.purityId).toBe(purityAlt.id);
+    await cancelExchange(admin.id, "ADMIN", ex.id, "Cleanup");
   });
 });

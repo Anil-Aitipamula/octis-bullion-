@@ -2,17 +2,26 @@
 
 import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
-import { ArrowLeft, Wallet } from "lucide-react";
+import { ArrowLeft, Scissors, Wallet } from "lucide-react";
 import { setLedgerOpeningAction } from "@/backend/actions/payment-actions";
-import { formatCurrency, formatDate } from "@/shared/utils/helpers";
+import { createPartyWriteOffAction } from "@/backend/actions/writeoff-actions";
+import type { PartyWriteOffBook } from "@/backend/db/models/PartyWriteOff";
+import { formatCurrency, formatDate, formatGrams } from "@/shared/utils/helpers";
 
 type LedgerLine = {
   id: string;
   date: string | Date;
   type: string;
+  typeLabel?: string;
   reference: string;
   amount: string | number;
   status: string;
+  metal?: string | null;
+  weightGrams?: string | null;
+  ratePerGram?: string | null;
+  cashAmount?: string | null;
+  bankAmount?: string | null;
+  mode?: string | null;
 };
 
 type Outstanding = {
@@ -79,6 +88,58 @@ export function PartyLedgerDetail({
   const [err, setErr] = useState<string | null>(null);
   const [pending, start] = useTransition();
 
+  const receivableAvail = Math.max(0, Number(outstanding.customerReceivableOutstanding || 0));
+  const payableAvail = Math.max(0, Number(outstanding.supplierPayableOutstanding || 0));
+  const storeCreditAvail = Math.max(0, Number(outstanding.storeCreditBalance || 0));
+  const vendorCreditAvail = Math.max(0, Number(outstanding.vendorCreditBalance || 0));
+
+  const defaultWriteOffBook: PartyWriteOffBook =
+    receivableAvail > 0
+      ? "RECEIVABLE"
+      : payableAvail > 0
+        ? "PAYABLE"
+        : storeCreditAvail > 0
+          ? "STORE_CREDIT"
+          : "VENDOR_CREDIT";
+
+  const [writeOffOpen, setWriteOffOpen] = useState(false);
+  const [writeOffBook, setWriteOffBook] = useState<PartyWriteOffBook>(defaultWriteOffBook);
+  const [writeOffAmount, setWriteOffAmount] = useState("");
+  const [writeOffReason, setWriteOffReason] = useState("");
+  const [writeOffErr, setWriteOffErr] = useState<string | null>(null);
+
+  const selectedBookMax =
+    writeOffBook === "RECEIVABLE"
+      ? receivableAvail
+      : writeOffBook === "PAYABLE"
+        ? payableAvail
+        : writeOffBook === "STORE_CREDIT"
+          ? storeCreditAvail
+          : vendorCreditAvail;
+
+  const canWriteOffAny =
+    receivableAvail > 0 || payableAvail > 0 || storeCreditAvail > 0 || vendorCreditAvail > 0;
+
+  function submitWriteOff() {
+    setWriteOffErr(null);
+    start(async () => {
+      const res = await createPartyWriteOffAction({
+        counterpartyId: party.id,
+        book: writeOffBook,
+        amount: writeOffAmount,
+        reason: writeOffReason || undefined,
+      });
+      if (!res.success) {
+        setWriteOffErr(res.error || "Could not record write-off");
+        return;
+      }
+      setWriteOffOpen(false);
+      setWriteOffAmount("");
+      setWriteOffReason("");
+      location.reload();
+    });
+  }
+
   const lines = useMemo(() => {
     const rows = [...(outstanding.recentTransactions || [])];
     rows.sort(
@@ -126,6 +187,29 @@ export function PartyLedgerDetail({
             <Wallet className="h-4 w-4" />
             {actionLabel}
           </Link>
+          {canWriteOffAny && (
+            <button
+              type="button"
+              onClick={() => {
+                setWriteOffBook(defaultWriteOffBook);
+                const cap =
+                  defaultWriteOffBook === "RECEIVABLE"
+                    ? receivableAvail
+                    : defaultWriteOffBook === "PAYABLE"
+                      ? payableAvail
+                      : defaultWriteOffBook === "STORE_CREDIT"
+                        ? storeCreditAvail
+                        : vendorCreditAvail;
+                setWriteOffAmount(cap > 0 ? cap.toFixed(2) : "");
+                setWriteOffErr(null);
+                setWriteOffOpen((v) => !v);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--gs-border)] bg-[var(--cream)] px-3 py-2 text-sm font-semibold text-[var(--brown)] hover:bg-[var(--cream-dark)]"
+            >
+              <Scissors className="h-4 w-4" />
+              Write-off
+            </button>
+          )}
           {isOwnerPartner && (
             <Link
               href={capitalHref}
@@ -198,6 +282,101 @@ export function PartyLedgerDetail({
         )}
       </div>
 
+      {writeOffOpen && (
+        <div className="rounded-xl border border-[#e8c990] bg-[#fdf8f0] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-[var(--brown)]">Write-off Balance</h3>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Waive small or unnecessary due or credit balance without moving cash/bank.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setWriteOffOpen(false)}
+              className="text-xs font-semibold text-[var(--text-muted)] hover:underline"
+            >
+              Close
+            </button>
+          </div>
+          <div className="mt-3 grid gap-2 sm:grid-cols-4">
+            <label className="text-xs">
+              Balance to write off
+              <select
+                className="input-gold mt-1 w-full"
+                value={writeOffBook}
+                onChange={(e) => {
+                  const next = e.target.value as PartyWriteOffBook;
+                  setWriteOffBook(next);
+                  const cap =
+                    next === "RECEIVABLE"
+                      ? receivableAvail
+                      : next === "PAYABLE"
+                        ? payableAvail
+                        : next === "STORE_CREDIT"
+                          ? storeCreditAvail
+                          : vendorCreditAvail;
+                  setWriteOffAmount(cap > 0 ? cap.toFixed(2) : "");
+                }}
+              >
+                {receivableAvail > 0 && (
+                  <option value="RECEIVABLE">
+                    Customer Due ({formatCurrency(receivableAvail.toFixed(2))})
+                  </option>
+                )}
+                {payableAvail > 0 && (
+                  <option value="PAYABLE">
+                    Vendor Payable ({formatCurrency(payableAvail.toFixed(2))})
+                  </option>
+                )}
+                {storeCreditAvail > 0 && (
+                  <option value="STORE_CREDIT">
+                    Store Credit ({formatCurrency(storeCreditAvail.toFixed(2))})
+                  </option>
+                )}
+                {vendorCreditAvail > 0 && (
+                  <option value="VENDOR_CREDIT">
+                    Vendor Credit ({formatCurrency(vendorCreditAvail.toFixed(2))})
+                  </option>
+                )}
+              </select>
+            </label>
+            <label className="text-xs">
+              Amount (₹ · max {formatCurrency(selectedBookMax.toFixed(2))})
+              <input
+                type="text"
+                inputMode="decimal"
+                className="input-gold mt-1 w-full font-mono"
+                value={writeOffAmount}
+                onChange={(e) => setWriteOffAmount(e.target.value)}
+                placeholder="0.00"
+              />
+            </label>
+            <label className="text-xs">
+              Reason / Note
+              <input
+                type="text"
+                className="input-gold mt-1 w-full"
+                value={writeOffReason}
+                onChange={(e) => setWriteOffReason(e.target.value)}
+                placeholder="e.g. Round-off / waived"
+              />
+            </label>
+            <div className="flex items-end">
+              <button
+                type="button"
+                disabled={pending || selectedBookMax <= 0}
+                onClick={submitWriteOff}
+                className="btn-gold w-full rounded-lg px-3 py-2 text-sm disabled:opacity-50"
+              >
+                {pending ? "Saving…" : "Apply Write-off"}
+              </button>
+            </div>
+          </div>
+          {writeOffErr && <p className="mt-2 text-xs text-red-600">{writeOffErr}</p>}
+        </div>
+      )}
+
       {isAdmin && (
         <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--bg-card)] p-4">
           <h3 className="text-sm font-bold text-[var(--brown)]">Fix opening balance</h3>
@@ -260,26 +439,35 @@ export function PartyLedgerDetail({
                 <th className="px-3 py-2 text-left">Date</th>
                 <th className="px-3 py-2 text-left">Type</th>
                 <th className="px-3 py-2 text-left">Reference</th>
+                <th className="px-3 py-2 text-left">Metal</th>
+                <th className="px-3 py-2 text-right">Weight</th>
+                <th className="px-3 py-2 text-right">Rate/g</th>
+                <th className="px-3 py-2 text-left">Mode</th>
+                <th className="px-3 py-2 text-right">Cash</th>
+                <th className="px-3 py-2 text-right">Bank</th>
                 <th className="px-3 py-2 text-right">Amount</th>
               </tr>
             </thead>
             <tbody>
               {lines.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="px-3 py-8 text-center text-[var(--text-muted)]">
+                  <td colSpan={10} className="px-3 py-8 text-center text-[var(--text-muted)]">
                     No posted transactions yet.
                   </td>
                 </tr>
               ) : (
                 lines.map((line) => {
-                  const typeLabel =
-                    line.type === "OPENING"
+                  const displayType =
+                    line.typeLabel ||
+                    (line.type === "OPENING"
                       ? "Opening Balance"
                       : line.type === "CAPITAL_IN"
                         ? "Capital Introduction"
                         : line.type === "CAPITAL_OUT"
                           ? "Drawing"
-                          : line.type.replace(/_/g, " ");
+                          : line.type === "WRITE_OFF"
+                            ? "Write-off"
+                            : line.type.replace(/_/g, " "));
                   return (
                   <tr key={line.id} className="border-t border-[var(--border-primary)]">
                     <td className="px-3 py-2 font-mono whitespace-nowrap">
@@ -293,10 +481,26 @@ export function PartyLedgerDetail({
                           OPENING
                         </span>
                       ) : (
-                        typeLabel
+                        displayType
                       )}
                     </td>
                     <td className="px-3 py-2 font-medium">{line.reference}</td>
+                    <td className="whitespace-nowrap px-3 py-2">{line.metal || "—"}</td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right font-mono">
+                      {line.weightGrams ? formatGrams(line.weightGrams) : "—"}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right font-mono">
+                      {line.ratePerGram && Number(line.ratePerGram) > 0
+                        ? formatCurrency(line.ratePerGram)
+                        : "—"}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2">{line.mode || "—"}</td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right font-mono">
+                      {line.cashAmount ? formatCurrency(line.cashAmount) : "—"}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right font-mono">
+                      {line.bankAmount ? formatCurrency(line.bankAmount) : "—"}
+                    </td>
                     <td className="px-3 py-2 text-right font-mono">
                       {formatCurrency(String(line.amount))}
                     </td>

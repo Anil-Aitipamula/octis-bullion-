@@ -106,6 +106,7 @@ interface PurchaseRow {
   weightGrams: string;
   ratePerGram: string;
   makingCharge?: string | null;
+  wastage?: string | null;
   discountAmount?: string | null;
   gstPct?: string | null;
   gstAmount?: string | null;
@@ -113,6 +114,7 @@ interface PurchaseRow {
   amountPaid?: string;
   creditUsed?: string;
   excessCredit?: string;
+  writeOffAmount?: string;
   paymentStatus?: InvoicePaymentStatus;
   paymentMode: PaymentMode;
   pendingInvoice?: boolean;
@@ -160,6 +162,9 @@ export function PurchasesClient({
   userRole,
 }: PurchasesClientProps) {
   const [purchases, setPurchases] = useState(initialPurchases);
+  useEffect(() => {
+    setPurchases(initialPurchases);
+  }, [initialPurchases]);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [metalFilter, setMetalFilter] = useState<string>("ALL");
@@ -270,6 +275,7 @@ export function PurchasesClient({
           weightGrams: purchase.weightGrams,
           ratePerGram: purchase.ratePerGram,
           makingCharge: purchase.makingCharge,
+          wastage: purchase.wastage,
           discountAmount: purchase.discountAmount,
           gstPct: purchase.gstPct,
           gstAmount: purchase.gstAmount,
@@ -555,25 +561,17 @@ export function PurchasesClient({
                       )}
                     </td>
                     <td className="whitespace-nowrap px-2 py-2">
-                      {/* Bank · Pending = bank transfer flagged as pending invoice (awaiting clearance / report) */}
                       <span
                         className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
-                          p.pendingInvoice && p.status !== "CANCELLED"
-                            ? "bg-amber-500/15 text-amber-800"
-                            : isBankPurchase(p.paymentMode)
+                          isBankPurchase(p.paymentMode)
                             ? "bg-[var(--brown)]/10 text-[var(--brown)]"
                             : p.paymentMode === "CASH"
                             ? "bg-[var(--gs-primary)]/10 text-[var(--brown)]"
                             : "bg-[var(--cream-dark)] text-[var(--text-secondary)]"
                         }`}
-                        title={
-                          p.pendingInvoice && p.status !== "CANCELLED"
-                            ? "Bank invoice marked pending — appears on Pending Invoices report. Clear when settled."
-                            : paymentOptionLabel(p.paymentMode)
-                        }
+                        title={paymentOptionLabel(p.paymentMode)}
                       >
                         {paymentOptionLabel(p.paymentMode)}
-                        {p.pendingInvoice && p.status !== "CANCELLED" ? " · Pending" : ""}
                       </span>
                     </td>
                     <td className="whitespace-nowrap px-2 py-2">
@@ -970,6 +968,7 @@ function NewPurchaseModal({
   const [supplierName, setSupplierName] = useState("");
   const [supplierContact, setSupplierContact] = useState("");
   const [makingCharge, setMakingCharge] = useState("");
+  const [wastage, setWastage] = useState("");
   const [discountAmount, setDiscountAmount] = useState("");
   const [gstPct, setGstPct] = useState("");
   const [gstAmount, setGstAmount] = useState("");
@@ -979,6 +978,8 @@ function NewPurchaseModal({
   const [bankAmount, setBankAmount] = useState("");
   const [creditUsed, setCreditUsed] = useState("");
   const [creditTouched, setCreditTouched] = useState(false);
+  const [writeOffAmount, setWriteOffAmount] = useState("");
+  const [waiveExcess, setWaiveExcess] = useState(false);
   const [availableStoreCredit, setAvailableStoreCredit] = useState("0");
   const [availableVendorCredit, setAvailableVendorCredit] = useState("0");
   const [bankAccountId, setBankAccountId] = useState("");
@@ -1063,6 +1064,7 @@ function NewPurchaseModal({
     weightGrams,
     ratePerGram,
     makingCharge,
+    wastage,
     discountAmount,
     gstPct,
     gstAmount: gstAmount.trim() === "" ? undefined : gstAmount,
@@ -1116,6 +1118,7 @@ function NewPurchaseModal({
   const weightNum = parseFloat(weightGrams) || 0;
   const rateNum = parseFloat(ratePerGram) || 0;
   const makingNum = parseFloat(makingCharge) || 0;
+  const wastageNum = parseFloat(wastage) || 0;
   const discountNum = parseFloat(discountAmount) || 0;
   const gstPctNum = parseFloat(gstPct) || 0;
   const gstAmtNum = parseFloat(gstAmount) || 0;
@@ -1161,6 +1164,8 @@ function NewPurchaseModal({
       cashAmount: postImmediately ? cashAmount : "0",
       bankAmount: postImmediately ? bankAmount : "0",
       creditUsed: postImmediately ? creditUsed : "0",
+      writeOffAmount: postImmediately ? writeOffAmount : "0",
+      waiveExcess: postImmediately ? waiveExcess : false,
     });
     if (postImmediately && settlement.bank.gt(0) && !bankAccountId) {
       showModalError(
@@ -1186,6 +1191,7 @@ function NewPurchaseModal({
       rateType,
       ratePerGram: rateNum > 0 ? ratePerGram : "0",
       makingCharge: makingNum > 0 ? makingCharge : undefined,
+      wastage: wastageNum > 0 ? wastage : undefined,
       discountAmount: discountNum > 0 ? discountAmount : undefined,
       gstPct: gstPctNum > 0 ? gstPct : undefined,
       gstAmount: gstAmtNum > 0 || gstAmount.trim() !== "" ? (gstAmount || purchaseBill.gstAmount.toFixed(2)) : undefined,
@@ -1198,6 +1204,8 @@ function NewPurchaseModal({
       bankAmount: postImmediately ? bankAmount : undefined,
       creditUsed: postImmediately && settlement.creditUsed.gt(0) ? settlement.creditUsed.toFixed(2) : undefined,
       creditBook: postImmediately ? activeCreditBook : undefined,
+      writeOffAmount: postImmediately && settlement.writeOff.gt(0) ? settlement.writeOff.toFixed(2) : undefined,
+      waiveExcess: postImmediately ? waiveExcess : undefined,
       bankAccountId: postImmediately && bankAccountId ? bankAccountId : undefined,
     };
 
@@ -1434,7 +1442,7 @@ function NewPurchaseModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
             <div className="min-w-0">
               <label className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
                 Weight (Grams)
@@ -1473,6 +1481,18 @@ function NewPurchaseModal({
             </div>
             <div className="min-w-0">
               <label className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
+                Wastage (₹)
+              </label>
+              <input
+                type="text"
+                placeholder="0.00"
+                value={wastage}
+                onChange={(e) => setWastage(e.target.value)}
+                className="input-gold w-full font-mono text-sm"
+              />
+            </div>
+            <div className="min-w-0">
+              <label className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
                 Discount (₹)
               </label>
               <input
@@ -1496,7 +1516,7 @@ function NewPurchaseModal({
             onAmountChange={setGstAmount}
           />
 
-          {rateType === "UNFIXED" && rateNum === 0 && makingNum === 0 && discountNum === 0 && gstAmtNum === 0 ? (
+          {rateType === "UNFIXED" && rateNum === 0 && makingNum === 0 && wastageNum === 0 && discountNum === 0 && gstAmtNum === 0 ? (
             <div className="flex w-full items-center justify-between rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-3">
               <span className="font-semibold text-amber-800">Provisional Total</span>
               <span className="font-mono text-sm font-bold text-amber-800">Awaiting Price Fix</span>
@@ -1506,6 +1526,7 @@ function NewPurchaseModal({
               title={rateType === "FIXED" ? "Purchase total" : "Provisional total"}
               metalAmount={purchaseBill.metalAmount}
               makingCharge={purchaseBill.makingCharge}
+              wastage={purchaseBill.wastage}
               discountAmount={purchaseBill.discountAmount}
               subtotal={purchaseBill.subtotal}
               gstPct={purchaseBill.gstPct}
@@ -1543,6 +1564,10 @@ function NewPurchaseModal({
             }}
             creditLabel={activeCreditLabels.creditLabel}
             excessLabel={activeCreditLabels.excessLabel}
+            writeOffAmount={writeOffAmount}
+            onWriteOffAmountChange={setWriteOffAmount}
+            waiveExcess={waiveExcess}
+            onWaiveExcessChange={setWaiveExcess}
           />
 
           <div
@@ -1686,6 +1711,7 @@ function EditPurchaseModal({
   const [weightGrams, setWeightGrams] = useState(purchase.weightGrams);
   const [ratePerGram, setRatePerGram] = useState(purchase.ratePerGram);
   const [makingCharge, setMakingCharge] = useState(purchase.makingCharge || "");
+  const [wastage, setWastage] = useState(purchase.wastage || "");
   const [discountAmount, setDiscountAmount] = useState(purchase.discountAmount || "");
   const [gstPct, setGstPct] = useState(purchase.gstPct || "");
   const [gstAmount, setGstAmount] = useState(purchase.gstAmount || "");
@@ -1697,6 +1723,8 @@ function EditPurchaseModal({
   const [cashAmount, setCashAmount] = useState("");
   const [bankAmount, setBankAmount] = useState("");
   const [creditUsed, setCreditUsed] = useState("");
+  const [writeOffAmount, setWriteOffAmount] = useState("");
+  const [waiveExcess, setWaiveExcess] = useState(false);
   const [availableStoreCredit, setAvailableStoreCredit] = useState("0");
   const [availableVendorCredit, setAvailableVendorCredit] = useState("0");
   const [bankAccountId, setBankAccountId] = useState("");
@@ -1736,6 +1764,7 @@ function EditPurchaseModal({
     weightGrams,
     ratePerGram,
     makingCharge,
+    wastage,
     discountAmount,
     gstPct,
     gstAmount: gstAmount.trim() === "" ? undefined : gstAmount,
@@ -1825,9 +1854,14 @@ function EditPurchaseModal({
       cashAmount,
       bankAmount,
       creditUsed,
+      writeOffAmount,
+      waiveExcess,
       alreadyPaid,
     });
-    const hasSettlement = settlement.amountPaid.gt(0) || settlement.creditUsed.gt(0);
+    const hasSettlement =
+      settlement.amountPaid.gt(0) ||
+      settlement.creditUsed.gt(0) ||
+      settlement.writeOff.gt(0);
     const deliveryDone = deliveryStatus === "DELIVERED";
     if (settlement.bank.gt(0) && !bankAccountId) {
       showModalError(
@@ -1852,6 +1886,7 @@ function EditPurchaseModal({
       weightGrams: canEditMetal && weightGrams !== purchase.weightGrams ? weightGrams : undefined,
       ratePerGram: !rateLocked && isDraft ? ratePerGram : undefined,
       makingCharge: makingCharge.trim() || null,
+      wastage: wastage.trim() || null,
       discountAmount: discountAmount.trim() || null,
       gstPct: gstPct.trim() || null,
       gstAmount: gstAmount.trim() || null,
@@ -1867,6 +1902,8 @@ function EditPurchaseModal({
               bankAmount: bankAmount || undefined,
               creditUsed: settlement.creditUsed.gt(0) ? settlement.creditUsed.toFixed(2) : undefined,
               creditBook: activeCreditBook,
+              writeOffAmount: settlement.writeOff.gt(0) ? settlement.writeOff.toFixed(2) : undefined,
+              waiveExcess,
               bankAccountId: bankAccountId || undefined,
             }
           : {}
@@ -1878,8 +1915,14 @@ function EditPurchaseModal({
       return;
     }
     const data = res.data as Partial<PurchaseRow>;
-    const metal = data.metal || purchase.metal;
-    const purity = data.purity || purchase.purity;
+    const metal =
+      data.metal || metals.find((m) => m.id === (data.metalId || metalId)) || purchase.metal;
+    const resolvedPurityId = data.purityId || purityId;
+    const purity =
+      data.purity ||
+      metalPurities.find((p) => p.id === resolvedPurityId) ||
+      metals.find((m) => m.id === metal.id)?.purities.find((p) => p.id === resolvedPurityId) ||
+      purchase.purity;
     const metalLabel =
       `${metal.name} ${purity.label}`.trim();
     const printSettlement = invoicePrintSettlement({
@@ -1921,14 +1964,17 @@ function EditPurchaseModal({
         paymentDone: data.paymentDone ?? purchase.paymentDone,
         deliveryDone: data.deliveryDone ?? purchase.deliveryDone,
         makingCharge: data.makingCharge ?? makingCharge,
+        wastage: data.wastage ?? (wastage.trim() || null),
         paymentStatus: settlement.paymentStatus,
         paymentMode: data.paymentMode ?? purchase.paymentMode,
         amountPaid: settlement.alreadyPaid
           .plus(settlement.creditUsed)
           .plus(settlement.appliedToInvoice)
+          .plus(settlement.writeOff)
           .toFixed(2),
         creditUsed: new Decimal(purchase.creditUsed || 0).plus(settlement.creditUsed).toFixed(2),
         excessCredit: new Decimal(purchase.excessCredit || 0).plus(settlement.excessCredit).toFixed(2),
+        writeOffAmount: new Decimal(purchase.writeOffAmount || 0).plus(settlement.writeOff).toFixed(2),
       } as PurchaseRow,
       vouchers,
     );
@@ -2138,7 +2184,7 @@ function EditPurchaseModal({
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
             <div className="min-w-0">
               <label className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
                 Weight (Grams)
@@ -2177,6 +2223,18 @@ function EditPurchaseModal({
             </div>
             <div className="min-w-0">
               <label className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
+                Wastage (₹)
+              </label>
+              <input
+                type="text"
+                value={wastage}
+                disabled={locked}
+                onChange={(e) => setWastage(e.target.value)}
+                className="input-gold w-full font-mono text-sm"
+              />
+            </div>
+            <div className="min-w-0">
+              <label className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
                 Discount (₹)
               </label>
               <input
@@ -2205,6 +2263,7 @@ function EditPurchaseModal({
             title="Purchase total"
             metalAmount={purchaseBill.metalAmount}
             makingCharge={purchaseBill.makingCharge}
+            wastage={purchaseBill.wastage}
             discountAmount={purchaseBill.discountAmount}
             subtotal={purchaseBill.subtotal}
             gstPct={purchaseBill.gstPct}
@@ -2239,6 +2298,10 @@ function EditPurchaseModal({
             onCreditUsedChange={setCreditUsed}
             creditLabel={activeCreditLabels.creditLabel}
             excessLabel={activeCreditLabels.excessLabel}
+            writeOffAmount={writeOffAmount}
+            onWriteOffAmountChange={setWriteOffAmount}
+            waiveExcess={waiveExcess}
+            onWaiveExcessChange={setWaiveExcess}
             disabled={locked}
           />
 
@@ -2267,26 +2330,40 @@ function EditPurchaseModal({
           )}
         </div>
 
-        <div className="flex flex-shrink-0 flex-col gap-2 border-t border-[var(--gs-border)] px-5 py-4 sm:flex-row sm:justify-end">
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-full rounded-xl border py-2.5 text-sm font-bold sm:w-auto sm:min-w-[6.5rem] sm:px-4"
-            style={{ borderColor: "#c9a96e", color: "#6b3a2a" }}
-          >
-            Cancel
-          </button>
-          {!locked && (
+        <div className="flex flex-shrink-0 flex-col gap-2 border-t border-[var(--gs-border)] px-5 py-4">
+          {formError && (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700">
+              <span>{formError}</span>
+              <button
+                type="button"
+                onClick={() => setFormError(null)}
+                className="shrink-0 text-[10px] font-bold uppercase text-red-600 hover:underline"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+          <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
             <button
               type="button"
-              disabled={loading || purityPending}
-              onClick={() => void handleSave()}
-              className="btn-gold flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold disabled:opacity-50 sm:w-auto"
+              onClick={onClose}
+              className="w-full rounded-xl border py-2.5 text-sm font-bold sm:w-auto sm:min-w-[6.5rem] sm:px-4"
+              style={{ borderColor: "#c9a96e", color: "#6b3a2a" }}
             >
-              {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              Save Changes
+              Cancel
             </button>
-          )}
+            {!locked && (
+              <button
+                type="button"
+                disabled={loading || purityPending}
+                onClick={() => void handleSave()}
+                className="btn-gold flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold disabled:opacity-50 sm:w-auto"
+              >
+                {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Save Changes
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

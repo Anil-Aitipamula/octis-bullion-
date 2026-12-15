@@ -14,6 +14,7 @@ export interface SaleItemAttributes {
   ratePerGram: number | string;
   totalAmount: number | string;
   makingCharge?: number | string | null;
+  wastage?: number | string | null;
   bookingRatePerGram?: number | string | null;
   origin?: string | null;
   discountAmount?: number | string | null;
@@ -37,6 +38,7 @@ export type SaleItemCreationAttributes = Optional<
   | "itemName"
   | "denominationId"
   | "makingCharge"
+  | "wastage"
   | "bookingRatePerGram"
   | "origin"
   | "discountAmount"
@@ -67,6 +69,7 @@ export class SaleItem
   declare ratePerGram: number | string;
   declare totalAmount: number | string;
   declare makingCharge: number | string | null;
+  declare wastage: number | string | null;
   declare bookingRatePerGram: number | string | null;
   declare origin: string | null;
   declare discountAmount: number | string | null;
@@ -129,6 +132,10 @@ SaleItem.init(
       allowNull: false,
     },
     makingCharge: {
+      type: DataTypes.DECIMAL(16, 2),
+      allowNull: true,
+    },
+    wastage: {
       type: DataTypes.DECIMAL(16, 2),
       allowNull: true,
     },

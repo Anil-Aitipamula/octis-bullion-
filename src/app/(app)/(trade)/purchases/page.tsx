@@ -81,6 +81,7 @@ export default async function PurchasesPage() {
     weightGrams: p.weightGrams.toString(),
     ratePerGram: p.ratePerGram.toString(),
     makingCharge: p.makingCharge != null ? String(p.makingCharge) : null,
+    wastage: p.wastage != null ? String(p.wastage) : null,
     discountAmount: p.discountAmount != null ? String(p.discountAmount) : null,
     gstPct: p.gstPct != null ? String(p.gstPct) : null,
     gstAmount: p.gstAmount != null ? String(p.gstAmount) : null,

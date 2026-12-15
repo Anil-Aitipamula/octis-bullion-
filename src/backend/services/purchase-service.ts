@@ -33,6 +33,10 @@ import {
   applyPartyCreditInTransaction,
   reverseCreditForWhereInTransaction,
 } from "./party-credit-service";
+import {
+  createPartyWriteOffInTransaction,
+  reverseWriteOffsForWhereInTransaction,
+} from "./party-writeoff-service";
 import { resolvePartyCreditBook, type PartyCreditBook } from "@/shared/utils/party-credit-book";
 import { assertMetalActive, assertPurityActive } from "./master-service";
 import { assertSufficientStock, UnauthorizedError } from "./stock-service";
@@ -81,6 +85,8 @@ export interface CreatePurchaseInput {
   ratePerGram: string;
   /** Making charge ₹ (optional) */
   makingCharge?: string;
+  /** Wastage ₹ (optional) */
+  wastage?: string;
   /** Discount ₹ (optional) */
   discountAmount?: string;
   /** GST percent (optional) */
@@ -99,6 +105,8 @@ export interface CreatePurchaseInput {
   bankAmount?: string;
   creditUsed?: string;
   creditBook?: PartyCreditBook;
+  writeOffAmount?: string;
+  waiveExcess?: boolean;
   bankAccountId?: string;
 }
 
@@ -106,6 +114,7 @@ function purchaseBillFields(input: {
   weightGrams: string | number | Decimal;
   ratePerGram: string | number | Decimal;
   makingCharge?: string | number | Decimal | null;
+  wastage?: string | number | Decimal | null;
   discountAmount?: string | number | Decimal | null;
   gstPct?: string | number | Decimal | null;
   gstAmount?: string | number | Decimal | null;
@@ -114,6 +123,7 @@ function purchaseBillFields(input: {
   return {
     billing,
     makingCharge: optionalStoredMoney(billing.makingCharge),
+    wastage: optionalStoredMoney(billing.wastage),
     discountAmount: optionalStoredMoney(billing.discountAmount),
     gstPct: billing.gstPct.gt(0) ? billing.gstPct.toFixed(2) : null,
     gstAmount: optionalStoredMoney(billing.gstAmount),
@@ -225,6 +235,8 @@ async function postPurchasePaymentLegs(
     bankAmount?: string;
     creditUsed?: string;
     creditBook?: PartyCreditBook;
+    writeOffAmount?: string;
+    waiveExcess?: boolean;
     bankAccountId?: string;
   },
 ): Promise<{ paymentStatus: InvoicePaymentStatus; vouchers: PostedPaymentVoucher[] }> {
@@ -232,26 +244,30 @@ async function postPurchasePaymentLegs(
   const rawLinked = await sumLinkedPayments({ purchaseId: opts.purchase.id }, t);
   const priorAppliedCashBank = Decimal.max(0, rawLinked.minus(opts.purchase.excessCredit || 0));
   const prevCreditUsed = new Decimal(opts.purchase.creditUsed || 0);
-  const alreadyPaid = priorAppliedCashBank.plus(prevCreditUsed);
+  const prevWriteOff = new Decimal(opts.purchase.writeOffAmount || 0);
+  const alreadyPaid = priorAppliedCashBank.plus(prevCreditUsed).plus(prevWriteOff);
   const settlement = validateCashBankSettlement({
     invoiceTotal: total,
     cashAmount: opts.cashAmount || "0",
     bankAmount: opts.bankAmount || "0",
     creditUsed: opts.creditUsed || "0",
+    writeOffAmount: opts.writeOffAmount || "0",
+    waiveExcess: opts.waiveExcess,
     alreadyPaid,
   });
-  const { cash, bank, creditUsed, excessCredit, paymentStatus, paymentMode } = settlement;
+  const { cash, bank, creditUsed, writeOff, excessCredit, excessWaived, paymentStatus, paymentMode } =
+    settlement;
   const vouchers: PostedPaymentVoucher[] = [];
   const invoiceNo = opts.purchase.invoiceNumber;
 
-  if (cash.lte(0) && bank.lte(0) && creditUsed.lte(0)) {
+  if (cash.lte(0) && bank.lte(0) && creditUsed.lte(0) && writeOff.lte(0)) {
     opts.purchase.paymentDone = false;
     opts.purchase.paymentMode = paymentMode;
     await opts.purchase.save({ transaction: t });
     return { paymentStatus, vouchers };
   }
 
-  if (!opts.purchase.counterpartyId) {
+  if (!opts.purchase.counterpartyId && (cash.gt(0) || bank.gt(0) || creditUsed.gt(0) || excessWaived.gt(0))) {
     throw new Error("Select a vendor/party before recording cash, bank, or vendor credit.");
   }
 
@@ -259,10 +275,12 @@ async function postPurchasePaymentLegs(
     throw new Error("Select a bank account for the bank payment leg.");
   }
 
-  const partyRow = await Counterparty.findByPk(opts.purchase.counterpartyId, {
-    attributes: ["id", "type"],
-    transaction: t,
-  });
+  const partyRow = opts.purchase.counterpartyId
+    ? await Counterparty.findByPk(opts.purchase.counterpartyId, {
+        attributes: ["id", "type"],
+        transaction: t,
+      })
+    : null;
   const creditBook = resolvePartyCreditBook({
     partyType: partyRow?.type,
     requestedBook: opts.creditBook,
@@ -270,7 +288,7 @@ async function postPurchasePaymentLegs(
   });
   const creditLabel = creditBook === "CUSTOMER" ? "Store credit" : "Vendor credit";
 
-  if (creditUsed.gt(0)) {
+  if (creditUsed.gt(0) && opts.purchase.counterpartyId) {
     await applyPartyCreditInTransaction(t, {
       counterpartyId: opts.purchase.counterpartyId,
       creditBook,
@@ -283,9 +301,13 @@ async function postPurchasePaymentLegs(
     opts.purchase.creditUsed = prevCreditUsed.plus(creditUsed).toFixed(2);
   }
 
+  if (writeOff.gt(0)) {
+    opts.purchase.writeOffAmount = prevWriteOff.plus(writeOff).toFixed(2);
+  }
+
   const noteBase = `Against purchase ${invoiceNo}`;
   let lastPaymentId: string | null = null;
-  if (cash.gt(0)) {
+  if (cash.gt(0) && opts.purchase.counterpartyId) {
     const cashPay = await createPaymentInTransaction(t, {
       type: "PAYMENT_MADE",
       counterpartyId: opts.purchase.counterpartyId,
@@ -300,7 +322,7 @@ async function postPurchasePaymentLegs(
     lastPaymentId = cashPay.id;
     vouchers.push(toPostedVoucher(cashPay, invoiceNo));
   }
-  if (bank.gt(0)) {
+  if (bank.gt(0) && opts.purchase.counterpartyId) {
     const bankPay = await createPaymentInTransaction(t, {
       type: "PAYMENT_MADE",
       counterpartyId: opts.purchase.counterpartyId,
@@ -317,7 +339,7 @@ async function postPurchasePaymentLegs(
     vouchers.push(toPostedVoucher(bankPay, invoiceNo));
   }
 
-  if (excessCredit.gt(0)) {
+  if (excessCredit.gt(0) && opts.purchase.counterpartyId) {
     await addOverpaymentCreditInTransaction(t, {
       counterpartyId: opts.purchase.counterpartyId,
       creditBook,
@@ -329,6 +351,19 @@ async function postPurchasePaymentLegs(
       description: `Overpayment ${creditLabel.toLowerCase()} — ${invoiceNo}`,
     });
     opts.purchase.excessCredit = new Decimal(opts.purchase.excessCredit || 0).plus(excessCredit).toFixed(2);
+  }
+
+  if (excessWaived.gt(0) && opts.purchase.counterpartyId) {
+    await createPartyWriteOffInTransaction(t, {
+      counterpartyId: opts.purchase.counterpartyId,
+      book: "RECEIVABLE",
+      amount: excessWaived,
+      actorId: opts.actorId,
+      date: opts.purchase.date,
+      purchaseId: opts.purchase.id,
+      reference: invoiceNo,
+      reason: `Overpayment excess waived on ${invoiceNo}`,
+    });
   }
 
   opts.purchase.paymentMode = paymentMode;
@@ -357,6 +392,7 @@ export async function createPurchase(
     weightGrams: weight,
     ratePerGram: rate,
     makingCharge: input.makingCharge,
+    wastage: input.wastage,
     discountAmount: input.discountAmount,
     gstPct: input.gstPct,
     gstAmount: input.gstAmount,
@@ -391,6 +427,7 @@ export async function createPurchase(
         weightGrams: weight.toString(),
         ratePerGram: rate.toString(),
         makingCharge: bill.makingCharge,
+        wastage: bill.wastage,
         discountAmount: bill.discountAmount,
         gstPct: bill.gstPct,
         gstAmount: bill.gstAmount,
@@ -458,6 +495,7 @@ export async function createAndPostPurchase(
     weightGrams: weight,
     ratePerGram: rate,
     makingCharge: input.makingCharge,
+    wastage: input.wastage,
     discountAmount: input.discountAmount,
     gstPct: input.gstPct,
     gstAmount: input.gstAmount,
@@ -468,6 +506,8 @@ export async function createAndPostPurchase(
     cashAmount: input.cashAmount,
     bankAmount: input.bankAmount,
     creditUsed: input.creditUsed,
+    writeOffAmount: input.writeOffAmount,
+    waiveExcess: input.waiveExcess,
   }).paymentMode;
 
   return runTransaction(async (t) => {
@@ -496,6 +536,7 @@ export async function createAndPostPurchase(
         weightGrams: weight.toString(),
         ratePerGram: rate.toString(),
         makingCharge: bill.makingCharge,
+        wastage: bill.wastage,
         discountAmount: bill.discountAmount,
         gstPct: bill.gstPct,
         gstAmount: bill.gstAmount,
@@ -525,6 +566,8 @@ export async function createAndPostPurchase(
       bankAmount: input.bankAmount,
       creditUsed: input.creditUsed,
       creditBook: input.creditBook,
+      writeOffAmount: input.writeOffAmount,
+      waiveExcess: input.waiveExcess,
       bankAccountId: input.bankAccountId,
     });
 
@@ -709,6 +752,7 @@ async function cancelPurchaseInStatus(
       reference: purchase.invoiceNumber,
       reason: cancelReason,
     });
+    await reverseWriteOffsForWhereInTransaction(t, { purchaseId: purchase.id }, actorId, cancelReason);
 
     // 1. Mark CANCELLED
     purchase.status = "CANCELLED";
@@ -906,6 +950,7 @@ export interface UpdatePurchaseInput {
   /** Only applied when rate is still UNFIXED */
   ratePerGram?: string;
   makingCharge?: string | null;
+  wastage?: string | null;
   discountAmount?: string | null;
   gstPct?: string | null;
   gstAmount?: string | null;
@@ -921,6 +966,8 @@ export interface UpdatePurchaseInput {
   bankAmount?: string;
   creditUsed?: string;
   creditBook?: PartyCreditBook;
+  writeOffAmount?: string;
+  waiveExcess?: boolean;
   bankAccountId?: string;
 }
 
@@ -972,6 +1019,11 @@ export async function updatePurchase(
       const making = input.makingCharge ? new Decimal(input.makingCharge) : new Decimal(0);
       if (making.lt(0)) throw new Error("Making charge cannot be negative.");
       purchase.makingCharge = making.gt(0) ? making.toFixed(2) : null;
+    }
+    if (input.wastage !== undefined) {
+      const wastage = input.wastage ? new Decimal(input.wastage) : new Decimal(0);
+      if (wastage.lt(0)) throw new Error("Wastage cannot be negative.");
+      purchase.wastage = wastage.gt(0) ? wastage.toFixed(2) : null;
     }
     if (input.discountAmount !== undefined) {
       const discount = input.discountAmount ? new Decimal(input.discountAmount) : new Decimal(0);
@@ -1091,6 +1143,7 @@ export async function updatePurchase(
       weightGrams: purchase.weightGrams,
       ratePerGram: purchase.ratePerGram || 0,
       makingCharge: purchase.makingCharge,
+      wastage: purchase.wastage,
       discountAmount: purchase.discountAmount,
       gstPct: purchase.gstPct,
       // Recompute from % when gstAmount was not explicitly sent this edit;
@@ -1103,7 +1156,8 @@ export async function updatePurchase(
             : purchase.gstAmount,
     });
     purchase.makingCharge = bill.makingCharge;
-    purchase.discountAmount = bill.discountAmount;
+    purchase.wastage = bill.wastage;
+    purchase.discountAmount = bill.discountAmount,
     purchase.gstPct = bill.gstPct;
     purchase.gstAmount = bill.gstAmount;
     purchase.totalAmount = bill.totalAmount;
@@ -1119,7 +1173,8 @@ export async function updatePurchase(
     const hasSettlement =
       new Decimal(input.cashAmount || 0).gt(0) ||
       new Decimal(input.bankAmount || 0).gt(0) ||
-      new Decimal(input.creditUsed || 0).gt(0);
+      new Decimal(input.creditUsed || 0).gt(0) ||
+      new Decimal(input.writeOffAmount || 0).gt(0);
     if (hasSettlement) {
       const legs = await postPurchasePaymentLegs(t, {
         actorId,
@@ -1128,6 +1183,8 @@ export async function updatePurchase(
         bankAmount: input.bankAmount,
         creditUsed: input.creditUsed,
         creditBook: input.creditBook,
+        writeOffAmount: input.writeOffAmount,
+        waiveExcess: input.waiveExcess,
         bankAccountId: input.bankAccountId,
       });
       paymentVouchers = legs.vouchers;
@@ -1231,6 +1288,7 @@ export async function fixPurchaseRate(
       weightGrams: purchase.weightGrams,
       ratePerGram: rate,
       makingCharge: purchase.makingCharge,
+      wastage: purchase.wastage,
       discountAmount: purchase.discountAmount,
       gstPct: purchase.gstPct,
       gstAmount: purchase.gstAmount,
@@ -1239,7 +1297,8 @@ export async function fixPurchaseRate(
 
     purchase.ratePerGram = rate.toString();
     purchase.makingCharge = bill.makingCharge;
-    purchase.discountAmount = bill.discountAmount;
+    purchase.wastage = bill.wastage;
+    purchase.discountAmount = bill.discountAmount,
     purchase.gstPct = bill.gstPct;
     purchase.gstAmount = bill.gstAmount;
     purchase.totalAmount = bill.totalAmount;
@@ -1279,6 +1338,7 @@ export async function attachPurchasePaymentSummaries<
     paymentDone?: boolean;
     creditUsed?: string | number | null;
     excessCredit?: string | number | null;
+    writeOffAmount?: string | number | null;
   },
 >(
   rows: T[],
@@ -1289,6 +1349,7 @@ export async function attachPurchasePaymentSummaries<
       paymentStatus: InvoicePaymentStatus;
       creditUsed: string;
       excessCredit: string;
+      writeOffAmount: string;
     }
   >
 > {
@@ -1307,8 +1368,9 @@ export async function attachPurchasePaymentSummaries<
     const rawPaid = paidMap.get(row.id) || new Decimal(0);
     const creditUsedDec = new Decimal(row.creditUsed || 0);
     const excessCreditDec = new Decimal(row.excessCredit || 0);
+    const writeOffDec = new Decimal(row.writeOffAmount || 0);
     const appliedCashBank = Decimal.max(0, rawPaid.minus(excessCreditDec));
-    const amountPaid = appliedCashBank.plus(creditUsedDec).toFixed(2);
+    const amountPaid = appliedCashBank.plus(creditUsedDec).plus(writeOffDec).toFixed(2);
     const paymentStatus = paymentStatusFromAmounts(row.totalAmount, amountPaid);
     return {
       ...row,
@@ -1316,6 +1378,7 @@ export async function attachPurchasePaymentSummaries<
       paymentStatus,
       creditUsed: creditUsedDec.toFixed(2),
       excessCredit: excessCreditDec.toFixed(2),
+      writeOffAmount: writeOffDec.toFixed(2),
     };
   });
 }

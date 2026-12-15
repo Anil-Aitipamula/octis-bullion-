@@ -119,6 +119,7 @@ export function mapSaleToTaxInvoice(opts: {
     weightGrams?: string | number;
     ratePerGram?: string | number;
     makingCharge?: string | number | null;
+    wastage?: string | number | null;
     otherCharges?: string | number | null;
     discountAmount?: string | number | null;
     gstPct?: string | number | null;
@@ -154,6 +155,7 @@ export function mapSaleToTaxInvoice(opts: {
       weightGrams: item.weightGrams,
       ratePerGram: item.ratePerGram,
       makingCharge: item.makingCharge,
+      wastage: item.wastage,
       otherCharges: item.otherCharges,
       discountAmount: item.discountAmount,
       gstPct: item.gstPct,
@@ -242,6 +244,7 @@ export function mapPurchaseToTaxInvoice(opts: {
   weightGrams?: string | number;
   ratePerGram?: string | number;
   makingCharge?: string | number | null;
+  wastage?: string | number | null;
   discountAmount?: string | number | null;
   gstPct?: string | number | null;
   gstAmount?: string | number | null;
@@ -252,6 +255,7 @@ export function mapPurchaseToTaxInvoice(opts: {
     weightGrams: opts.weightGrams,
     ratePerGram: opts.ratePerGram,
     makingCharge: opts.makingCharge,
+    wastage: opts.wastage,
     discountAmount: opts.discountAmount,
     gstPct: opts.gstPct,
     gstAmount: opts.gstAmount,

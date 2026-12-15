@@ -30,6 +30,10 @@ import {
   applyPartyCreditInTransaction,
   reverseCreditForWhereInTransaction,
 } from "./party-credit-service";
+import {
+  createPartyWriteOffInTransaction,
+  reverseWriteOffsForWhereInTransaction,
+} from "./party-writeoff-service";
 import { resolvePartyCreditBook, type PartyCreditBook } from "@/shared/utils/party-credit-book";
 import { writeAudit } from "./audit-service";
 import { assertMetalActive, assertPurityActive } from "./master-service";
@@ -55,6 +59,8 @@ export type ExchangeCashBankInput = {
   bankAmount?: string;
   creditUsed?: string;
   creditBook?: PartyCreditBook;
+  writeOffAmount?: string;
+  waiveExcess?: boolean;
   bankAccountId?: string | null;
 };
 
@@ -310,6 +316,7 @@ export async function withExchangePaymentStatus<
     mode: ExchangeMode;
     creditUsed?: string | number | null;
     excessCredit?: string | number | null;
+    writeOffAmount?: string | number | null;
   },
 >(
   rows: T[],
@@ -321,6 +328,7 @@ export async function withExchangePaymentStatus<
       settlementDue: string;
       creditUsed: string;
       excessCredit: string;
+      writeOffAmount: string;
     }
   >
 > {
@@ -342,8 +350,9 @@ export async function withExchangePaymentStatus<
     const rawPaid = paidMap.get(row.id) || new Decimal(0);
     const creditUsedDec = new Decimal(row.creditUsed || 0);
     const excessCreditDec = new Decimal(row.excessCredit || 0);
+    const writeOffDec = new Decimal(row.writeOffAmount || 0);
     const appliedCashBank = Decimal.max(0, rawPaid.minus(excessCreditDec));
-    const amountPaid = appliedCashBank.plus(creditUsedDec).toFixed(2);
+    const amountPaid = appliedCashBank.plus(creditUsedDec).plus(writeOffDec).toFixed(2);
     return {
       ...row,
       amountPaid,
@@ -351,6 +360,7 @@ export async function withExchangePaymentStatus<
       paymentStatus: paymentStatusFromAmounts(due, amountPaid),
       creditUsed: creditUsedDec.toFixed(2),
       excessCredit: excessCreditDec.toFixed(2),
+      writeOffAmount: writeOffDec.toFixed(2),
     };
   });
 }
@@ -728,24 +738,28 @@ async function postExchangeCashLegs(
   const cash = new Decimal(input.cashAmount || 0);
   const bank = new Decimal(input.bankAmount || 0);
   const credit = new Decimal(input.creditUsed || 0);
-  if (cash.lte(0) && bank.lte(0) && credit.lte(0)) {
+  const writeOffReq = new Decimal(input.writeOffAmount || 0);
+  if (cash.lte(0) && bank.lte(0) && credit.lte(0) && writeOffReq.lte(0)) {
     // Pending / partial later — metal posts without money legs.
     return;
   }
 
-  if (!entry.counterpartyId) {
+  if (!entry.counterpartyId && (cash.gt(0) || bank.gt(0) || credit.gt(0) || input.waiveExcess)) {
     throw new Error("Select a customer/vendor when Exchange has cash, bank, or credit settlement.");
   }
 
   const rawPaid = await sumExchangePayments(entry.id, t);
   const priorApplied = Decimal.max(0, rawPaid.minus(entry.excessCredit || 0));
   const prevCreditUsed = new Decimal(entry.creditUsed || 0);
-  const alreadyPaid = priorApplied.plus(prevCreditUsed);
+  const prevWriteOff = new Decimal(entry.writeOffAmount || 0);
+  const alreadyPaid = priorApplied.plus(prevCreditUsed).plus(prevWriteOff);
   const settlement = validateCashBankSettlement({
     invoiceTotal: due.amount,
     cashAmount: input.cashAmount || "0",
     bankAmount: input.bankAmount || "0",
     creditUsed: input.creditUsed || "0",
+    writeOffAmount: input.writeOffAmount || "0",
+    waiveExcess: input.waiveExcess,
     alreadyPaid,
   });
 
@@ -757,10 +771,12 @@ async function postExchangeCashLegs(
     throw new Error("Select a bank account for the bank settlement leg.");
   }
 
-  const partyRow = await Counterparty.findByPk(entry.counterpartyId, {
-    attributes: ["id", "type"],
-    transaction: t,
-  });
+  const partyRow = entry.counterpartyId
+    ? await Counterparty.findByPk(entry.counterpartyId, {
+        attributes: ["id", "type"],
+        transaction: t,
+      })
+    : null;
   const creditBook = resolvePartyCreditBook({
     partyType: partyRow?.type,
     requestedBook: input.creditBook,
@@ -768,7 +784,7 @@ async function postExchangeCashLegs(
   });
   const creditLabel = creditBook === "CUSTOMER" ? "Store credit" : "Vendor credit";
 
-  if (settlement.creditUsed.gt(0)) {
+  if (settlement.creditUsed.gt(0) && entry.counterpartyId) {
     await applyPartyCreditInTransaction(t, {
       counterpartyId: entry.counterpartyId,
       creditBook,
@@ -781,9 +797,13 @@ async function postExchangeCashLegs(
     entry.creditUsed = prevCreditUsed.plus(settlement.creditUsed).toFixed(2);
   }
 
+  if (settlement.writeOff.gt(0)) {
+    entry.writeOffAmount = prevWriteOff.plus(settlement.writeOff).toFixed(2);
+  }
+
   const noteBase = `Against exchange ${entry.voucherNumber}`;
   let lastPaymentId: string | null = null;
-  if (settlement.cash.gt(0)) {
+  if (settlement.cash.gt(0) && entry.counterpartyId) {
     const cashPay = await createPaymentInTransaction(t, {
       type: due.type,
       counterpartyId: entry.counterpartyId,
@@ -797,7 +817,7 @@ async function postExchangeCashLegs(
     });
     lastPaymentId = cashPay.id;
   }
-  if (settlement.bank.gt(0)) {
+  if (settlement.bank.gt(0) && entry.counterpartyId) {
     const bankPay = await createPaymentInTransaction(t, {
       type: due.type,
       counterpartyId: entry.counterpartyId,
@@ -813,7 +833,7 @@ async function postExchangeCashLegs(
     lastPaymentId = bankPay.id;
   }
 
-  if (settlement.excessCredit.gt(0)) {
+  if (settlement.excessCredit.gt(0) && entry.counterpartyId) {
     await addOverpaymentCreditInTransaction(t, {
       counterpartyId: entry.counterpartyId,
       creditBook,
@@ -825,6 +845,19 @@ async function postExchangeCashLegs(
       description: `Overpayment ${creditLabel.toLowerCase()} — ${entry.voucherNumber}`,
     });
     entry.excessCredit = new Decimal(entry.excessCredit || 0).plus(settlement.excessCredit).toFixed(2);
+  }
+
+  if (settlement.excessWaived.gt(0) && entry.counterpartyId) {
+    await createPartyWriteOffInTransaction(t, {
+      counterpartyId: entry.counterpartyId,
+      book: due.type === "PAYMENT_MADE" ? "RECEIVABLE" : "PAYABLE",
+      amount: settlement.excessWaived,
+      actorId,
+      date: entry.date,
+      exchangeId: entry.id,
+      reference: entry.voucherNumber,
+      reason: `Overpayment excess waived on ${entry.voucherNumber}`,
+    });
   }
 
   entry.paymentMode = settlement.paymentMode;
@@ -977,6 +1010,7 @@ export async function cancelExchange(actorId: string, actorRole: Role, exchangeI
       reference: entry.voucherNumber,
       reason,
     });
+    await reverseWriteOffsForWhereInTransaction(t, { exchangeId: entry.id }, actorId, reason);
 
     entry.status = "CANCELLED";
     entry.pendingInvoice = false;

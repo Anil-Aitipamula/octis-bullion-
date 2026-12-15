@@ -8,6 +8,7 @@ import {
   Sale,
   SaleItem,
   PartySettlement,
+  PartyWriteOff,
 } from "../db";
 import { ensureSaleItemSchema } from "@/backend/db/ensure-sale-item";
 import { ensurePaymentSchema } from "@/backend/db/ensure-payment";
@@ -87,6 +88,7 @@ interface SaleSource {
   invoiceNumber: string;
   date: Date | string;
   totalAmount: number | string;
+  writeOffAmount?: number | string | null;
   metalId: string;
   weightGrams: number | string;
   items?: Array<{ metalId: string; weightGrams: number | string }> | null;
@@ -98,8 +100,18 @@ interface PurchaseSource {
   invoiceNumber: string;
   date: Date | string;
   totalAmount: number | string;
+  writeOffAmount?: number | string | null;
   metalId: string;
   weightGrams: number | string;
+}
+
+interface WriteOffSource {
+  id: string;
+  counterpartyId: string;
+  writeOffNumber: string;
+  date: Date | string;
+  amount: number | string;
+  book: "RECEIVABLE" | "PAYABLE" | "STORE_CREDIT" | "VENDOR_CREDIT";
 }
 
 interface PaymentSource {
@@ -138,6 +150,7 @@ export interface OutstandingSources {
   purchases: PurchaseSource[];
   payments: PaymentSource[];
   settlements: SettlementSource[];
+  writeOffs?: WriteOffSource[];
 }
 
 function saleMetalLines(sale: SaleSource): Array<{ metalId: string; weightGrams: number | string }> {
@@ -177,7 +190,8 @@ export function buildOutstandingRows(source: OutstandingSources): OutstandingRow
     source.sales
       .filter((sale) => sale.counterpartyId === party.id)
       .forEach((sale) => {
-        salesAmount = salesAmount.plus(sale.totalAmount || 0);
+        const netSale = new Decimal(sale.totalAmount || 0).minus(sale.writeOffAmount || 0);
+        salesAmount = salesAmount.plus(netSale);
         lines.push({
           id: `sale-${sale.id}`,
           date: isoDate(sale.date),
@@ -186,6 +200,16 @@ export function buildOutstandingRows(source: OutstandingSources): OutstandingRow
           detail: "Posted sale",
           amount: new Decimal(sale.totalAmount || 0).toFixed(2),
         });
+        if (new Decimal(sale.writeOffAmount || 0).gt(0)) {
+          lines.push({
+            id: `sale-wo-${sale.id}`,
+            date: isoDate(sale.date),
+            book: "CASH",
+            reference: sale.invoiceNumber,
+            detail: "Sale write-off",
+            amount: new Decimal(sale.writeOffAmount || 0).negated().toFixed(2),
+          });
+        }
         saleMetalLines(sale).forEach((line, index) => {
           const weight = new Decimal(line.weightGrams || 0);
           addMetal(line.metalId, weight, "SALE");
@@ -205,7 +229,8 @@ export function buildOutstandingRows(source: OutstandingSources): OutstandingRow
     source.purchases
       .filter((purchase) => purchase.counterpartyId === party.id)
       .forEach((purchase) => {
-        purchaseAmount = purchaseAmount.plus(purchase.totalAmount || 0);
+        const netPurchase = new Decimal(purchase.totalAmount || 0).minus(purchase.writeOffAmount || 0);
+        purchaseAmount = purchaseAmount.plus(netPurchase);
         const weight = new Decimal(purchase.weightGrams || 0);
         addMetal(purchase.metalId, weight, "PURCHASE");
         lines.push({
@@ -216,6 +241,16 @@ export function buildOutstandingRows(source: OutstandingSources): OutstandingRow
           detail: "Posted purchase",
           amount: new Decimal(purchase.totalAmount || 0).toFixed(2),
         });
+        if (new Decimal(purchase.writeOffAmount || 0).gt(0)) {
+          lines.push({
+            id: `purchase-wo-${purchase.id}`,
+            date: isoDate(purchase.date),
+            book: "CASH",
+            reference: purchase.invoiceNumber,
+            detail: "Purchase write-off",
+            amount: new Decimal(purchase.writeOffAmount || 0).toFixed(2),
+          });
+        }
         const type = metalType.get(purchase.metalId);
         if (type) {
           lines.push({
@@ -274,6 +309,28 @@ export function buildOutstandingRows(source: OutstandingSources): OutstandingRow
               ? "Settlement received from party"
               : "Settlement delivered to party",
           amount: weight.toFixed(4),
+        });
+      });
+
+    (source.writeOffs || [])
+      .filter((wo) => wo.counterpartyId === party.id)
+      .forEach((wo) => {
+        const amt = new Decimal(wo.amount || 0);
+        if (amt.lte(0)) return;
+        if (wo.book === "RECEIVABLE") {
+          salesAmount = salesAmount.minus(amt);
+        } else if (wo.book === "PAYABLE") {
+          purchaseAmount = purchaseAmount.minus(amt);
+        } else {
+          return;
+        }
+        lines.push({
+          id: `wo-${wo.id}`,
+          date: isoDate(wo.date),
+          book: "CASH",
+          reference: wo.writeOffNumber,
+          detail: wo.book === "RECEIVABLE" ? "Receivable write-off" : "Payable write-off",
+          amount: wo.book === "RECEIVABLE" ? amt.negated().toFixed(2) : amt.toFixed(2),
         });
       });
 
@@ -342,17 +399,17 @@ export async function listOutstandingMaster(
   await Promise.all([ensureSaleItemSchema(), ensurePaymentSchema(), ensurePartyCreditSchema()]);
   const posted = { status: "POSTED" as const, ...dateBounds(filters) };
 
-  const [parties, metals, sales, purchases, payments, settlements] = await Promise.all([
+  const [parties, metals, sales, purchases, payments, settlements, writeOffs] = await Promise.all([
     Counterparty.findAll({ order: [["name", "ASC"]] }),
     Metal.findAll({ attributes: ["id", "type"] }),
     Sale.findAll({
       where: posted,
-      attributes: ["id", "counterpartyId", "invoiceNumber", "date", "totalAmount", "metalId", "weightGrams"],
+      attributes: ["id", "counterpartyId", "invoiceNumber", "date", "totalAmount", "writeOffAmount", "metalId", "weightGrams"],
       include: [{ model: SaleItem, as: "items", attributes: ["metalId", "weightGrams"] }],
     }),
     Purchase.findAll({
       where: posted,
-      attributes: ["id", "counterpartyId", "invoiceNumber", "date", "totalAmount", "metalId", "weightGrams"],
+      attributes: ["id", "counterpartyId", "invoiceNumber", "date", "totalAmount", "writeOffAmount", "metalId", "weightGrams"],
     }),
     Payment.findAll({
       where: posted,
@@ -369,6 +426,10 @@ export async function listOutstandingMaster(
     PartySettlement.findAll({
       where: posted,
       attributes: ["id", "counterpartyId", "settlementNumber", "date", "metalId", "metalSettledGrams", "metalDirection"],
+    }),
+    PartyWriteOff.findAll({
+      where: posted,
+      attributes: ["id", "counterpartyId", "writeOffNumber", "date", "amount", "book"],
     }),
   ]);
 
@@ -400,6 +461,7 @@ export async function listOutstandingMaster(
           invoiceNumber: sale.invoiceNumber,
           date: sale.date,
           totalAmount: sale.totalAmount,
+          writeOffAmount: sale.writeOffAmount,
           metalId: sale.metalId,
           weightGrams: sale.weightGrams,
           items: (withItems.items || []).map((item) => ({
@@ -414,6 +476,7 @@ export async function listOutstandingMaster(
         invoiceNumber: purchase.invoiceNumber,
         date: purchase.date,
         totalAmount: purchase.totalAmount,
+        writeOffAmount: purchase.writeOffAmount,
         metalId: purchase.metalId,
         weightGrams: purchase.weightGrams,
       })),
@@ -436,6 +499,14 @@ export async function listOutstandingMaster(
         metalId: settlement.metalId,
         metalSettledGrams: settlement.metalSettledGrams,
         metalDirection: settlement.metalDirection,
+      })),
+      writeOffs: writeOffs.map((wo) => ({
+        id: wo.id,
+        counterpartyId: wo.counterpartyId,
+        writeOffNumber: wo.writeOffNumber,
+        date: wo.date,
+        amount: wo.amount,
+        book: wo.book,
       })),
     }),
   };

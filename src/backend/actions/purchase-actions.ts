@@ -48,6 +48,8 @@ function mapCreateInput(parsed: ReturnType<typeof CreatePurchaseSchema.parse>) {
     bankAmount: parsed.bankAmount,
     creditUsed: parsed.creditUsed,
     creditBook: parsed.creditBook,
+    writeOffAmount: parsed.writeOffAmount,
+    waiveExcess: parsed.waiveExcess,
     bankAccountId: parsed.bankAccountId,
   };
 }

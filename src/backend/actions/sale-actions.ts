@@ -99,6 +99,8 @@ export async function createAndPostSaleAction(formData: unknown) {
       bankAmount: parsed.bankAmount,
       creditUsed: parsed.creditUsed,
       creditBook: parsed.creditBook,
+      writeOffAmount: parsed.writeOffAmount,
+      waiveExcess: parsed.waiveExcess,
       bankAccountId: parsed.bankAccountId,
     });
 

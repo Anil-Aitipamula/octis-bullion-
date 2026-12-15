@@ -5,6 +5,7 @@ import { requireUser, requireAdmin } from "@/backend/auth/session";
 import {
   createPayment,
   cancelPayment,
+  editPayment,
   getPaymentsList,
   getPartyOutstanding,
   type PaymentFilterInput,
@@ -12,6 +13,7 @@ import {
 import {
   CreatePaymentSchema,
   CancelPaymentSchema,
+  EditPaymentSchema,
   SetLedgerOpeningSchema,
 } from "@/backend/validations/payment";
 import { sanitizeErrorMessage } from "@/shared/utils/errors";
@@ -78,6 +80,23 @@ export async function cancelPaymentAction(formData: unknown) {
     return { success: true, data: serializeForClient(payment) };
   } catch (err: unknown) {
     return { success: false, error: sanitizeErrorMessage(err, "Failed to cancel payment") };
+  }
+}
+
+export async function editPaymentAction(formData: unknown) {
+  try {
+    const user = await requireAdmin();
+    const { paymentId, expectedUpdatedAt, reason, voucher } = EditPaymentSchema.parse(formData);
+    const result = await editPayment(user.id, user.role, paymentId, expectedUpdatedAt, reason, voucher);
+    for (const path of [
+      "/payments", "/sales", "/purchases", "/counterparties", "/customers", "/parties",
+      "/outstanding", "/dashboard", "/cash-closing", "/daybook", "/reports/cash-ledger", "/reports/bank-ledger",
+    ]) {
+      revalidatePath(path);
+    }
+    return { success: true as const, ...result };
+  } catch (err: unknown) {
+    return { success: false as const, error: sanitizeErrorMessage(err, "Failed to edit payment") };
   }
 }
 

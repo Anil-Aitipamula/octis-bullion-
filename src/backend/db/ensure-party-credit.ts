@@ -21,7 +21,7 @@ async function ensureColumn(table: string, name: string, mysqlDdl: string, postg
 }
 
 export function ensurePartyCreditSchema(): Promise<void> {
-  return runEnsureSchemaOnce("partyCredit", async () => {
+  return runEnsureSchemaOnce("partyCredit_v2_writeOff", async () => {
     const postgres = sequelize.getDialect() === "postgres";
     if (postgres) {
       await sequelize.query(`
@@ -46,6 +46,25 @@ export function ensurePartyCreditSchema(): Promise<void> {
         CREATE INDEX IF NOT EXISTS idx_party_credit_purchase ON party_credit_entry ("purchaseId");
         CREATE INDEX IF NOT EXISTS idx_party_credit_exchange ON party_credit_entry ("exchangeId");
         CREATE INDEX IF NOT EXISTS idx_party_credit_payment ON party_credit_entry ("paymentId");
+        CREATE TABLE IF NOT EXISTS party_write_off (
+          id varchar(191) PRIMARY KEY,
+          "writeOffNumber" varchar(100) NOT NULL UNIQUE,
+          "counterpartyId" varchar(191) NOT NULL,
+          book varchar(24) NOT NULL,
+          amount numeric(16,2) NOT NULL,
+          date timestamptz NOT NULL DEFAULT now(),
+          "saleId" varchar(191),
+          "purchaseId" varchar(191),
+          "exchangeId" varchar(191),
+          reason varchar(255),
+          status varchar(16) NOT NULL DEFAULT 'POSTED',
+          "cancelledAt" timestamptz,
+          "cancelledById" varchar(191),
+          "cancelReason" varchar(255),
+          "createdById" varchar(191) NOT NULL,
+          "createdAt" timestamptz NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS idx_party_write_off_party ON party_write_off ("counterpartyId", status);
       `);
     } else {
       await sequelize.query(`
@@ -71,6 +90,29 @@ export function ensurePartyCreditSchema(): Promise<void> {
           INDEX idx_party_credit_payment (paymentId)
         )
       `);
+      await sequelize.query(`
+        CREATE TABLE IF NOT EXISTS party_write_off (
+          id VARCHAR(191) NOT NULL PRIMARY KEY,
+          writeOffNumber VARCHAR(100) NOT NULL UNIQUE,
+          counterpartyId VARCHAR(191) NOT NULL,
+          book ENUM('RECEIVABLE','PAYABLE','STORE_CREDIT','VENDOR_CREDIT') NOT NULL,
+          amount DECIMAL(16,2) NOT NULL,
+          date DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          saleId VARCHAR(191) NULL,
+          purchaseId VARCHAR(191) NULL,
+          exchangeId VARCHAR(191) NULL,
+          reason VARCHAR(255) NULL,
+          status ENUM('POSTED','CANCELLED') NOT NULL DEFAULT 'POSTED',
+          cancelledAt DATETIME NULL,
+          cancelledById VARCHAR(191) NULL,
+          cancelReason VARCHAR(255) NULL,
+          createdById VARCHAR(191) NOT NULL,
+          createdAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          INDEX idx_party_write_off_party (counterpartyId, status),
+          INDEX idx_party_write_off_book (book),
+          INDEX idx_party_write_off_date (date)
+        )
+      `);
     }
 
     await ensureColumn("counterparty", "storeCreditBalance", "DECIMAL(16,2) NOT NULL DEFAULT 0.00", "numeric(16,2) NOT NULL DEFAULT 0");
@@ -79,6 +121,7 @@ export function ensurePartyCreditSchema(): Promise<void> {
     for (const table of ["sale", "purchase", "exchange_entry"]) {
       await ensureColumn(table, "creditUsed", "DECIMAL(16,2) NOT NULL DEFAULT 0.00", "numeric(16,2) NOT NULL DEFAULT 0");
       await ensureColumn(table, "excessCredit", "DECIMAL(16,2) NOT NULL DEFAULT 0.00", "numeric(16,2) NOT NULL DEFAULT 0");
+      await ensureColumn(table, "writeOffAmount", "DECIMAL(16,2) NOT NULL DEFAULT 0.00", "numeric(16,2) NOT NULL DEFAULT 0");
     }
   });
 }

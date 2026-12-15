@@ -18,6 +18,8 @@ export interface PurchaseAttributes {
   totalAmount: number | string;
   /** Making / minting charge (₹), added to metal value for totalAmount */
   makingCharge?: number | string | null;
+  /** Wastage (₹), added with making before discount and GST */
+  wastage?: number | string | null;
   /** Invoice discount (₹), subtracted before GST */
   discountAmount?: number | string | null;
   /** GST percent applied on taxable (metal + making − discount) */
@@ -26,6 +28,7 @@ export interface PurchaseAttributes {
   gstAmount?: number | string | null;
   creditUsed?: number | string | null;
   excessCredit?: number | string | null;
+  writeOffAmount?: number | string | null;
   paymentMode: "CASH" | "UPI" | "BANK_TRANSFER" | "CARD" | "CHEQUE" | "OTHER";
   pendingInvoice: boolean;
   /** Shop tracking: money fully settled for this purchase */
@@ -59,11 +62,13 @@ export type PurchaseCreationAttributes = Optional<
   | "supplierContact"
   | "paymentMode"
   | "makingCharge"
+  | "wastage"
   | "discountAmount"
   | "gstPct"
   | "gstAmount"
   | "creditUsed"
   | "excessCredit"
+  | "writeOffAmount"
   | "itemCode"
   | "itemName"
   | "denominationId"
@@ -100,11 +105,13 @@ export class Purchase extends Model<PurchaseAttributes, PurchaseCreationAttribut
   declare ratePerGram: number | string;
   declare totalAmount: number | string;
   declare makingCharge: number | string | null;
+  declare wastage: number | string | null;
   declare discountAmount: number | string | null;
   declare gstPct: number | string | null;
   declare gstAmount: number | string | null;
   declare creditUsed: number | string;
   declare excessCredit: number | string;
+  declare writeOffAmount: number | string;
   declare paymentMode: "CASH" | "UPI" | "BANK_TRANSFER" | "CARD" | "CHEQUE" | "OTHER";
   declare pendingInvoice: boolean;
   declare paymentDone: boolean;
@@ -188,6 +195,10 @@ Purchase.init(
       type: DataTypes.DECIMAL(16, 2),
       allowNull: true,
     },
+    wastage: {
+      type: DataTypes.DECIMAL(16, 2),
+      allowNull: true,
+    },
     discountAmount: {
       type: DataTypes.DECIMAL(16, 2),
       allowNull: true,
@@ -206,6 +217,11 @@ Purchase.init(
       defaultValue: 0,
     },
     excessCredit: {
+      type: DataTypes.DECIMAL(16, 2),
+      allowNull: false,
+      defaultValue: 0,
+    },
+    writeOffAmount: {
       type: DataTypes.DECIMAL(16, 2),
       allowNull: false,
       defaultValue: 0,

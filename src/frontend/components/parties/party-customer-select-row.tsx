@@ -40,6 +40,12 @@ type Props = {
 
 type Source = "customer" | "party" | "";
 
+function pluralLabel(label: string) {
+  const lower = label.toLowerCase();
+  if (lower.endsWith("y")) return `${lower.slice(0, -1)}ies`;
+  return `${lower}s`;
+}
+
 function primaryLabel(row: PartyOption) {
   const alias = row.alias?.trim();
   return alias ? `${row.name} (${alias})` : row.name;
@@ -404,13 +410,13 @@ export function PartyCustomerSelectRow({
         <PartySearchPicker
           side="customer"
           label={customerLabel}
-          placeholder="Search customer by name or mobile..."
-          emptyText="No matching customers found"
+          placeholder={`Search ${customerLabel.toLowerCase()} by name or mobile...`}
+          emptyText={`No matching ${pluralLabel(customerLabel)} found`}
           options={mergedCustomers}
           selectedRow={selectedCustomer}
           selectedId={customerSelected ? value : ""}
           lockedByOther={partySelected}
-          lockedMessage="Clear Party to choose a Customer"
+          lockedMessage={`Clear ${partyLabel} to choose a ${customerLabel}`}
           disabled={disabled}
           required={required}
           hasSelection={Boolean(value)}
@@ -428,13 +434,13 @@ export function PartyCustomerSelectRow({
         <PartySearchPicker
           side="party"
           label={partyLabel}
-          placeholder="Search party by name or mobile..."
-          emptyText="No matching parties found"
+          placeholder={`Search ${partyLabel.toLowerCase()} by name or mobile...`}
+          emptyText={`No matching ${pluralLabel(partyLabel)} found`}
           options={mergedParties}
           selectedRow={selectedParty}
           selectedId={partySelected ? value : ""}
           lockedByOther={customerSelected}
-          lockedMessage="Clear Customer to choose a Party"
+          lockedMessage={`Clear ${customerLabel} to choose a ${partyLabel}`}
           disabled={disabled}
           required={required}
           hasSelection={Boolean(value)}

@@ -45,6 +45,7 @@ export const CreatePurchaseSchema = z
     rateType: z.enum(["FIXED", "UNFIXED"]).default("FIXED").optional(),
     ratePerGram: z.string().optional(),
     makingCharge: z.string().optional(),
+    wastage: z.string().optional(),
     discountAmount: z.string().optional(),
     gstPct: z.string().optional(),
     gstAmount: z.string().optional(),
@@ -59,6 +60,8 @@ export const CreatePurchaseSchema = z
     bankAmount: z.string().optional(),
     creditUsed: optionalNonNegative("Credit amount"),
     creditBook: z.enum(["CUSTOMER", "VENDOR"]).optional(),
+    writeOffAmount: optionalNonNegative("Write-off amount"),
+    waiveExcess: z.boolean().optional(),
     bankAccountId: z.string().optional(),
   })
   .refine(
@@ -92,6 +95,7 @@ export const UpdatePurchaseSchema = z.object({
   rateType: z.enum(["FIXED", "UNFIXED"]).optional(),
   ratePerGram: z.string().optional(),
   makingCharge: z.string().optional().nullable(),
+  wastage: z.string().optional().nullable(),
   discountAmount: z.string().optional().nullable(),
   gstPct: z.string().optional().nullable(),
   gstAmount: z.string().optional().nullable(),
@@ -107,6 +111,8 @@ export const UpdatePurchaseSchema = z.object({
   bankAmount: z.string().optional(),
   creditUsed: optionalNonNegative("Credit amount"),
   creditBook: z.enum(["CUSTOMER", "VENDOR"]).optional(),
+  writeOffAmount: optionalNonNegative("Write-off amount"),
+  waiveExcess: z.boolean().optional(),
   bankAccountId: z.string().optional(),
   fulfillmentKey: z
     .enum([
