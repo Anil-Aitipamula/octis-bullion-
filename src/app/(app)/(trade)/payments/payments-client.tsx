@@ -236,8 +236,12 @@ export function PaymentsClient({
   const amountNum = parseFloat(amount) || 0;
   const cashDiff = amountNum - calculatedCashTotal;
 
-  // Filtered Payments
+  const supersededByEdit = (p: PaymentItem) =>
+    p.status === "CANCELLED" && String(p.cancelReason || "").startsWith("Replaced by ");
+
+  // Filtered Payments. An edit keeps the latest voucher; the old copy stays out of the register.
   const filtered = payments.filter((p) => {
+    if (supersededByEdit(p)) return false;
     if (typeTab !== "ALL" && p.type !== typeTab) return false;
     if (statusTab !== "ALL" && p.status !== statusTab) return false;
     if (modeFilter !== "ALL" && p.paymentMode !== modeFilter) return false;
@@ -661,7 +665,7 @@ export function PaymentsClient({
         <GsKpiCard
           label="Total transactions"
           value={payments.length}
-          sub={`${payments.filter((p) => p.status === "POSTED").length} posted · ${payments.filter((p) => p.status === "CANCELLED" && String(p.cancelReason || "").startsWith("Replaced by ")).length} edited · ${payments.filter((p) => p.status === "CANCELLED" && !String(p.cancelReason || "").startsWith("Replaced by ")).length} reversed`}
+          sub={`${payments.filter((p) => p.status === "POSTED").length} posted · ${payments.filter((p) => p.status === "CANCELLED" && !supersededByEdit(p)).length} reversed`}
           icon={History}
           tone="warm"
         />
@@ -849,18 +853,6 @@ export function PaymentsClient({
                         <span className="rounded-full border border-[var(--gs-primary)]/30 bg-[var(--gs-primary)]/10 px-2 py-0.5 text-[10px] font-bold text-[var(--brown)]">
                           POSTED
                         </span>
-                      ) : String(p.cancelReason || "").startsWith("Replaced by ") ? (
-                        <div>
-                          <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                            EDITED
-                          </span>
-                          <div
-                            className="mt-0.5 max-w-[140px] truncate text-[9px] text-[var(--brown-light)]"
-                            title={p.cancelReason || ""}
-                          >
-                            {p.cancelReason}
-                          </div>
-                        </div>
                       ) : (
                         <div>
                           <span className="rounded-full border border-rose-500/25 bg-rose-500/10 px-2 py-0.5 text-[10px] font-bold text-rose-700">

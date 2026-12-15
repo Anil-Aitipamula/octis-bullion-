@@ -761,29 +761,63 @@ export async function editPayment(
           transaction: t,
         })
       : null;
-    await reversePaymentInTransaction(t, original, actorId, `Correction: ${reason.trim()}`, true);
-    const replacement = await createPaymentInTransaction(t, {
+    const previousPurchaseId = original.linkedPurchaseId;
+    const previousSaleId = original.linkedSaleId;
+    await reversePaymentInTransaction(t, original, actorId, `Rewrite posting: ${reason.trim()}`, true);
+    const rewritten = await createPaymentInTransaction(t, {
       ...replacementInput,
       date,
       linkedCreditBook: originalCredit?.creditBook,
     });
+    await BankLedger.update(
+      { paymentId: original.id },
+      { where: { paymentId: rewritten.id }, transaction: t },
+    );
+    await PartyCreditEntry.update(
+      { paymentId: original.id },
+      { where: { paymentId: rewritten.id }, transaction: t },
+    );
+    const posted = {
+      type: rewritten.type,
+      counterpartyId: rewritten.counterpartyId,
+      partyName: rewritten.partyName,
+      date: rewritten.date,
+      amount: rewritten.amount,
+      paymentMode: rewritten.paymentMode,
+      bankAccountId: rewritten.bankAccountId,
+      referenceNumber: rewritten.referenceNumber,
+      linkedPurchaseId: rewritten.linkedPurchaseId,
+      linkedSaleId: rewritten.linkedSaleId,
+      cashDenominations: rewritten.cashDenominations,
+      voucherKind: rewritten.voucherKind,
+      expenseCategory: rewritten.expenseCategory,
+      expenseSubcategory: rewritten.expenseSubcategory,
+      notes: rewritten.notes,
+    };
+    await rewritten.destroy({ transaction: t });
     await original.update({
-      cancelReason: `Replaced by ${replacement.paymentNumber}: ${reason.trim()}`,
+      ...posted,
+      status: "POSTED",
+      cancelledAt: null,
+      cancelledById: null,
+      cancelReason: null,
     }, { transaction: t });
+    await refreshInvoicePaymentDoneFlag(
+      t,
+      previousPurchaseId === original.linkedPurchaseId ? original.linkedPurchaseId : previousPurchaseId,
+      previousSaleId === original.linkedSaleId ? original.linkedSaleId : previousSaleId,
+    );
+    await refreshInvoicePaymentDoneFlag(t, original.linkedPurchaseId, original.linkedSaleId);
     await AuditLog.create({
       action: "UPDATE",
       entityType: "PAYMENT",
       entityId: original.id,
       actorId,
       prevState: before,
-      nextState: {
-        ...original.toJSON(),
-        replacementPaymentId: replacement.id,
-        replacementPaymentNumber: replacement.paymentNumber,
-      },
-      description: `Payment ${original.paymentNumber} corrected by ${replacement.paymentNumber}: ${reason.trim()}`,
+      nextState: original.toJSON(),
+      description: `Payment ${original.paymentNumber} posting rewritten: ${reason.trim()}`,
     }, { transaction: t });
-    return { paymentNumber: replacement.paymentNumber, replaced: true };
+    return { paymentNumber: original.paymentNumber, replaced: false };
   });
 }
 

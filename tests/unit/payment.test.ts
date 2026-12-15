@@ -314,7 +314,7 @@ describe("Bullion — Payment & Party Outstanding Engine (P0)", () => {
     await BankAccount.destroy({ where: { id: account.id } });
   });
 
-  it("replaces an edited payment atomically and reconciles the bank and purchase", async () => {
+  it("rewrites an edited payment in place and keeps the same posted voucher", async () => {
     const account = await saveBankAccount({
       accountName: "Correction test",
       bankName: "Test Bank",
@@ -366,22 +366,29 @@ describe("Bullion — Payment & Party Outstanding Engine (P0)", () => {
       cashDenominations: { 200: 1, 50: 1 },
       date: "2026-11-12",
     });
-    expect(corrected.replaced).toBe(true);
-    const replacement = await Payment.findOne({ where: { paymentNumber: corrected.paymentNumber } });
-    correctedPaymentIds.push(replacement!.id);
-    expect(replacement).toMatchObject({
-      status: "POSTED",
-      linkedPurchaseId: purchase.id,
-      paymentMode: "CASH",
-    });
-    expect(new Decimal(replacement!.amount).toFixed(2)).toBe("250.00");
-    expect((await original.reload()).cancelReason).toContain(replacement!.paymentNumber);
-    expect(original.status).toBe("CANCELLED");
+    expect(corrected.replaced).toBe(false);
+    expect(corrected.paymentNumber).toBe(original.paymentNumber);
+    await original.reload();
+    expect(original.status).toBe("POSTED");
+    expect(original.paymentMode).toBe("CASH");
+    expect(original.cancelReason).toBeNull();
+    expect(new Decimal(original.amount).toFixed(2)).toBe("250.00");
+    expect(await Payment.count({ where: { linkedPurchaseId: purchase.id, status: "POSTED" } })).toBe(1);
     expect((await purchase.reload()).paymentDone).toBe(true);
     const ledger = await BankLedger.findAll({ where: { paymentId: original.id } });
     expect(ledger.map((row) => row.direction).sort()).toEqual(["CREDIT", "DEBIT"]);
     expect(new Set(ledger.map((row) => row.entryDate.toISOString())).size).toBe(1);
-    await expect(editPayment(testUser.id, "ADMIN", original.id, original.updatedAt, "Retry correction", originalInput))
-      .rejects.toThrow(/Only posted vouchers/);
+
+    const again = await editPayment(testUser.id, "ADMIN", original.id, original.updatedAt, "Correct amount again", {
+      ...originalInput,
+      amount: "200",
+      paymentMode: "CASH",
+      bankAccountId: null,
+      cashDenominations: { 200: 1 },
+    });
+    expect(again.paymentNumber).toBe(original.paymentNumber);
+    await original.reload();
+    expect(original.status).toBe("POSTED");
+    expect(new Decimal(original.amount).toFixed(2)).toBe("200.00");
   });
 });
