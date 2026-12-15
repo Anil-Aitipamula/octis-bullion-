@@ -16,11 +16,13 @@ const eslintConfig = defineConfig([
   },
   globalIgnores([
     ".next/**",
+    ".vercel/**",
     "node_modules/**",
     "out/**",
     "build/**",
     "dist/**",
     "scripts/**",
+    "supabase/**",
     "tests/**",
     "next-env.d.ts",
     "*.md",

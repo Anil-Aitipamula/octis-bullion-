@@ -7,6 +7,7 @@ import {
   createAndPostSale,
   postSale,
   cancelSale,
+  deleteSaleDraft,
   setSalePendingInvoice,
   updateSale,
   updateSaleFulfillment,
@@ -41,6 +42,7 @@ export async function createSaleDraftAction(formData: unknown) {
       notes: parsed.notes,
       rateType: parsed.rateType,
       items: parsed.items,
+      pendingInvoice: parsed.pendingInvoice,
     });
 
     revalidatePath("/sales");
@@ -92,8 +94,11 @@ export async function createAndPostSaleAction(formData: unknown) {
       rateType: parsed.rateType,
       items: parsed.items,
       deliveryDone: parsed.deliveryDone,
+      pendingInvoice: parsed.pendingInvoice,
       cashAmount: parsed.cashAmount,
       bankAmount: parsed.bankAmount,
+      creditUsed: parsed.creditUsed,
+      creditBook: parsed.creditBook,
       bankAccountId: parsed.bankAccountId,
     });
 
@@ -102,6 +107,10 @@ export async function createAndPostSaleAction(formData: unknown) {
     revalidatePath("/transactions");
     revalidatePath("/dashboard");
     revalidatePath("/payments");
+    revalidatePath("/customers");
+    revalidatePath("/parties");
+    revalidatePath("/outstanding");
+    revalidatePath("/reports/pending-invoices");
     return {
       success: true,
       data: serializeForClient(posted.sale),
@@ -118,6 +127,7 @@ export async function setSalePendingInvoiceAction(saleId: string, pendingInvoice
     const user = await requireUser();
     const sale = await setSalePendingInvoice(user.id, user.role, saleId, pendingInvoice);
     revalidatePath("/sales");
+    revalidatePath("/dashboard");
     revalidatePath("/reports/pending-invoices");
     return { success: true, data: serializeForClient(sale) };
   } catch (err: unknown) {
@@ -142,6 +152,9 @@ export async function updateSaleAction(formData: unknown) {
     revalidatePath("/stock");
     revalidatePath("/dashboard");
     revalidatePath("/payments");
+    revalidatePath("/customers");
+    revalidatePath("/parties");
+    revalidatePath("/outstanding");
     revalidatePath("/reports/pending-invoices");
     return {
       success: true,
@@ -208,11 +221,20 @@ export async function fixSaleRateAction(formData: unknown) {
 }
 
 export async function cancelSaleAction(formData: unknown) {
+  return removeSale(formData, false);
+}
+
+export async function deleteSaleDraftAction(formData: unknown) {
+  return removeSale(formData, true);
+}
+
+async function removeSale(formData: unknown, deletingDraft: boolean) {
   try {
     const user = await requireUser();
     const parsed = CancelTransactionSchema.parse(formData);
 
-    const cancelled = await cancelSale(
+    const remove = deletingDraft ? deleteSaleDraft : cancelSale;
+    const cancelled = await remove(
       user.id,
       user.role,
       parsed.id,
@@ -224,8 +246,11 @@ export async function cancelSaleAction(formData: unknown) {
     revalidatePath("/transactions");
     revalidatePath("/dashboard");
     revalidatePath("/payments");
+    revalidatePath("/rate-blocks");
+    revalidatePath("/outstanding");
+    revalidatePath("/reports/pending-invoices");
     return { success: true, data: serializeForClient(cancelled) };
   } catch (err: unknown) {
-    return { success: false, error: sanitizeErrorMessage(err, "Failed to cancel sale") };
+    return { success: false, error: sanitizeErrorMessage(err, deletingDraft ? "Failed to delete sale draft" : "Failed to cancel sale") };
   }
 }

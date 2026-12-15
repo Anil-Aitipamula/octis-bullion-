@@ -1,3 +1,4 @@
+import Decimal from "decimal.js";
 import { CashClosing, Payment } from "@/backend/db";
 import { shopMoneyFromPayments, type ShopMoneyBalances } from "@/shared/domain/shop-money";
 import { getTotalBankBalance, listBankAccounts } from "./bank-account-service";
@@ -31,5 +32,5 @@ export async function getShopMoneyBalances(): Promise<ShopMoneyBalances> {
       : null
   );
   const [bank, bankAccounts] = await Promise.all([getTotalBankBalance(), listBankAccounts(false)]);
-  return { ...cashOnly, bank, totalMoney: (Number(cashOnly.cash) + Number(bank)).toFixed(2), bankModes: bankAccounts.map((account) => ({ mode: account.accountName, balance: account.currentBalance })), bankAccounts };
+  return { ...cashOnly, bank, totalMoney: new Decimal(cashOnly.cash).plus(bank).toFixed(2), bankModes: bankAccounts.map((account) => ({ mode: account.accountName, balance: account.currentBalance })), bankAccounts };
 }

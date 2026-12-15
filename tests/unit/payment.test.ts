@@ -1,8 +1,9 @@
 import "dotenv/config";
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import Decimal from "decimal.js";
 import {
   sequelize,
+  AuditLog,
   Counterparty,
   Payment,
   Purchase,
@@ -17,6 +18,9 @@ import {
   getPartyOutstanding,
   calculateCashDenominationsTotal,
 } from "../../src/backend/services/payment-service";
+import * as partyCreditSchema from "../../src/backend/db/ensure-party-credit";
+import { getCashLedgerReport } from "../../src/backend/services/ledger-report-service";
+import { CreatePaymentSchema } from "../../src/backend/validations/payment";
 
 describe("Bullion — Payment & Party Outstanding Engine (P0)", () => {
   let testUser: User;
@@ -24,6 +28,7 @@ describe("Bullion — Payment & Party Outstanding Engine (P0)", () => {
   let customer: Counterparty;
   let goldMetal: Metal;
   let gold24k: Purity;
+  let expensePaymentId: string | undefined;
 
   beforeAll(async () => {
     await sequelize.authenticate();
@@ -68,11 +73,47 @@ describe("Bullion — Payment & Party Outstanding Engine (P0)", () => {
   });
 
   afterAll(async () => {
+    if (expensePaymentId) {
+      await AuditLog.destroy({ where: { entityId: expensePaymentId } });
+      await Payment.destroy({ where: { id: expensePaymentId } });
+    }
     // Clean test records
     await Payment.destroy({ where: { counterpartyId: [supplier.id, customer.id] } });
     await Purchase.destroy({ where: { counterpartyId: supplier.id } });
     await Sale.destroy({ where: { counterpartyId: customer.id } });
     await Counterparty.destroy({ where: { id: [supplier.id, customer.id] } });
+  });
+
+  it("posts a cash shop expense without a party, denomination count, or credit schema dependency", async () => {
+    const date = "2026-11-11";
+    const input = CreatePaymentSchema.parse({
+      type: "PAYMENT_MADE",
+      counterpartyId: null,
+      amount: 2000,
+      paymentMode: "CASH",
+      date,
+      voucherKind: "SHOP_EXPENSE",
+      expenseCategory: "other",
+      expenseSubcategory: "glass film",
+    });
+    const ensureCredit = vi.spyOn(partyCreditSchema, "ensurePartyCreditSchema")
+      .mockRejectedValue(new Error("Party credit schema unavailable"));
+    try {
+      const expense = await createPayment({ ...input, createdById: testUser.id });
+      expensePaymentId = expense.id;
+      expect(expense.status).toBe("POSTED");
+      expect(expense.counterpartyId).toBeNull();
+      expect(expense.expenseSubcategory).toBe("glass film");
+      expect(ensureCredit).not.toHaveBeenCalled();
+
+      const ledger = await getCashLedgerReport({ dateFrom: date, dateTo: date });
+      expect(ledger.rows.find((row) => row.paymentId === expense.id)).toMatchObject({
+        status: "POSTED",
+        cashOut: "2000.00",
+      });
+    } finally {
+      ensureCredit.mockRestore();
+    }
   });
 
   it("1. Cash denomination breakdown math calculates correct total", () => {

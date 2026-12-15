@@ -11,6 +11,7 @@ import {
 } from "../db";
 import { ensureSaleItemSchema } from "@/backend/db/ensure-sale-item";
 import { ensurePaymentSchema } from "@/backend/db/ensure-payment";
+import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
 import { cashDebitCredit, openingInRange, singleSignFromRawNet } from "@/shared/domain/outstanding-sign";
 
 export { rawCashNet, singleSignFromRawNet, sumOutstanding, cashDebitCredit, openingInRange } from "@/shared/domain/outstanding-sign";
@@ -338,7 +339,7 @@ export async function listOutstandingMaster(
     throw new Error("Date from is after date to");
   }
 
-  await Promise.all([ensureSaleItemSchema(), ensurePaymentSchema()]);
+  await Promise.all([ensureSaleItemSchema(), ensurePaymentSchema(), ensurePartyCreditSchema()]);
   const posted = { status: "POSTED" as const, ...dateBounds(filters) };
 
   const [parties, metals, sales, purchases, payments, settlements] = await Promise.all([

@@ -33,6 +33,14 @@ import {
 } from "@/backend/db";
 import { ensureSaleItemSchema } from "@/backend/db/ensure-sale-item";
 import { ensureSaleSchema } from "@/backend/db/ensure-sale";
+import { ensurePaymentSchema } from "@/backend/db/ensure-payment";
+import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
+import {
+  addOverpaymentCreditInTransaction,
+  applyPartyCreditInTransaction,
+  reverseCreditForWhereInTransaction,
+} from "./party-credit-service";
+import { resolvePartyCreditBook, type PartyCreditBook } from "@/shared/utils/party-credit-book";
 import { writeAudit } from "./audit-service";
 import { ensureOperationalSchema } from "@/backend/db/ensure-operational";
 import { reverseOrderFulfilmentsForSale } from "./order-fulfilment";
@@ -57,6 +65,7 @@ import {
 import { validateCashBankSettlement } from "@/shared/utils/cash-bank-settlement";
 import { calculateSaleLineBilling } from "@/shared/utils/sale-billing";
 import type { PostedPaymentVoucher } from "@/shared/types/payment-voucher";
+import { DRAFT_DELETION_PREFIX } from "@/shared/utils/draft-deletion";
 // ---------------------------------------------------------------------------
 // Input Types
 // ---------------------------------------------------------------------------
@@ -101,9 +110,12 @@ export interface CreateSaleInput {
   provisionalRate?: string;
   items?: SaleItemInput[];
   deliveryDone?: boolean;
+  pendingInvoice?: boolean;
   paymentStatus?: InvoicePaymentStatus;
   cashAmount?: string;
   bankAmount?: string;
+  creditUsed?: string;
+  creditBook?: PartyCreditBook;
   bankAccountId?: string;
 }
 
@@ -337,7 +349,7 @@ export async function createSale(
         ratePerGram: header.ratePerGram,
         totalAmount: header.totalAmount,
         paymentMode: input.paymentMode,
-        pendingInvoice: false,
+        pendingInvoice: input.pendingInvoice ?? false,
         paymentDone: false,
         deliveryDone: Boolean(input.deliveryDone),
         makingCharge: header.makingCharge,
@@ -386,7 +398,7 @@ export async function createSale(
       saleId: sale.id,
       metalId: input.metalId,
       purityId: input.purityId,
-      nextState: { status: "DRAFT", invoiceNumber: sale.invoiceNumber },
+      nextState: { status: "DRAFT", invoiceNumber: sale.invoiceNumber, pendingInvoice: sale.pendingInvoice },
       description: `Sale draft created: ${sale.invoiceNumber}`,
     });
 
@@ -404,6 +416,8 @@ export async function createAndPostSale(
 ) {
   await ensureSaleItemSchema();
   await ensureSaleSchema();
+  await ensurePaymentSchema();
+  await ensurePartyCreditSchema();
   const isUnfixed = input.rateType === "UNFIXED";
   const lines = prepareLines(input, isUnfixed);
   const header = headerFromLines(lines);
@@ -412,6 +426,7 @@ export async function createAndPostSale(
     invoiceTotal: header.totalAmount,
     cashAmount: input.cashAmount,
     bankAmount: input.bankAmount,
+    creditUsed: input.creditUsed,
   }).paymentMode;
 
   return runTransaction(async (t) => {
@@ -440,7 +455,7 @@ export async function createAndPostSale(
         ratePerGram: header.ratePerGram,
         totalAmount: header.totalAmount,
         paymentMode: derivedMode,
-        pendingInvoice: false,
+        pendingInvoice: input.pendingInvoice ?? false,
         paymentDone: false,
         deliveryDone,
         makingCharge: header.makingCharge,
@@ -490,6 +505,8 @@ export async function createAndPostSale(
       sale,
       cashAmount: input.cashAmount,
       bankAmount: input.bankAmount,
+      creditUsed: input.creditUsed,
+      creditBook: input.creditBook,
       bankAccountId: input.bankAccountId,
     });
 
@@ -506,6 +523,7 @@ export async function createAndPostSale(
         deliveryDone,
         paymentStatus,
         invoiceNumber: sale.invoiceNumber,
+        pendingInvoice: sale.pendingInvoice,
       },
       description: `Sale recorded: ${sale.invoiceNumber}`,
     });
@@ -674,12 +692,33 @@ export async function cancelSale(
   saleId: string,
   reason: string
 ) {
-  if (actorRole !== "ADMIN") {
+  return cancelSaleInStatus(actorId, actorRole, saleId, reason, "POSTED");
+}
+
+export async function deleteSaleDraft(actorId: string, actorRole: Role, saleId: string, reason: string) {
+  return cancelSaleInStatus(actorId, actorRole, saleId, reason, "DRAFT");
+}
+
+async function cancelSaleInStatus(
+  actorId: string,
+  actorRole: Role,
+  saleId: string,
+  reason: string,
+  expectedStatus: "DRAFT" | "POSTED",
+) {
+  const deletingDraft = expectedStatus === "DRAFT";
+  if (!deletingDraft && actorRole !== "ADMIN") {
     throw new UnauthorizedError("cancel sale");
   }
-  if (!reason?.trim()) throw new Error("Cancellation reason is required.");
+  if (!reason?.trim()) {
+    throw new Error(deletingDraft ? "Deletion reason is required." : "Cancellation reason is required.");
+  }
+  const cancelReason = deletingDraft ? DRAFT_DELETION_PREFIX + reason.trim() : reason.trim();
   await ensureSaleItemSchema();
+  await ensureSaleSchema();
   await ensureOperationalSchema();
+  await ensurePaymentSchema();
+  await ensurePartyCreditSchema();
 
   return runTransaction(async (t) => {
     const sale = await Sale.findByPk(saleId, {
@@ -691,54 +730,72 @@ export async function cancelSale(
       throw new Error(`Sale ${saleId} not found.`);
     }
 
-    if (sale.status !== "POSTED") {
+    if (sale.status !== expectedStatus) {
       throw new Error(
-        `Only POSTED sales can be cancelled. Current status: ${sale.status}`
+        deletingDraft
+          ? "Only draft sales can be deleted."
+          : `Only POSTED sales can be cancelled. Current status: ${sale.status}`,
       );
     }
+
+    if (deletingDraft && await saleHasStockOut(t, sale.id)) {
+      throw new Error("This draft has stock movements and cannot be deleted.");
+    }
+    if (deletingDraft && actorRole !== "ADMIN") {
+      const hasCredit = new Decimal(sale.creditUsed || 0).gt(0) || new Decimal(sale.excessCredit || 0).gt(0);
+      if (hasCredit || (await sumLinkedPayments({ saleId: sale.id }, t)).gt(0)) {
+        throw new UnauthorizedError("delete a sale draft with payments or credit");
+      }
+    }
+
+    await reverseCreditForWhereInTransaction(t, {
+      where: { saleId: sale.id },
+      actorId,
+      saleId: sale.id,
+      reference: sale.invoiceNumber,
+      reason: cancelReason,
+    });
 
     // 1. Mark CANCELLED
     sale.status = "CANCELLED";
     sale.pendingInvoice = false;
     sale.paymentDone = false;
-    sale.cancelReason = reason.trim();
+    sale.cancelReason = cancelReason;
     sale.cancelledAt = new Date();
+    if (deletingDraft) sale.deliveryDone = false;
     await sale.save({ transaction: t });
 
-    await cancelPostedPaymentsInTransaction(t, actorId, reason.trim(), {
+    await cancelPostedPaymentsInTransaction(t, actorId, cancelReason, {
       linkedSaleId: sale.id,
     });
 
-    const postedMovements = await StockMovement.findAll({
-      where: { saleId: sale.id, movementType: "SALE" },
+    if (!deletingDraft) {
+      const reversed = await reverseSaleStockOut(t, sale, actorId, `Cancel of sale ${sale.invoiceNumber}: ${reason}`);
+      if (!reversed && sale.deliveryDone) {
+        throw new Error(`Sale ${sale.invoiceNumber} has no stock movement to reverse.`);
+      }
+    }
+    const fulfillments = await RateBlockFulfillment.findAll({
+      where: { saleId: sale.id, status: "ACTIVE" },
+      order: [["rateBlockId", "ASC"]],
       transaction: t,
     });
-    if (postedMovements.length === 0) {
-      throw new Error(`Sale ${sale.invoiceNumber} has no stock movement to reverse.`);
-    }
-
-    for (const movement of postedMovements) {
-      await StockMovement.create(
-        {
-          metalId: movement.metalId,
-          purityId: movement.purityId,
-          movementType: "SALE_CANCEL",
-          weightGrams: new Decimal(movement.weightGrams).abs().toFixed(4),
-          saleId: sale.id,
-          createdById: actorId,
-          reference: `Cancel of sale ${sale.invoiceNumber}: ${reason}`,
-        },
-        { transaction: t }
-      );
-    }
-    const fulfillments = await RateBlockFulfillment.findAll({ where: { saleId: sale.id, status: "ACTIVE" }, transaction: t, lock: t.LOCK.UPDATE });
     for (const fulfillment of fulfillments) {
       const block = await RateBlock.findByPk(fulfillment.rateBlockId, { transaction: t, lock: t.LOCK.UPDATE });
       if (!block) continue;
-      block.fulfilledWeightGrams = new Decimal(block.fulfilledWeightGrams).minus(fulfillment.fulfilledWeightGrams).toFixed(4);
-      block.status = "ACTIVE";
-      await block.save({ transaction: t });
+      block.fulfilledWeightGrams = Decimal.max(0, new Decimal(block.fulfilledWeightGrams).minus(fulfillment.fulfilledWeightGrams)).toFixed(4);
+      if (block.status === "FULFILLED") block.status = "ACTIVE";
       await fulfillment.update({ status: "REVERSED", reversedAt: new Date() }, { transaction: t });
+      if (block.fulfilledSaleId === sale.id) {
+        const latest = await RateBlockFulfillment.findOne({
+          where: { rateBlockId: block.id, status: "ACTIVE" },
+          order: [["createdAt", "DESC"], ["id", "DESC"]],
+          transaction: t,
+          lock: t.LOCK.UPDATE,
+        });
+        block.fulfilledSaleId = latest?.saleId ?? null;
+      }
+      await block.save({ transaction: t });
     }
     await reverseOrderFulfilmentsForSale(t, sale.id, actorId);
 
@@ -751,9 +808,9 @@ export async function cancelSale(
       saleId,
       metalId: sale.metalId,
       purityId: sale.purityId,
-      prevState: { status: "POSTED" },
-      nextState: { status: "CANCELLED", cancelReason: reason },
-      description: `Sale cancelled: ${sale.invoiceNumber}. Reason: ${reason}`,
+      prevState: { status: expectedStatus },
+      nextState: { status: "CANCELLED", cancelReason },
+      description: `${deletingDraft ? "Sale draft deleted" : "Sale cancelled"}: ${sale.invoiceNumber}. Reason: ${reason.trim()}`,
     });
 
     return sale.get({ plain: true });
@@ -766,6 +823,7 @@ export async function cancelSale(
 
 export async function getSale(id: string) {
   await ensureSaleItemSchema();
+  await ensurePartyCreditSchema();
   const sale = await Sale.findByPk(id, {
     include: [
       { model: Metal, as: "metal" },
@@ -785,6 +843,7 @@ export async function listSales(opts?: {
   status?: TransactionStatus;
 }) {
   await ensureSaleItemSchema();
+  await ensurePartyCreditSchema();
   const where: any = {};
   if (opts?.status) where.status = opts.status;
 
@@ -928,10 +987,6 @@ export async function setSalePendingInvoice(
     if (sale.status === "CANCELLED") {
       throw new Error("A cancelled sale cannot be marked as a pending invoice.");
     }
-    if (sale.paymentMode !== "BANK_TRANSFER") {
-      throw new Error("Pending invoice applies to bank sales only.");
-    }
-
     const previous = sale.pendingInvoice;
     sale.pendingInvoice = pendingInvoice;
     await sale.save({ transaction: t });
@@ -975,6 +1030,8 @@ export interface UpdateSaleServiceInput {
   paymentStatus?: InvoicePaymentStatus;
   cashAmount?: string;
   bankAmount?: string;
+  creditUsed?: string;
+  creditBook?: PartyCreditBook;
   bankAccountId?: string;
 }
 
@@ -996,7 +1053,7 @@ async function reverseSaleStockOut(
   t: Transaction,
   sale: Sale,
   actorId: string,
-  reason: string,
+  reference: string,
 ): Promise<boolean> {
   const rows = await StockMovement.findAll({
     where: { saleId: sale.id, movementType: { [Op.in]: ["SALE", "SALE_CANCEL"] } },
@@ -1024,7 +1081,7 @@ async function reverseSaleStockOut(
         weightGrams: bucket.net.abs().toFixed(4),
         saleId: sale.id,
         createdById: actorId,
-        reference: `Edit reverse sale ${sale.invoiceNumber}: ${reason}`,
+        reference,
       },
       { transaction: t },
     );
@@ -1094,35 +1151,66 @@ async function postSaleReceiptLegsInTransaction(
     sale: Sale;
     cashAmount?: string;
     bankAmount?: string;
+    creditUsed?: string;
+    creditBook?: PartyCreditBook;
     bankAccountId?: string;
   },
 ): Promise<{ paymentStatus: InvoicePaymentStatus; vouchers: PostedPaymentVoucher[] }> {
   const total = new Decimal(opts.sale.totalAmount || 0);
-  const alreadyPaid = await sumLinkedPayments({ saleId: opts.sale.id }, t);
+  const rawLinked = await sumLinkedPayments({ saleId: opts.sale.id }, t);
+  const priorAppliedCashBank = Decimal.max(0, rawLinked.minus(opts.sale.excessCredit || 0));
+  const prevCreditUsed = new Decimal(opts.sale.creditUsed || 0);
+  const alreadyPaid = priorAppliedCashBank.plus(prevCreditUsed);
   const settlement = validateCashBankSettlement({
     invoiceTotal: total,
     cashAmount: opts.cashAmount || "0",
     bankAmount: opts.bankAmount || "0",
+    creditUsed: opts.creditUsed || "0",
     alreadyPaid,
   });
-  const { cash, bank, paymentStatus, paymentMode } = settlement;
+  const { cash, bank, creditUsed, excessCredit, paymentStatus, paymentMode } = settlement;
   const vouchers: PostedPaymentVoucher[] = [];
   const invoiceNo = opts.sale.invoiceNumber;
 
-  if (cash.lte(0) && bank.lte(0)) {
+  if (cash.lte(0) && bank.lte(0) && creditUsed.lte(0)) {
     opts.sale.paymentMode = paymentMode;
     await opts.sale.save({ transaction: t });
     return { paymentStatus, vouchers };
   }
 
   if (!opts.sale.counterpartyId) {
-    throw new Error("Select a customer/party before recording cash or bank receipt.");
+    throw new Error("Select a customer/party before recording cash, bank, or store credit.");
   }
   if (bank.gt(0) && !opts.bankAccountId) {
     throw new Error("Select a bank account for the bank receipt leg.");
   }
 
+  const partyRow = await Counterparty.findByPk(opts.sale.counterpartyId, {
+    attributes: ["id", "type"],
+    transaction: t,
+  });
+  const creditBook = resolvePartyCreditBook({
+    partyType: partyRow?.type,
+    requestedBook: opts.creditBook,
+    fallbackBook: "CUSTOMER",
+  });
+  const creditLabel = creditBook === "CUSTOMER" ? "Store credit" : "Vendor credit";
+
+  if (creditUsed.gt(0)) {
+    await applyPartyCreditInTransaction(t, {
+      counterpartyId: opts.sale.counterpartyId,
+      creditBook,
+      amount: creditUsed,
+      actorId: opts.actorId,
+      saleId: opts.sale.id,
+      reference: invoiceNo,
+      description: `${creditLabel} applied — ${invoiceNo}`,
+    });
+    opts.sale.creditUsed = prevCreditUsed.plus(creditUsed).toFixed(2);
+  }
+
   const noteBase = `Against sale ${invoiceNo}`;
+  let lastPaymentId: string | null = null;
   if (cash.gt(0)) {
     const cashPay = await createPaymentInTransaction(t, {
       type: "PAYMENT_RECEIVED",
@@ -1133,7 +1221,9 @@ async function postSaleReceiptLegsInTransaction(
       linkedSaleId: opts.sale.id,
       notes: `${noteBase} · Cash`,
       createdById: opts.actorId,
+      skipCreditTracking: true,
     });
+    lastPaymentId = cashPay.id;
     vouchers.push(toSalePostedVoucher(cashPay, invoiceNo));
   }
   if (bank.gt(0)) {
@@ -1147,8 +1237,24 @@ async function postSaleReceiptLegsInTransaction(
       linkedSaleId: opts.sale.id,
       notes: `${noteBase} · Bank`,
       createdById: opts.actorId,
+      skipCreditTracking: true,
     });
+    lastPaymentId = bankPay.id;
     vouchers.push(toSalePostedVoucher(bankPay, invoiceNo));
+  }
+
+  if (excessCredit.gt(0)) {
+    await addOverpaymentCreditInTransaction(t, {
+      counterpartyId: opts.sale.counterpartyId,
+      creditBook,
+      amount: excessCredit,
+      actorId: opts.actorId,
+      saleId: opts.sale.id,
+      paymentId: lastPaymentId,
+      reference: invoiceNo,
+      description: `Overpayment ${creditLabel.toLowerCase()} — ${invoiceNo}`,
+    });
+    opts.sale.excessCredit = new Decimal(opts.sale.excessCredit || 0).plus(excessCredit).toFixed(2);
   }
 
   opts.sale.paymentMode = paymentMode;
@@ -1166,6 +1272,8 @@ export async function updateSale(
 ) {
   await ensureSaleItemSchema();
   await ensureSaleSchema();
+  await ensurePaymentSchema();
+  await ensurePartyCreditSchema();
   return runTransaction(async (t) => {
     const sale = await Sale.findByPk(saleId, {
       transaction: t,
@@ -1209,7 +1317,8 @@ export async function updateSale(
     if (input.pendingInvoice != null) sale.pendingInvoice = input.pendingInvoice;
 
     if (input.paymentDone != null) {
-      const paid = await sumLinkedPayments({ saleId: sale.id }, t);
+      const rawPaid = await sumLinkedPayments({ saleId: sale.id }, t);
+      const paid = Decimal.max(0, rawPaid.minus(sale.excessCredit || 0)).plus(sale.creditUsed || 0);
       const total = new Decimal(sale.totalAmount || 0);
       if (input.paymentDone) {
         if (total.gt(0) && paid.plus(0.009).lt(total)) {
@@ -1228,18 +1337,11 @@ export async function updateSale(
       sale.paymentDone = input.paymentDone;
     }
 
-    if (input.deliveryDone != null) {
-      const hadStock = await saleHasStockOut(t, sale.id);
-      if (sale.status === "POSTED" && input.deliveryDone === false && hadStock) {
-        throw new Error(
-          "Metal already delivered from stock. Cancel the sale to reverse stock.",
-        );
-      }
-      sale.deliveryDone = input.deliveryDone;
-      if (sale.status === "POSTED" && input.deliveryDone) {
-        await postSaleStockOut(t, sale, actorId);
-      }
+    const hadStock = !isDraft && await saleHasStockOut(t, sale.id);
+    if (hadStock && input.deliveryDone === false) {
+      throw new Error("Metal already delivered from stock. Cancel the sale to reverse stock.");
     }
+    sale.deliveryDone = hadStock || (input.deliveryDone ?? sale.deliveryDone);
 
     if (wantsMetalEdit && multiItem) {
       throw new Error(
@@ -1247,7 +1349,7 @@ export async function updateSale(
       );
     }
 
-    let stockRepostNeeded = false;
+    let stockReposted = false;
     if (wantsMetalEdit && !multiItem) {
       if (!isDraft && actorRole !== "ADMIN") {
         throw new UnauthorizedError("change metal, purity, or weight on a posted sale");
@@ -1267,19 +1369,13 @@ export async function updateSale(
         nextPurityId !== sale.purityId ||
         !nextWeight.equals(new Decimal(sale.weightGrams));
 
-      if (metalChanged && !isDraft) {
-        const hadStock = await saleHasStockOut(t, sale.id);
-        if (hadStock) {
-          await reverseSaleStockOut(
-            t,
-            sale,
-            actorId,
-            "metal/purity/weight correction",
-          );
-          stockRepostNeeded = true;
-        } else if (sale.deliveryDone) {
-          stockRepostNeeded = true;
-        }
+      if (metalChanged && hadStock) {
+        stockReposted = await reverseSaleStockOut(
+          t,
+          sale,
+          actorId,
+          `Edit reverse sale ${sale.invoiceNumber}: metal/purity/weight correction`,
+        );
       }
 
       sale.metalId = nextMetalId;
@@ -1387,19 +1483,24 @@ export async function updateSale(
 
     await sale.save({ transaction: t });
 
-    if (stockRepostNeeded && sale.deliveryDone) {
+    if (!isDraft && sale.deliveryDone &&
+        (stockReposted || (!hadStock && (input.deliveryDone || wantsMetalEdit)))) {
       await postSaleStockOut(t, sale, actorId);
     }
 
     let paymentVouchers: PostedPaymentVoucher[] = [];
-    const hasCashBank =
-      new Decimal(input.cashAmount || 0).gt(0) || new Decimal(input.bankAmount || 0).gt(0);
-    if (hasCashBank) {
+    const hasSettlement =
+      new Decimal(input.cashAmount || 0).gt(0) ||
+      new Decimal(input.bankAmount || 0).gt(0) ||
+      new Decimal(input.creditUsed || 0).gt(0);
+    if (hasSettlement) {
       const legs = await postSaleReceiptLegsInTransaction(t, {
         actorId,
         sale,
         cashAmount: input.cashAmount,
         bankAmount: input.bankAmount,
+        creditUsed: input.creditUsed,
+        creditBook: input.creditBook,
         bankAccountId: input.bankAccountId,
       });
       paymentVouchers = legs.vouchers;
@@ -1419,6 +1520,7 @@ export async function updateSale(
         invoiceNumber: prev.invoiceNumber,
         paymentDone: prev.paymentDone,
         deliveryDone: prev.deliveryDone,
+        pendingInvoice: prev.pendingInvoice,
         ratePerGram: prev.ratePerGram,
         metalId: prev.metalId,
         purityId: prev.purityId,
@@ -1428,13 +1530,14 @@ export async function updateSale(
         invoiceNumber: sale.invoiceNumber,
         paymentDone: sale.paymentDone,
         deliveryDone: sale.deliveryDone,
+        pendingInvoice: sale.pendingInvoice,
         ratePerGram: sale.ratePerGram,
         totalAmount: sale.totalAmount,
         makingCharge: sale.makingCharge,
         metalId: sale.metalId,
         purityId: sale.purityId,
         weightGrams: sale.weightGrams,
-        stockReposted: stockRepostNeeded,
+        stockReposted,
       },
       description: `Sale updated: ${sale.invoiceNumber}`,
     });
@@ -1478,6 +1581,10 @@ export async function postSaleReceiptLegs(
     bankAccountId?: string;
   },
 ) {
+  await ensureSaleItemSchema();
+  await ensureSaleSchema();
+  await ensurePaymentSchema();
+  await ensurePartyCreditSchema();
   return runTransaction(async (t) => {
     const sale = await Sale.findByPk(saleId, { transaction: t, lock: t.LOCK.UPDATE });
     if (!sale) throw new Error(`Sale ${saleId} not found.`);
@@ -1493,8 +1600,23 @@ export async function postSaleReceiptLegs(
 }
 
 export async function attachSalePaymentSummaries<
-  T extends { id: string; totalAmount: string | number; paymentDone?: boolean },
->(rows: T[]): Promise<Array<T & { amountPaid: string; paymentStatus: InvoicePaymentStatus }>> {
+  T extends {
+    id: string;
+    totalAmount: string | number;
+    paymentDone?: boolean;
+    creditUsed?: string | number | null;
+    excessCredit?: string | number | null;
+  },
+>(rows: T[]): Promise<
+  Array<
+    T & {
+      amountPaid: string;
+      paymentStatus: InvoicePaymentStatus;
+      creditUsed: string;
+      excessCredit: string;
+    }
+  >
+> {
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
   const payments = await Payment.findAll({
@@ -1507,11 +1629,17 @@ export async function attachSalePaymentSummaries<
     paidMap.set(id, (paidMap.get(id) || new Decimal(0)).plus(p.amount || 0));
   }
   return rows.map((row) => {
-    const amountPaid = (paidMap.get(row.id) || new Decimal(0)).toFixed(2);
+    const rawPaid = paidMap.get(row.id) || new Decimal(0);
+    const creditUsedDec = new Decimal(row.creditUsed || 0);
+    const excessCreditDec = new Decimal(row.excessCredit || 0);
+    const appliedCashBank = Decimal.max(0, rawPaid.minus(excessCreditDec));
+    const amountPaid = appliedCashBank.plus(creditUsedDec).toFixed(2);
     return {
       ...row,
       amountPaid,
       paymentStatus: paymentStatusFromAmounts(row.totalAmount, amountPaid),
+      creditUsed: creditUsedDec.toFixed(2),
+      excessCredit: excessCreditDec.toFixed(2),
     };
   });
 }
@@ -1525,7 +1653,6 @@ export async function listPendingInvoiceSales(filters?: {
 }) {
   const where: any = {
     pendingInvoice: true,
-    paymentMode: "BANK_TRANSFER",
     status: { [Op.ne]: "CANCELLED" },
   };
 
@@ -1543,6 +1670,8 @@ export async function listPendingInvoiceSales(filters?: {
   }
 
   await ensureSaleItemSchema();
+  await ensureSaleSchema();
+  await ensurePartyCreditSchema();
   const sales = await Sale.findAll({
     where,
     include: [

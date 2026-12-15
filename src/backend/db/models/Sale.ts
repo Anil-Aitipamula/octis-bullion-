@@ -20,6 +20,8 @@ export interface SaleAttributes {
   /** Metal delivered / stock out posted — independent of payment */
   deliveryDone: boolean;
   makingCharge?: number | string | null;
+  creditUsed?: number | string | null;
+  excessCredit?: number | string | null;
   notes?: string | null;
   status: "DRAFT" | "POSTED" | "CANCELLED";
   cancelReason?: string | null;
@@ -51,6 +53,8 @@ export type SaleCreationAttributes = Optional<
   | "paymentDone"
   | "deliveryDone"
   | "makingCharge"
+  | "creditUsed"
+  | "excessCredit"
   | "notes"
   | "status"
   | "cancelReason"
@@ -82,6 +86,8 @@ export class Sale extends Model<SaleAttributes, SaleCreationAttributes> implemen
   declare paymentDone: boolean;
   declare deliveryDone: boolean;
   declare makingCharge: number | string | null;
+  declare creditUsed: number | string;
+  declare excessCredit: number | string;
   declare notes: string | null;
   declare status: "DRAFT" | "POSTED" | "CANCELLED";
   declare cancelReason: string | null;
@@ -167,6 +173,16 @@ Sale.init(
     makingCharge: {
       type: DataTypes.DECIMAL(16, 2),
       allowNull: true,
+    },
+    creditUsed: {
+      type: DataTypes.DECIMAL(16, 2),
+      allowNull: false,
+      defaultValue: 0,
+    },
+    excessCredit: {
+      type: DataTypes.DECIMAL(16, 2),
+      allowNull: false,
+      defaultValue: 0,
     },
     notes: {
       type: DataTypes.TEXT,

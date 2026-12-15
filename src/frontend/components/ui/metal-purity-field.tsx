@@ -22,6 +22,7 @@ type Props = {
   value: string;
   onChange: (purityId: string, purityRow?: PurityRow) => void;
   onPuritiesChange?: (purities: PurityRow[]) => void;
+  onPendingChange?: (pending: boolean) => void;
   className?: string;
   disabled?: boolean;
   required?: boolean;
@@ -39,6 +40,7 @@ export function MetalPurityField({
   value,
   onChange,
   onPuritiesChange,
+  onPendingChange,
   className = "input-gold text-xs",
   disabled,
   required,
@@ -92,6 +94,7 @@ export function MetalPurityField({
       return;
     }
     setBusy(true);
+    onPendingChange?.(true);
     try {
       const result = await ensurePurityRowAction(metalId, purityValue);
       if (!result.success || !result.data) {
@@ -107,6 +110,7 @@ export function MetalPurityField({
       onChange(row.id, row);
     } finally {
       setBusy(false);
+      onPendingChange?.(false);
     }
   }
 

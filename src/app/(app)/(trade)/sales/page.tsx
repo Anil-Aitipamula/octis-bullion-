@@ -55,6 +55,7 @@ export default async function SalesPage() {
     phone: c.phone,
     serialNumber: c.serialNumber,
     alias: c.alias,
+    city: c.city,
   });
   // Customers: CUSTOMER or BOTH · Parties: SUPPLIER or BOTH (exclude Owner/Partner)
   const buyers = counterparties
@@ -93,6 +94,8 @@ export default async function SalesPage() {
     ratePerGram: s.ratePerGram.toString(),
     totalAmount: s.totalAmount.toString(),
     amountPaid: s.amountPaid,
+    creditUsed: s.creditUsed,
+    excessCredit: s.excessCredit,
     paymentStatus: s.paymentStatus,
     paymentMode: s.paymentMode,
     pendingInvoice: Boolean(s.pendingInvoice),

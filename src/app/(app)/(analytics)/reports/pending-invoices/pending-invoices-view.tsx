@@ -5,11 +5,12 @@ import { formatCurrency, formatDate, formatGrams } from "@/shared/utils/helpers"
 import { ReportSummaryCards } from "@/frontend/components/reports/report-summary-cards";
 import { ReportPanel } from "@/frontend/components/reports/report-panel";
 import { exportReport, type ReportExportFormat } from "@/shared/utils/report-export";
+import { paymentOptionLabel } from "@/shared/utils/purchase-summary";
 import { FileWarning } from "lucide-react";
 
 export interface PendingInvoiceRow {
   id: string;
-  kind: "Purchase" | "Sale";
+  kind: "Purchase" | "Sale" | "Exchange";
   invoiceNumber: string;
   date: string;
   supplierName: string;
@@ -19,6 +20,7 @@ export interface PendingInvoiceRow {
   weightGrams: string;
   ratePerGram: string;
   totalAmount: string;
+  paymentMode: string;
   status: string;
 }
 
@@ -42,7 +44,7 @@ export function PendingInvoicesView({ rows }: { rows: PendingInvoiceRow[] }) {
         { header: "Weight (g)", accessor: (r) => r.weightGrams },
         { header: "Rate / g", accessor: (r) => r.ratePerGram },
         { header: "Amount (INR)", accessor: (r) => r.totalAmount },
-        { header: "Payment", accessor: () => "Bank" },
+        { header: "Payment", accessor: (r) => paymentOptionLabel(r.paymentMode) },
         { header: "Status", accessor: (r) => r.status },
       ],
     });
@@ -55,14 +57,14 @@ export function PendingInvoicesView({ rows }: { rows: PendingInvoiceRow[] }) {
           {
             label: "Pending invoices",
             value: String(rows.length),
-            subtitle: "Bank purchases and sales still marked pending",
+            subtitle: "Purchases, sales, and exchanges with a pending bill",
             icon: FileWarning,
             tone: "alert",
           },
           {
             label: "Pending amount",
             value: formatCurrency(total.toFixed(2)),
-            subtitle: "Sum of the purchase and sale rows in this report",
+            subtitle: "Sum of the amounts in this report",
             icon: FileWarning,
             tone: "gold",
           },
@@ -105,7 +107,9 @@ export function PendingInvoicesView({ rows }: { rows: PendingInvoiceRow[] }) {
                       className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                         row.kind === "Sale"
                           ? "border border-amber-500/20 bg-amber-500/10 text-amber-700"
-                          : "border border-emerald-500/20 bg-emerald-500/10 text-emerald-700"
+                          : row.kind === "Purchase"
+                            ? "border border-emerald-500/20 bg-emerald-500/10 text-emerald-700"
+                            : "border border-[var(--gs-border)] bg-[var(--cream)] text-[var(--brown)]"
                       }`}
                     >
                       {row.kind}
@@ -130,7 +134,7 @@ export function PendingInvoicesView({ rows }: { rows: PendingInvoiceRow[] }) {
                   </td>
                   <td>
                     <span className="rounded border border-[var(--gs-border)] bg-[var(--cream)] px-2 py-0.5 font-mono text-[10px] font-semibold">
-                      Bank
+                      {paymentOptionLabel(row.paymentMode)}
                     </span>
                   </td>
                   <td>

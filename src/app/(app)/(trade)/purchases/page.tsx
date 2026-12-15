@@ -40,6 +40,7 @@ export default async function PurchasesPage() {
     phone: c.phone,
     serialNumber: c.serialNumber,
     alias: c.alias,
+    city: c.city,
   });
   // Parties/vendors: SUPPLIER or BOTH (exclude Owner/Partner capital parties)
   const suppliers = counterparties
@@ -85,6 +86,8 @@ export default async function PurchasesPage() {
     gstAmount: p.gstAmount != null ? String(p.gstAmount) : null,
     totalAmount: p.totalAmount.toString(),
     amountPaid: p.amountPaid,
+    creditUsed: p.creditUsed,
+    excessCredit: p.excessCredit,
     paymentStatus: p.paymentStatus,
     paymentMode: p.paymentMode,
     pendingInvoice: Boolean(p.pendingInvoice),

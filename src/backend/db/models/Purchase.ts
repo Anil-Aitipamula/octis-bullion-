@@ -24,6 +24,8 @@ export interface PurchaseAttributes {
   gstPct?: number | string | null;
   /** GST amount (₹); may be computed from gstPct or staff override */
   gstAmount?: number | string | null;
+  creditUsed?: number | string | null;
+  excessCredit?: number | string | null;
   paymentMode: "CASH" | "UPI" | "BANK_TRANSFER" | "CARD" | "CHEQUE" | "OTHER";
   pendingInvoice: boolean;
   /** Shop tracking: money fully settled for this purchase */
@@ -60,6 +62,8 @@ export type PurchaseCreationAttributes = Optional<
   | "discountAmount"
   | "gstPct"
   | "gstAmount"
+  | "creditUsed"
+  | "excessCredit"
   | "itemCode"
   | "itemName"
   | "denominationId"
@@ -99,6 +103,8 @@ export class Purchase extends Model<PurchaseAttributes, PurchaseCreationAttribut
   declare discountAmount: number | string | null;
   declare gstPct: number | string | null;
   declare gstAmount: number | string | null;
+  declare creditUsed: number | string;
+  declare excessCredit: number | string;
   declare paymentMode: "CASH" | "UPI" | "BANK_TRANSFER" | "CARD" | "CHEQUE" | "OTHER";
   declare pendingInvoice: boolean;
   declare paymentDone: boolean;
@@ -193,6 +199,16 @@ Purchase.init(
     gstAmount: {
       type: DataTypes.DECIMAL(16, 2),
       allowNull: true,
+    },
+    creditUsed: {
+      type: DataTypes.DECIMAL(16, 2),
+      allowNull: false,
+      defaultValue: 0,
+    },
+    excessCredit: {
+      type: DataTypes.DECIMAL(16, 2),
+      allowNull: false,
+      defaultValue: 0,
     },
     paymentMode: {
       type: DataTypes.ENUM("CASH", "UPI", "BANK_TRANSFER", "CARD", "CHEQUE", "OTHER"),

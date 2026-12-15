@@ -13,6 +13,7 @@ import {
   Pencil,
   Send,
   Ban,
+  Trash2,
   Loader2,
   AlertTriangle,
   Scale,
@@ -29,11 +30,14 @@ import {
   postSaleAction,
   createAndPostSaleAction,
   cancelSaleAction,
+  deleteSaleDraftAction,
   fixSaleRateAction,
   setSalePendingInvoiceAction,
   updateSaleAction,
 } from "@/backend/actions/sale-actions";
 import { getPartyDualBalanceAction } from "@/backend/actions/settlement-actions";
+import { BillStatusSelect } from "@/frontend/components/trade/bill-status-select";
+import { DRAFT_DELETION_PREFIX } from "@/shared/utils/draft-deletion";
 import { getPaymentsListAction } from "@/backend/actions/payment-actions";
 import { fulfillRateBlockAction } from "@/backend/actions/rate-block-actions";
 import { getAvailableStockAction } from "@/backend/actions/stock-actions";
@@ -53,6 +57,11 @@ import {
   type InvoicePaymentStatus,
 } from "@/shared/utils/invoice-settlement";
 import { calculateCashBankSettlement } from "@/shared/utils/cash-bank-settlement";
+import {
+  partyCreditLabels,
+  resolvePartyCreditBook,
+  type PartySelectionSide,
+} from "@/shared/utils/party-credit-book";
 import { GsKpiCard, GsKpiGrid } from "@/frontend/components/ui/gs-kpi";
 import { PartyCustomerSelectRow } from "@/frontend/components/parties/party-customer-select-row";
 import { CashBankSettlementFields } from "@/frontend/components/trade/cash-bank-settlement-fields";
@@ -134,6 +143,8 @@ interface SaleRow {
   ratePerGram: string;
   totalAmount: string;
   amountPaid?: string;
+  creditUsed?: string;
+  excessCredit?: string;
   paymentStatus?: InvoicePaymentStatus;
   paymentMode: PaymentMode;
   pendingInvoice?: boolean;
@@ -201,6 +212,7 @@ export function SalesClient({
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [metalFilter, setMetalFilter] = useState<string>("ALL");
+  const [rateStatusFilter, setRateStatusFilter] = useState("ALL");
   const [isPending, startTransition] = useTransition();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -216,6 +228,8 @@ export function SalesClient({
   const [cancellingSale, setCancellingSale] = useState<SaleRow | null>(null);
   const [fixingSale, setFixingSale] = useState<SaleRow | null>(null);
   const [cancelReason, setCancelReason] = useState("");
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const deletingDraft = cancellingSale?.status === "DRAFT";
   const [printInvoice, setPrintInvoice] = useState<TaxInvoiceBillData | null>(null);
   const router = useRouter();
 
@@ -304,13 +318,16 @@ export function SalesClient({
       s.invoiceNumber.toLowerCase().includes(search.toLowerCase()) ||
       s.buyerName.toLowerCase().includes(search.toLowerCase());
 
-    const matchesStatus = statusFilter === "ALL" || s.status === statusFilter;
+    const deletedDraft = s.status === "CANCELLED" && s.cancelReason?.startsWith(DRAFT_DELETION_PREFIX);
+    const matchesStatus = statusFilter === "ALL" ? !deletedDraft : s.status === statusFilter;
     const matchesMetal = metalFilter === "ALL"
       || s.metalId === metalFilter
       || (s.items || []).some((item) => item.metalId === metalFilter);
     const matchesDate = inDateRange(s.date, dateFrom, dateTo);
+    const matchesRateStatus =
+      rateStatusFilter === "ALL" || (s.rateStatus ?? "FIXED") === rateStatusFilter;
 
-    return matchesSearch && matchesStatus && matchesMetal && matchesDate;
+    return matchesSearch && matchesStatus && matchesMetal && matchesDate && matchesRateStatus;
   });
 
   const summary = summarizePurchases(filtered);
@@ -319,12 +336,11 @@ export function SalesClient({
     return sum.plus(row.weightGrams || 0);
   }, new Decimal(0));
 
-  const togglePending = (sale: SaleRow) => {
+  const setBillPending = (sale: SaleRow, next: boolean) => {
     startTransition(async () => {
-      const next = !sale.pendingInvoice;
       const res = await setSalePendingInvoiceAction(sale.id, next);
       if (!res.success) {
-        setErrorMsg(res.error || "Could not update the pending invoice flag");
+        setErrorMsg(res.error || "Could not update bill status");
         return;
       }
       setSales((current) =>
@@ -449,6 +465,16 @@ export function SalesClient({
           <option value="CANCELLED">Cancelled</option>
         </select>
         <select
+          aria-label="Rate status"
+          value={rateStatusFilter}
+          onChange={(e) => setRateStatusFilter(e.target.value)}
+          className="input-gold !w-auto h-9 shrink-0 px-2.5 text-xs"
+        >
+          <option value="ALL">All rates</option>
+          <option value="FIXED">Fixed rate</option>
+          <option value="UNFIXED">Unfixed rate</option>
+        </select>
+        <select
           value={metalFilter}
           onChange={(e) => setMetalFilter(e.target.value)}
           className="input-gold !w-auto h-9 shrink-0 px-2.5 text-xs"
@@ -470,7 +496,7 @@ export function SalesClient({
           </span>
         </div>
         <div className="overflow-x-auto">
-          <table className="table-gold w-full min-w-[60rem] text-left text-[11px]">
+          <table className="table-gold w-full min-w-[66rem] text-left text-[11px]">
             <thead>
               <tr>
                 <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Date</th>
@@ -484,6 +510,7 @@ export function SalesClient({
                 <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Mode</th>
                 <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Payment</th>
                 <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Delivery</th>
+                <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Bill</th>
                 <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Ledger</th>
                 <th className="whitespace-nowrap px-2 py-1.5 text-right font-semibold">Actions</th>
               </tr>
@@ -491,7 +518,7 @@ export function SalesClient({
             <tbody>
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={12} className="p-8 text-center text-xs text-[var(--text-muted)]">
+                  <td colSpan={14} className="p-8 text-center text-xs text-[var(--text-muted)]">
                     No sale transactions found. Add a sale to get started.
                   </td>
                 </tr>
@@ -513,10 +540,24 @@ export function SalesClient({
                       {s.invoiceNumber}
                     </td>
                     <td
-                      className="max-w-[7.5rem] truncate px-2 py-2 font-semibold text-[var(--text-primary)]"
-                      title={s.buyerName}
+                      className="max-w-[9.5rem] px-2 py-2"
+                      title={
+                        [
+                          s.counterparty?.name || s.buyerName || "Walk-in",
+                          s.buyerContact || s.counterparty?.phone || "",
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")
+                      }
                     >
-                      {s.buyerName}
+                      <div className="truncate font-semibold text-[var(--text-primary)]">
+                        {s.counterparty?.name || s.buyerName || "Walk-in"}
+                      </div>
+                      {(s.buyerContact || s.counterparty?.phone) && (
+                        <div className="truncate text-[10px] font-normal text-[var(--text-muted)]">
+                          {s.buyerContact || s.counterparty?.phone}
+                        </div>
+                      )}
                     </td>
                     <td className="whitespace-nowrap px-2 py-2">
                       {s.items && s.items.length > 1 ? (
@@ -653,6 +694,19 @@ export function SalesClient({
                         </select>
                       )}
                     </td>
+                    <td className="whitespace-nowrap px-2 py-2" onClick={(e) => e.stopPropagation()}>
+                      {s.status === "CANCELLED" ? (
+                        <span className="text-[10px] font-bold text-red-600">—</span>
+                      ) : (
+                        <BillStatusSelect
+                          pending={Boolean(s.pendingInvoice)}
+                          onChange={(pending) => setBillPending(s, pending)}
+                          completedLabel="Delivered"
+                          disabled={isPending}
+                          className="input-gold !w-auto min-w-0 py-1 pl-1.5 pr-1 text-[10px] font-semibold"
+                        />
+                      )}
+                    </td>
                     <td className="whitespace-nowrap px-2 py-2">
                       <span
                         className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
@@ -670,7 +724,8 @@ export function SalesClient({
                         ) : (
                           <XCircle className="h-3 w-3 shrink-0" />
                         )}
-                        {s.status === "POSTED" ? "Posted" : s.status === "DRAFT" ? "Draft" : "Cancel"}
+                        {s.status === "POSTED" ? "Posted" : s.status === "DRAFT" ? "Draft" :
+                          s.cancelReason?.startsWith(DRAFT_DELETION_PREFIX) ? "Deleted" : "Cancel"}
                       </span>
                     </td>
                     <td className="whitespace-nowrap px-2 py-2 text-right" onClick={(e) => e.stopPropagation()}>
@@ -698,7 +753,7 @@ export function SalesClient({
                           <button
                             type="button"
                             disabled={isPending}
-                            onClick={() => togglePending(s)}
+                            onClick={() => setBillPending(s, !s.pendingInvoice)}
                             className="inline-flex h-6 shrink-0 items-center rounded-md border border-amber-500/30 px-1.5 text-[9px] font-bold text-amber-700 hover:bg-amber-500/10 disabled:opacity-40"
                             title={
                               s.pendingInvoice
@@ -737,10 +792,28 @@ export function SalesClient({
                             Post
                           </button>
                         )}
+                        {s.status === "DRAFT" && (
+                          <button
+                            type="button"
+                            disabled={isPending}
+                            onClick={() => {
+                              setCancelError(null);
+                              setCancellingSale(s);
+                            }}
+                            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-red-500/30 bg-red-500/10 text-red-600 hover:bg-red-500/20 disabled:opacity-40"
+                            title="Delete draft"
+                            aria-label={`Delete sale draft ${s.invoiceNumber}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                         {s.status === "POSTED" && isAdmin && (
                           <button
                             type="button"
-                            onClick={() => setCancellingSale(s)}
+                            onClick={() => {
+                              setCancelError(null);
+                              setCancellingSale(s);
+                            }}
                             className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-red-500/30 bg-red-500/10 text-red-500 hover:bg-red-500/20"
                             title="Cancel sale"
                           >
@@ -825,29 +898,40 @@ export function SalesClient({
       {/* Cancel Reason Modal */}
       {cancellingSale && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="w-full max-w-md bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl p-6 shadow-2xl space-y-4">
-            <h3 className="text-base font-bold text-red-500 flex items-center gap-2">
-              <Ban className="w-4 h-4" />
-              <span>Cancel Sale {cancellingSale.invoiceNumber}</span>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="sale-cancel-title"
+            className="w-full max-w-md bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl p-6 shadow-2xl space-y-4"
+          >
+            <h3 id="sale-cancel-title" className="text-base font-bold text-red-500 flex items-center gap-2">
+              {deletingDraft ? <Trash2 className="h-4 w-4" /> : <Ban className="h-4 w-4" />}
+              <span>{deletingDraft ? "Delete draft" : "Cancel Sale"} {cancellingSale.invoiceNumber}</span>
             </h3>
             <p className="text-xs text-[var(--text-secondary)]">
-              This action will return the physical stock (+{formatGrams(cancellingSale.weightGrams)})
-              by creating an immutable SALE_CANCEL movement in the ledger.
+              {deletingDraft
+                ? isAdmin
+                  ? "The draft will move to Cancelled history. Any linked payments or credit will be reversed."
+                  : "The draft will move to Cancelled history. An admin must delete drafts with linked payments or credit."
+                : `This action will return ${formatGrams(cancellingSale.weightGrams)} of stock in the ledger.`}
             </p>
             <div className="space-y-1">
-              <label className="block text-xs font-semibold text-[var(--text-secondary)]">
-                Reason for Cancellation
+              <label htmlFor="sale-cancel-reason" className="block text-xs font-semibold text-[var(--text-secondary)]">
+                {deletingDraft ? "Reason for deletion" : "Reason for cancellation"}
               </label>
               <textarea
+                id="sale-cancel-reason"
                 rows={3}
                 value={cancelReason}
                 onChange={(e) => setCancelReason(e.target.value)}
                 className="w-full p-2.5 text-xs rounded-xl bg-[var(--bg-input)] border border-[var(--border-primary)] text-[var(--text-primary)]"
               />
             </div>
+            {cancelError && <p role="alert" className="text-xs text-red-600">{cancelError}</p>}
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
+                disabled={isPending}
                 onClick={() => {
                   setCancellingSale(null);
                   setCancelReason("");
@@ -861,7 +945,9 @@ export function SalesClient({
                 disabled={!cancelReason.trim() || isPending}
                 onClick={() => {
                   startTransition(async () => {
-                    const res = await cancelSaleAction({
+                    setCancelError(null);
+                    const remove = deletingDraft ? deleteSaleDraftAction : cancelSaleAction;
+                    const res = await remove({
                       id: cancellingSale.id,
                       reason: cancelReason,
                     });
@@ -869,14 +955,14 @@ export function SalesClient({
                       setCancellingSale(null);
                       setCancelReason("");
                     } else {
-                      setErrorMsg(res.error || "Failed to cancel sale");
+                      setCancelError(res.error || (deletingDraft ? "Failed to delete draft" : "Failed to cancel sale"));
                     }
                   });
                 }}
                 className="px-4 py-2 text-xs rounded-xl bg-red-600 text-white font-semibold hover:bg-red-700 disabled:opacity-50 flex items-center gap-2"
               >
                 {isPending && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                Confirm Cancellation
+                {deletingDraft ? "Delete Draft" : "Confirm Cancellation"}
               </button>
             </div>
           </div>
@@ -901,6 +987,12 @@ export function SalesClient({
 // ---------------------------------------------------------------------------
 // New Sale Modal with Real-Time Stock Validation
 // ---------------------------------------------------------------------------
+
+const SALE_FORM_FIELD = "input-gold input-gold-sm";
+const SALE_FORM_LABEL = "mb-1 block text-[10px] font-semibold uppercase tracking-wide text-[var(--brown)]";
+const SALE_FORM_PANEL = "min-w-0 space-y-3 rounded-xl border border-[var(--gs-border)] bg-[var(--bg-card)] p-3 sm:p-4";
+const SALE_FORM_FRAME = "flex max-h-[calc(100dvh-1rem)] w-full max-w-[64rem] flex-col overflow-hidden rounded-xl border border-[var(--gs-border)] bg-[var(--bg-card)] shadow-lg sm:max-h-[calc(100dvh-2rem)]";
+const SALE_FORM_COLUMNS = "grid gap-4 min-[850px]:grid-cols-[minmax(0,1fr)_minmax(16rem,0.54fr)] min-[850px]:items-start";
 
 function NewSaleModal({
   metals,
@@ -946,6 +1038,7 @@ function NewSaleModal({
   const [selectedBuyerId, setSelectedBuyerId] = useState<string>(
     prefillRateBlock?.counterpartyId || ""
   );
+  const [selectedPartySide, setSelectedPartySide] = useState<PartySelectionSide>("");
   const [buyerName, setBuyerName] = useState(prefillBuyer?.name || "");
   const [buyerContact, setBuyerContact] = useState(prefillBuyer?.phone || "");
 
@@ -979,8 +1072,13 @@ function NewSaleModal({
   const [weightGrams, setWeightGrams] = useState("");
   const [ratePerGram, setRatePerGram] = useState("");
   const [deliveryStatus, setDeliveryStatus] = useState<InvoiceDeliveryStatus>("PENDING");
+  const [pendingInvoice, setPendingInvoice] = useState(false);
   const [cashAmount, setCashAmount] = useState("");
   const [bankAmount, setBankAmount] = useState("");
+  const [creditUsed, setCreditUsed] = useState("");
+  const [creditTouched, setCreditTouched] = useState(false);
+  const [availableStoreCredit, setAvailableStoreCredit] = useState("0");
+  const [availableVendorCredit, setAvailableVendorCredit] = useState("0");
   const [bankAccountId, setBankAccountId] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [bankAccountError, setBankAccountError] = useState<string | null>(null);
@@ -1061,6 +1159,9 @@ function NewSaleModal({
   useEffect(() => {
     if (!selectedBuyerId) {
       setPartyPosition(null);
+      setAvailableStoreCredit("0");
+      setCreditUsed("");
+      setCreditTouched(false);
       return;
     }
     let current = true;
@@ -1068,6 +1169,7 @@ function NewSaleModal({
       if (!current) return;
       if (!res.success || !res.data) {
         setPartyPosition(null);
+        setAvailableStoreCredit("0");
         return;
       }
       const balances = res.data.metalBalances || [];
@@ -1080,6 +1182,12 @@ function NewSaleModal({
         silver: sumFor("SILVER").toFixed(4),
         cash: new Decimal(res.data.cashOutstanding?.netOutstanding || 0).toFixed(2),
       });
+      setAvailableStoreCredit(
+        new Decimal(res.data.cashOutstanding?.storeCreditBalance || 0).toFixed(2),
+      );
+      setAvailableVendorCredit(
+        new Decimal(res.data.cashOutstanding?.vendorCreditBalance || 0).toFixed(2),
+      );
     });
     return () => {
       current = false;
@@ -1098,8 +1206,12 @@ function NewSaleModal({
   const handleBuyerSelect = (
     id: string,
     row?: { name: string; phone?: string | null },
+    side?: PartySelectionSide,
   ) => {
     setSelectedBuyerId(id);
+    setSelectedPartySide(id ? side || "" : "");
+    setCreditTouched(false);
+    setCreditUsed("");
     if (id) {
       const b = row || allParties.find((x) => x.id === id);
       if (b) {
@@ -1111,6 +1223,17 @@ function NewSaleModal({
       setBuyerContact("");
     }
   };
+
+  const activeCreditBook = resolvePartyCreditBook({
+    partyId: selectedBuyerId,
+    selectedSide: selectedPartySide,
+    customers: buyers,
+    parties,
+    fallbackBook: "CUSTOMER",
+  });
+  const activeAvailableCredit =
+    activeCreditBook === "CUSTOMER" ? availableStoreCredit : availableVendorCredit;
+  const activeCreditLabels = partyCreditLabels(activeCreditBook);
 
   const weightNum = parseFloat(weightGrams) || 0;
   const rateNum = parseFloat(ratePerGram) || 0;
@@ -1178,6 +1301,17 @@ function NewSaleModal({
   const totalDiscount = bill.discountAmount;
   const metalAmount = bill.metalAmount;
   const previewTotal = totalAmount.toFixed(2);
+
+  useEffect(() => {
+    if (creditTouched) return;
+    const avail = new Decimal(activeAvailableCredit || 0);
+    const total = new Decimal(previewTotal || 0);
+    if (avail.gt(0) && total.gt(0)) {
+      setCreditUsed(Decimal.min(avail, total).toFixed(2));
+    } else {
+      setCreditUsed("");
+    }
+  }, [activeAvailableCredit, previewTotal, creditTouched]);
 
   const previousMaking = sales
     .filter((sale) => selectedBuyerId && sale.counterpartyId === selectedBuyerId && sale.status !== "CANCELLED")
@@ -1297,6 +1431,7 @@ function NewSaleModal({
       invoiceTotal: previewTotal,
       cashAmount: postImmediately ? cashAmount : "0",
       bankAmount: postImmediately ? bankAmount : "0",
+      creditUsed: postImmediately ? creditUsed : "0",
     });
     if (postImmediately && settlement.bank.gt(0) && !bankAccountId) {
       showModalError(
@@ -1317,9 +1452,12 @@ function NewSaleModal({
       paymentMode: settlement.paymentMode,
       notes: notes.trim() || undefined,
       deliveryDone: deliveryStatus === "DELIVERED",
+      pendingInvoice,
       paymentStatus: postImmediately ? settlement.paymentStatus : "PENDING",
       cashAmount: postImmediately && settlement.cash.gt(0) ? settlement.cash.toFixed(2) : undefined,
       bankAmount: postImmediately && settlement.bank.gt(0) ? settlement.bank.toFixed(2) : undefined,
+      creditUsed: postImmediately && settlement.creditUsed.gt(0) ? settlement.creditUsed.toFixed(2) : undefined,
+      creditBook: postImmediately ? activeCreditBook : undefined,
       bankAccountId: postImmediately && bankAccountId ? bankAccountId : undefined,
       items: source.map((line) => ({
         itemCode: line.itemCode || undefined,
@@ -1407,29 +1545,26 @@ function NewSaleModal({
     }
   };
 
-  const field = "input-gold !h-8 !py-1.5 !px-2.5 text-xs";
-  const lbl = "mb-0.5 block text-[10px] font-bold uppercase tracking-wide";
+  const field = SALE_FORM_FIELD;
+  const lbl = SALE_FORM_LABEL;
   const lblColor = { color: "#8b4513" } as const;
   const resultingCash = partyPosition
     ? new Decimal(partyPosition.cash).plus(totalAmount).toFixed(2)
     : null;
 
   return (
-    <div className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="flex max-h-[min(95vh,calc(100dvh-2rem))] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[var(--gs-border)] bg-[#fefdfb] shadow-2xl">
+    <div className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4">
+      <div role="dialog" aria-modal="true" aria-labelledby="new-sale-heading" className={SALE_FORM_FRAME}>
         <div className="flex flex-shrink-0 items-center justify-between gap-3 border-b border-[var(--gs-border)] bg-[var(--cream-dark)]/30 px-4 py-3">
           <div className="min-w-0">
-            <h3 className="text-lg font-bold text-[var(--text-primary)]">New Sale</h3>
-            <p className="mt-0.5 text-[11px] text-[var(--text-tertiary)]">
-              Record metal sold to a customer
-            </p>
+            <h3 id="new-sale-heading" className="text-lg font-bold text-[var(--text-primary)]">New Sale</h3>
           </div>
           <span className="shrink-0 rounded bg-[var(--gs-primary)]/10 px-2 py-0.5 font-mono text-[11px] font-bold text-[var(--gs-primary)]">
             {invoiceNumber}
           </span>
         </div>
 
-        <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-4 py-3 text-xs">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-[var(--cream)]/30 p-3 text-xs sm:p-4">
           {formError && (
             <div className="flex items-start justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[11px] font-semibold text-red-700">
               <span>{formError}</span>
@@ -1451,568 +1586,585 @@ function NewSaleModal({
           </div>
         )}
 
-          <div className="grid grid-cols-2 gap-2.5">
-            <div className="min-w-0">
-              <label className={lbl} style={lblColor}>Invoice</label>
-              <input
-                type="text"
-                value={invoiceNumber}
-                onChange={(e) => setInvoiceNumber(e.target.value)}
-                className={`${field} font-mono`}
-              />
-            </div>
-            <div className="min-w-0">
-              <label className={lbl} style={lblColor}>Sale date</label>
-              <input
-                type="date"
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className={field}
-              />
-            </div>
-          </div>
+          <div className={SALE_FORM_COLUMNS}>
+            <div className="min-w-0 space-y-4">
+              <section className={SALE_FORM_PANEL}>
+                <div className="grid max-w-[25rem] grid-cols-2 gap-3">
+                  <div className="min-w-0">
+                    <label className={lbl} style={lblColor}>Invoice</label>
+                    <input
+                      type="text"
+                      value={invoiceNumber}
+                      onChange={(e) => setInvoiceNumber(e.target.value)}
+                      className={`${field} font-mono`}
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <label className={lbl} style={lblColor}>Sale date</label>
+                    <input
+                      type="date"
+                      value={date}
+                      onChange={(e) => setDate(e.target.value)}
+                      className={field}
+                    />
+                  </div>
+                </div>
 
-          <PartyCustomerSelectRow
-            customers={buyers}
-            parties={parties}
-            value={selectedBuyerId}
-            onChange={handleBuyerSelect}
-            required
-            returnTo="/sales"
-            fieldClassName={field}
-            labelClassName={lbl}
-            labelStyle={lblColor}
-          />
-
-          <section
-            className="space-y-1.5 rounded-xl border p-2.5"
-            style={{ background: "#fdf8f0", borderColor: "#e8c990" }}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h4 className="text-[10px] font-bold uppercase" style={{ color: "#9a7209" }}>
-                Previous item-wise making
-              </h4>
-              <Link href="/reports/making-changes" className="text-[10px] font-semibold text-[var(--gs-primary)] hover:underline">
-                Making changes
-              </Link>
-            </div>
-            {previousMaking.length === 0 ? (
-              <p className="text-[11px] text-[var(--text-muted)]">
-                {selectedBuyerId
-                  ? "This customer has no earlier sales."
-                  : "Select a saved customer to see their earlier item-wise making details."}
-              </p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-[11px]">
-                  <thead className="text-[var(--text-muted)] uppercase">
-                    <tr>
-                      <th className="py-1 pr-2">Date</th>
-                      <th className="py-1 pr-2">Invoice</th>
-                      <th className="py-1 pr-2">Metal</th>
-                      <th className="py-1 pr-2">Touch</th>
-                      <th className="py-1 pr-2 text-right">Shop rate</th>
-                      <th className="py-1 pr-2 text-right">Making</th>
-                      <th className="py-1 text-right">Amount</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {previousMaking.map(({ sale, item }) => (
-                      <tr key={item?.id || sale.id} className="border-t border-[var(--border-primary)]">
-                        <td className="py-1.5 pr-2">{formatDate(sale.date)}</td>
-                        <td className="py-1.5 pr-2 font-mono">{sale.invoiceNumber}</td>
-                        <td className="py-1.5 pr-2">{item?.metal?.name || sale.metal.name} · {item?.purity?.label || sale.purity.label}</td>
-                        <td className="py-1.5 pr-2">{Number(item?.purity?.fineness || sale.purity.fineness).toFixed(4)}</td>
-                        <td className="py-1.5 pr-2 text-right font-mono">{formatCurrency(item?.ratePerGram || sale.ratePerGram)}</td>
-                        <td className="py-1.5 pr-2 text-right font-mono">{(item ? item.makingCharge : sale.makingCharge) ? formatCurrency((item ? item.makingCharge : sale.makingCharge) || 0) : "—"}</td>
-                        <td className="py-1.5 text-right font-mono">{formatCurrency(item?.totalAmount || sale.totalAmount)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <PartyCustomerSelectRow
+                  customers={buyers}
+                  parties={parties}
+                  value={selectedBuyerId}
+                  onChange={handleBuyerSelect}
+                  required
+                  returnTo="/sales"
+                  fieldClassName={field}
+                  labelClassName={lbl}
+                  labelStyle={lblColor}
+                />
+              </section>
+              <section className={SALE_FORM_PANEL} aria-labelledby="sale-entry-heading">
+                <h4 id="sale-entry-heading" className="text-sm font-bold text-[var(--brown)]">
+                  {editingIndex == null ? "Item details" : "Editing item " + (editingIndex + 1)}
+                </h4>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)_minmax(0,1.4fr)]">
+                  <div className="min-w-0">
+                    <label className={lbl} style={lblColor}>Metal</label>
+                    <select
+                      value={metalId}
+                      onChange={(e) => {
+                        handleMetalChange(e.target.value);
+                        setDenominationId("");
+                      }}
+                      className={field}
+                    >
+                      {metals.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="min-w-0">
+                    <label className={lbl} style={lblColor}>Purity</label>
+                    <MetalPurityField
+                      metalId={metalId}
+                      metalCode={selectedMetal?.code}
+                      purities={metalPurities}
+                      value={purityId}
+                      onChange={(id) => {
+                        setPurityId(id);
+                        setDenominationId("");
+                      }}
+                      onPuritiesChange={setMetalPurities}
+                      className={field}
+                      required
+                    />
+                  </div>
+                  <div className="min-w-0 col-span-2 sm:col-span-1">
+                    <label className={lbl} style={lblColor}>Denomination (coin / bar)</label>
+                    <select
+                      value={denominationId}
+                      onChange={(e) => applyDenomination(e.target.value)}
+                      className={field}
+                    >
+                      <option value="">Custom weight</option>
+                      {denominations
+                        .filter((d) => !metalId || d.metalId === metalId)
+                        .map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.type} · {d.name} · {formatGrams(d.weightGrams)}
+                            {parseFloat(d.premiumAmount) > 0
+                              ? ` · +${formatCurrency(d.premiumAmount)}`
+                              : ""}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-end justify-between gap-2">
+                  <div className="min-w-0">
+                    <label className={lbl} style={lblColor}>Rate agreement</label>
+                    <div className="inline-flex items-center gap-0.5 rounded-lg border border-[var(--gs-border)] bg-[var(--cream)] p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setRateType("FIXED")}
+                        aria-pressed={rateType === "FIXED"}
+                        className={`rounded-md px-4 py-1.5 text-[11px] font-bold transition ${
+                          rateType === "FIXED"
+                            ? "bg-[var(--brown)] text-white"
+                            : "text-[var(--brown)] hover:bg-white/60"
+                        }`}
+                      >
+                        Fixed
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRateType("UNFIXED")}
+                        aria-pressed={rateType === "UNFIXED"}
+                        className={`rounded-md px-4 py-1.5 text-[11px] font-bold transition ${
+                          rateType === "UNFIXED"
+                            ? "bg-[var(--brown)] text-white"
+                            : "text-[var(--brown)] hover:bg-white/60"
+                        }`}
+                      >
+                        Unfixed
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex min-w-0 items-center gap-3 rounded-lg border border-[var(--gs-border)] bg-[var(--cream)] px-2.5 py-1.5">
+                    <div className="flex items-center gap-1.5 text-[11px]">
+                      <Scale className="h-3.5 w-3.5 shrink-0 text-[var(--brown-light)]" />
+                      <span className="font-semibold text-[var(--text-secondary)]">
+                        Stock · {selectedMetal?.name} {metalPurities.find((p) => p.id === purityId)?.label}
+                      </span>
+                    </div>
+                    <div className="font-mono text-[11px] font-bold shrink-0 text-[var(--brown)]">
+                      {checkingStock ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        formatGrams(availableStockGrams)
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                  <div className="min-w-0">
+                    <label className={lbl} style={lblColor}>Weight (g)</label>
+                    <input
+                      type="text"
+                      value={weightGrams}
+                      onChange={(e) => setWeightGrams(e.target.value)}
+                      className={`${field} font-mono ${
+                        isInsufficient
+                          ? "border-red-500 text-red-500"
+                          : "border-[var(--gs-primary)] bg-[var(--cream)] text-[var(--brown)]"
+                      }`}
+                    />
+                    {isInsufficient && (
+                      <p className="mt-0.5 flex items-center gap-1 text-[10px] font-semibold text-red-500">
+                        <AlertTriangle className="h-3 w-3" />
+                        Exceeds stock
+                      </p>
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <label className={lbl} style={lblColor}>
+                      {rateType === "FIXED" ? "Rate / g" : "Prov. rate / g"}
+                    </label>
+                    <input
+                      type="text"
+                      value={ratePerGram}
+                      onChange={(e) => setRatePerGram(e.target.value)}
+                      className={`${field} font-mono`}
+                    />
+                  </div>
+                  <div className="col-span-2 min-w-0 sm:col-span-1">
+                    <label className={lbl} style={lblColor}>Making / premium (₹)</label>
+                    <input
+                      type="text"
+                      value={makingCharge}
+                      onChange={(e) => setMakingCharge(e.target.value)}
+                      className={`${field} font-mono`}
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                  <div className="min-w-0">
+                    <label className={lbl} style={lblColor}>Booking / g</label>
+                    <input type="text" value={bookingRate} onChange={(e) => setBookingRate(e.target.value)} className={`${field} font-mono`} />
+                  </div>
+                  <div className="min-w-0">
+                    <label className={lbl} style={lblColor}>Origin</label>
+                    <input type="text" value={origin} onChange={(e) => setOrigin(e.target.value)} className={field} />
+                  </div>
+                  <div className="min-w-0">
+                    <label className={lbl} style={lblColor}>Discount (₹)</label>
+                    <input type="text" value={discountAmount} onChange={(e) => setDiscountAmount(e.target.value)} className={`${field} font-mono`} />
+                  </div>
+                  <div className="min-w-0">
+                    <label className={lbl} style={lblColor}>Other (₹)</label>
+                    <input type="text" value={otherCharges} onChange={(e) => setOtherCharges(e.target.value)} className={`${field} font-mono`} />
+                  </div>
+                </div>
+                <GstFields
+                  gstPct={gstPct}
+                  gstAmount={gstAmount}
+                  taxable={calculateSaleLineBilling({
+                    weightGrams,
+                    ratePerGram,
+                    makingCharge,
+                    otherCharges,
+                    discountAmount,
+                    gstPct: "0",
+                    gstAmount: "0",
+                  }).subtotal}
+                  onPctChange={(pct, computed) => {
+                    setGstPct(pct);
+                    setGstAmount(computed);
+                  }}
+                  onAmountChange={setGstAmount}
+                />
+                <div className="space-y-2.5 border-t border-[var(--gs-border)] pt-3">
+                  <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.8fr)] gap-3">
+                    <div className="min-w-0">
+                      <label className={lbl} style={lblColor}>Item code</label>
+                      <input
+                        type="text"
+                        value={itemCode}
+                        onChange={(e) => setItemCode(e.target.value)}
+                        className={field}
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <label className={lbl} style={lblColor}>Item name</label>
+                      <input
+                        type="text"
+                        value={itemName}
+                        onChange={(e) => setItemName(e.target.value)}
+                        className={field}
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                    <div className="min-w-0">
+                      <label className={lbl} style={lblColor}>Qty</label>
+                      <input type="text" value={quantity} onChange={(e) => setQuantity(e.target.value)} className={`${field} font-mono`} />
+                    </div>
+                    <div className="min-w-0">
+                      <label className={lbl} style={lblColor}>Unit</label>
+                      <input type="text" value={unit} onChange={(e) => setUnit(e.target.value)} className={field} />
+                    </div>
+                    <div className="min-w-0">
+                      <label className={lbl} style={lblColor}>Calc. wt (g)</label>
+                      <input type="text" value={calculatedWeight} onChange={(e) => setCalculatedWeight(e.target.value)} className={`${field} font-mono`} />
+                    </div>
+                    <div className="min-w-0">
+                      <label className={lbl} style={lblColor}>TDS (₹)</label>
+                      <input type="text" value={tdsAmount} onChange={(e) => setTdsAmount(e.target.value)} className={`${field} font-mono`} />
+                    </div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--gs-border)] pt-3">
+                  <p className="text-[11px] text-[var(--text-secondary)]">Use Add item to enter multiple lines.</p>
+                  <button
+                    type="button"
+                    onClick={rememberLine}
+                    className="rounded-lg border border-[var(--gs-primary)] px-2.5 py-1 text-[11px] font-semibold text-[var(--gs-primary)] hover:bg-[var(--gs-primary)]/10"
+                  >
+                    {editingIndex == null ? "Add item" : "Update item"}
+                  </button>
+                </div>
+              </section>
+              {lines.length > 0 && (
+                <section
+                  className="space-y-1.5 rounded-xl border p-2.5"
+                  style={{ background: "#fdf8f0", borderColor: "#e8c990" }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-[10px] font-bold uppercase" style={{ color: "#9a7209" }}>
+                      Items on this sale
+                    </h4>
+                    <span className="text-[10px] text-[var(--text-muted)]">{lines.length} item{lines.length === 1 ? "" : "s"}</span>
+                  </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-[11px]">
+                        <thead className="text-[var(--text-muted)] uppercase">
+                          <tr>
+                            <th className="py-1 pr-2">Item</th>
+                            <th className="py-1 pr-2">Metal</th>
+                            <th className="py-1 pr-2">Touch</th>
+                            <th className="py-1 pr-2 text-right">Weight</th>
+                            <th className="py-1 pr-2 text-right">Booking</th>
+                            <th className="py-1 pr-2 text-right">Shop rate</th>
+                            <th className="py-1 pr-2 text-right">Making</th>
+                            <th className="py-1 pr-2 text-right">Discount</th>
+                            <th className="py-1 pr-2 text-right">Charges</th>
+                            <th className="py-1 pr-2 text-right">Final amount</th>
+                            <th className="py-1 text-right">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {lines.map((line, index) => {
+                            const metal = metals.find((entry) => entry.id === line.metalId);
+                            const purity = metal?.purities.find((entry) => entry.id === line.purityId);
+                            return (
+                              <tr key={`${line.metalId}-${line.purityId}-${index}`} className="border-t border-[var(--border-primary)]">
+                                <td className="py-1.5 pr-2">
+                                  <div className="font-semibold text-[var(--text-primary)]">
+                                    {line.itemName || "—"}
+                                  </div>
+                                  {line.itemCode ? (
+                                    <div className="font-mono text-[10px] text-[var(--text-muted)]">
+                                      {line.itemCode}
+                                    </div>
+                                  ) : null}
+                                </td>
+                                <td className="py-1.5 pr-2">{metal?.name} · {purity?.label}{line.origin ? ` · ${line.origin}` : ""}</td>
+                                <td className="py-1.5 pr-2 font-mono">{purity ? Number(purity.fineness).toFixed(4) : "—"}</td>
+                                <td className="py-1.5 pr-2 text-right font-mono">{formatGrams(line.weightGrams)}</td>
+                                <td className="py-1.5 pr-2 text-right font-mono">{line.bookingRatePerGram ? formatCurrency(line.bookingRatePerGram) : "—"}</td>
+                                <td className="py-1.5 pr-2 text-right font-mono">{parseFloat(line.ratePerGram) > 0 ? formatCurrency(line.ratePerGram) : "—"}</td>
+                                <td className="py-1.5 pr-2 text-right font-mono">{line.makingCharge ? formatCurrency(line.makingCharge) : "—"}</td>
+                                <td className="py-1.5 pr-2 text-right font-mono">{line.discountAmount ? formatCurrency(line.discountAmount) : "—"}</td>
+                                <td className="py-1.5 pr-2 text-right font-mono">{line.otherCharges ? formatCurrency(line.otherCharges) : "—"}</td>
+                                <td className="py-1.5 pr-2 text-right font-mono">{formatCurrency(lineAmount(line).toFixed(2))}</td>
+                                <td className="py-1.5 text-right whitespace-nowrap">
+                                  <button type="button" className="mr-2 font-semibold text-[var(--gs-primary)]" onClick={() => {
+                                    setEditingIndex(index);
+                                    setMetalId(line.metalId);
+                                    const chosen = metals.find((entry) => entry.id === line.metalId);
+                                    setPurityId(line.purityId || chosen?.purities.find((entry) => entry.isActive)?.id || "");
+                                    setItemCode(line.itemCode);
+                                    setItemName(line.itemName);
+                                    setDenominationId(line.denominationId || "");
+                                    setWeightGrams(line.weightGrams);
+                                    setRatePerGram(line.ratePerGram);
+                                    setMakingCharge(line.makingCharge);
+                                    setBookingRate(line.bookingRatePerGram);
+                                    setOrigin(line.origin);
+                                    setDiscountAmount(line.discountAmount);
+                                    setOtherCharges(line.otherCharges);
+                                    setGstPct(line.gstPct);
+                                    setGstAmount(line.gstAmount);
+                                    setQuantity(line.quantity);
+                                    setUnit(line.unit || "pc");
+                                    setCalculatedWeight(line.calculatedWeight);
+                                    setTdsAmount(line.tdsAmount);
+                                  }}>Edit</button>
+                                  <button type="button" className="font-semibold text-red-500" onClick={() => {
+                                    setLines((current) => current.filter((_, lineIndex) => lineIndex !== index));
+                                    setEditingIndex(null);
+                                  }}>Remove</button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                </section>
+              )}
+              <div className="min-w-0">
+                <label className={lbl} style={lblColor}>Notes</label>
+                <input
+                  type="text"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className={field}
+                />
               </div>
-            )}
-          </section>
-
-          <section
-            className="space-y-1.5 rounded-xl border p-2.5"
-            style={{ background: "#fdf8f0", borderColor: "#e8c990" }}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h4 className="text-[10px] font-bold uppercase" style={{ color: "#9a7209" }}>
-                Item details
-              </h4>
-              <span className="text-[10px] text-[var(--text-muted)]">{lines.length} item{lines.length === 1 ? "" : "s"}</span>
-            </div>
-            {lines.length === 0 ? (
-              <p className="text-[11px] text-[var(--text-muted)]">
-                Add a row for each metal line. Saving with the row still in the editor keeps a one-item invoice.
-              </p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-[11px]">
-                  <thead className="text-[var(--text-muted)] uppercase">
-                    <tr>
-                      <th className="py-1 pr-2">Item</th>
-                      <th className="py-1 pr-2">Metal</th>
-                      <th className="py-1 pr-2">Touch</th>
-                      <th className="py-1 pr-2 text-right">Weight</th>
-                      <th className="py-1 pr-2 text-right">Booking</th>
-                      <th className="py-1 pr-2 text-right">Shop rate</th>
-                      <th className="py-1 pr-2 text-right">Making</th>
-                      <th className="py-1 pr-2 text-right">Discount</th>
-                      <th className="py-1 pr-2 text-right">Charges</th>
-                      <th className="py-1 pr-2 text-right">Final amount</th>
-                      <th className="py-1 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {lines.map((line, index) => {
-                      const metal = metals.find((entry) => entry.id === line.metalId);
-                      const purity = metal?.purities.find((entry) => entry.id === line.purityId);
-                      return (
-                        <tr key={`${line.metalId}-${line.purityId}-${index}`} className="border-t border-[var(--border-primary)]">
-                          <td className="py-1.5 pr-2">
-                            <div className="font-semibold text-[var(--text-primary)]">
-                              {line.itemName || "—"}
-                            </div>
-                            {line.itemCode ? (
-                              <div className="font-mono text-[10px] text-[var(--text-muted)]">
-                                {line.itemCode}
-                              </div>
-                            ) : null}
-                          </td>
-                          <td className="py-1.5 pr-2">{metal?.name} · {purity?.label}{line.origin ? ` · ${line.origin}` : ""}</td>
-                          <td className="py-1.5 pr-2 font-mono">{purity ? Number(purity.fineness).toFixed(4) : "—"}</td>
-                          <td className="py-1.5 pr-2 text-right font-mono">{formatGrams(line.weightGrams)}</td>
-                          <td className="py-1.5 pr-2 text-right font-mono">{line.bookingRatePerGram ? formatCurrency(line.bookingRatePerGram) : "—"}</td>
-                          <td className="py-1.5 pr-2 text-right font-mono">{parseFloat(line.ratePerGram) > 0 ? formatCurrency(line.ratePerGram) : "—"}</td>
-                          <td className="py-1.5 pr-2 text-right font-mono">{line.makingCharge ? formatCurrency(line.makingCharge) : "—"}</td>
-                          <td className="py-1.5 pr-2 text-right font-mono">{line.discountAmount ? formatCurrency(line.discountAmount) : "—"}</td>
-                          <td className="py-1.5 pr-2 text-right font-mono">{line.otherCharges ? formatCurrency(line.otherCharges) : "—"}</td>
-                          <td className="py-1.5 pr-2 text-right font-mono">{formatCurrency(lineAmount(line).toFixed(2))}</td>
-                          <td className="py-1.5 text-right whitespace-nowrap">
-                            <button type="button" className="mr-2 font-semibold text-[var(--gs-primary)]" onClick={() => {
-                              setEditingIndex(index);
-                              setMetalId(line.metalId);
-                              const chosen = metals.find((entry) => entry.id === line.metalId);
-                              setPurityId(line.purityId || chosen?.purities.find((entry) => entry.isActive)?.id || "");
-                              setItemCode(line.itemCode);
-                              setItemName(line.itemName);
-                              setDenominationId(line.denominationId || "");
-                              setWeightGrams(line.weightGrams);
-                              setRatePerGram(line.ratePerGram);
-                              setMakingCharge(line.makingCharge);
-                              setBookingRate(line.bookingRatePerGram);
-                              setOrigin(line.origin);
-                              setDiscountAmount(line.discountAmount);
-                              setOtherCharges(line.otherCharges);
-                              setGstPct(line.gstPct);
-                              setGstAmount(line.gstAmount);
-                              setQuantity(line.quantity);
-                              setUnit(line.unit || "pc");
-                              setCalculatedWeight(line.calculatedWeight);
-                              setTdsAmount(line.tdsAmount);
-                            }}>Edit</button>
-                            <button type="button" className="font-semibold text-red-500" onClick={() => {
-                              setLines((current) => current.filter((_, lineIndex) => lineIndex !== index));
-                              setEditingIndex(null);
-                            }}>Remove</button>
-                          </td>
+              <section
+                className="space-y-1.5 rounded-xl border p-2.5"
+                style={{ background: "#fdf8f0", borderColor: "#e8c990" }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-[10px] font-bold uppercase" style={{ color: "#9a7209" }}>
+                    Previous item-wise making
+                  </h4>
+                  <Link href="/reports/making-changes" className="text-[10px] font-semibold text-[var(--gs-primary)] hover:underline">
+                    Making changes
+                  </Link>
+                </div>
+                {previousMaking.length === 0 ? (
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    {selectedBuyerId
+                      ? "This customer has no earlier sales."
+                      : "Select a saved customer to see their earlier item-wise making details."}
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="text-[var(--text-muted)] uppercase">
+                        <tr>
+                          <th className="py-1 pr-2">Date</th>
+                          <th className="py-1 pr-2">Invoice</th>
+                          <th className="py-1 pr-2">Metal</th>
+                          <th className="py-1 pr-2">Touch</th>
+                          <th className="py-1 pr-2 text-right">Shop rate</th>
+                          <th className="py-1 pr-2 text-right">Making</th>
+                          <th className="py-1 text-right">Amount</th>
                         </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-            <div className="min-w-0 sm:col-span-3">
-              <label className={lbl} style={lblColor}>Denomination (coin / bar)</label>
-              <select
-                value={denominationId}
-                onChange={(e) => applyDenomination(e.target.value)}
-                className={field}
+                      </thead>
+                      <tbody>
+                        {previousMaking.map(({ sale, item }) => (
+                          <tr key={item?.id || sale.id} className="border-t border-[var(--border-primary)]">
+                            <td className="py-1.5 pr-2">{formatDate(sale.date)}</td>
+                            <td className="py-1.5 pr-2 font-mono">{sale.invoiceNumber}</td>
+                            <td className="py-1.5 pr-2">{item?.metal?.name || sale.metal.name} · {item?.purity?.label || sale.purity.label}</td>
+                            <td className="py-1.5 pr-2">{Number(item?.purity?.fineness || sale.purity.fineness).toFixed(4)}</td>
+                            <td className="py-1.5 pr-2 text-right font-mono">{formatCurrency(item?.ratePerGram || sale.ratePerGram)}</td>
+                            <td className="py-1.5 pr-2 text-right font-mono">{(item ? item.makingCharge : sale.makingCharge) ? formatCurrency((item ? item.makingCharge : sale.makingCharge) || 0) : "—"}</td>
+                            <td className="py-1.5 text-right font-mono">{formatCurrency(item?.totalAmount || sale.totalAmount)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+              <section
+                className="space-y-1.5 rounded-xl border p-2.5"
+                style={{ background: "#fdf8f0", borderColor: "#e8c990" }}
               >
-                <option value="">Custom weight (no denomination)</option>
-                {denominations
-                  .filter((d) => !metalId || d.metalId === metalId)
-                  .map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.type} · {d.name} · {formatGrams(d.weightGrams)}
-                      {parseFloat(d.premiumAmount) > 0
-                        ? ` · +${formatCurrency(d.premiumAmount)}`
-                        : ""}
-                    </option>
-                  ))}
-              </select>
+                <h4 className="text-[10px] font-bold uppercase" style={{ color: "#9a7209" }}>
+                  Sell bookings
+                </h4>
+                {partyBookings.length === 0 ? (
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    {selectedBuyerId ? "No rate bookings for this customer." : "Select a customer to see their rate bookings."}
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="text-[var(--text-muted)] uppercase">
+                        <tr>
+                          <th className="py-1 pr-2">Action</th>
+                          <th className="py-1 pr-2">Date</th>
+                          <th className="py-1 pr-2">Origin</th>
+                          <th className="py-1 pr-2 text-right">Booking weight</th>
+                          <th className="py-1 pr-2 text-right">Delivery weight</th>
+                          <th className="py-1 pr-2 text-right">Balance qty</th>
+                          <th className="py-1 pr-2 text-right">Total delivery</th>
+                          <th className="py-1 pr-2 text-right">Baki</th>
+                          <th className="py-1 text-right">Booking rate</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {partyBookings.map((booking) => (
+                          <tr key={booking.id} className="border-t border-[var(--border-primary)]">
+                            <td className="py-1.5 pr-2">
+                              {booking.status === "ACTIVE" ? (
+                                <Link
+                                  href={`/sales?rateBlockId=${booking.id}&counterpartyId=${booking.counterpartyId || ""}&weight=${booking.blockedWeightGrams}&rate=${booking.blockedRatePerGram}`}
+                                  className="font-semibold text-[var(--gs-primary)]"
+                                >
+                                  {booking.blockNumber}
+                                </Link>
+                              ) : (
+                                booking.blockNumber
+                              )}
+                              <span className="mt-0.5 block text-[10px] text-[var(--text-muted)]">{booking.status}</span>
+                            </td>
+                            <td className="py-1.5 pr-2">{formatDate(booking.date)}</td>
+                            <td className="py-1.5 pr-2" title="Origin is not stored on a rate booking">—</td>
+                            <td className="py-1.5 pr-2 text-right font-mono">{formatGrams(booking.blockedWeightGrams)}</td>
+                            <td className="py-1.5 pr-2 text-right font-mono">{booking.deliveryWeight ? formatGrams(booking.deliveryWeight) : "—"}</td>
+                            <td className="py-1.5 pr-2 text-right" title="Balance quantity is not stored">—</td>
+                            <td className="py-1.5 pr-2 text-right" title="Total delivery is not stored">—</td>
+                            <td className="py-1.5 pr-2 text-right" title="Baki is not stored">—</td>
+                            <td className="py-1.5 text-right font-mono">{formatCurrency(booking.blockedRatePerGram)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
             </div>
-            <div className="min-w-0">
-              <label className={lbl} style={lblColor}>Item code</label>
-              <input
-                type="text"
-                value={itemCode}
-                onChange={(e) => setItemCode(e.target.value)}
-                className={field}
-              />
-            </div>
-            <div className="min-w-0 sm:col-span-2">
-              <label className={lbl} style={lblColor}>Item name</label>
-              <input
-                type="text"
-                value={itemName}
-                onChange={(e) => setItemName(e.target.value)}
-                className={field}
-              />
-            </div>
-            <div className="min-w-0">
-              <label className={lbl} style={lblColor}>Metal</label>
-              <select
-                value={metalId}
-                onChange={(e) => {
-                  handleMetalChange(e.target.value);
-                  setDenominationId("");
-                }}
-                className={field}
-              >
-                {metals.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="min-w-0">
-              <label className={lbl} style={lblColor}>Purity</label>
-              <MetalPurityField
-                metalId={metalId}
-                metalCode={selectedMetal?.code}
-                purities={metalPurities}
-                value={purityId}
-                onChange={(id) => {
-                  setPurityId(id);
-                  setDenominationId("");
-                }}
-                onPuritiesChange={setMetalPurities}
-                className={field}
-                required
-              />
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between rounded-lg border border-blue-500/20 bg-blue-500/10 px-2.5 py-1.5">
-            <div className="flex items-center gap-1.5 text-[11px]">
-              <Scale className="h-3.5 w-3.5 text-blue-500" />
-              <span className="font-semibold text-[var(--text-secondary)]">
-                Stock · {selectedMetal?.name} {metalPurities.find((p) => p.id === purityId)?.label}
-              </span>
-            </div>
-            <div className="font-mono text-[11px] font-bold text-blue-600">
-              {checkingStock ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <aside className="min-w-0 space-y-3" aria-label="Sale summary and settlement">
+              {rateType === "UNFIXED" && totalAmount.lte(0) ? (
+                <div className="flex items-center justify-between rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-2">
+                  <span className="text-[11px] font-semibold text-amber-800">Provisional total</span>
+                  <span className="font-mono text-xs font-bold text-amber-800">Awaiting fix</span>
+                </div>
               ) : (
-                formatGrams(availableStockGrams)
+                <BillBreakupPanel
+                  title={rateType === "FIXED" ? "Sale total" : "Provisional total"}
+                  metalAmount={metalAmount}
+                  makingCharge={totalMaking}
+                  otherCharges={totalOther}
+                  discountAmount={totalDiscount}
+                  subtotal={bill.subtotal}
+                  gstPct={bill.gstPct}
+                  gstAmount={bill.gstAmount}
+                  grandTotal={bill.grandTotal}
+                />
               )}
-            </div>
-          </div>
 
-          <div className="min-w-0">
-            <label className={lbl} style={lblColor}>Rate agreement</label>
-            <div className="flex w-full items-center gap-1 rounded-lg border border-[var(--gs-border)] bg-[var(--cream)] p-0.5">
-              <button
-                type="button"
-                onClick={() => setRateType("FIXED")}
-                className={`flex-1 rounded-md py-1.5 text-[11px] font-bold transition ${
-                  rateType === "FIXED"
-                    ? "bg-[var(--gs-primary)] text-white"
-                    : "text-[var(--brown)] hover:bg-white/60"
-                }`}
+              <div className="grid grid-cols-2 gap-1.5 text-[10px] sm:grid-cols-2">
+                <div className="rounded-md border border-[var(--gs-border)] bg-[var(--cream)] px-2 py-1">
+                  <span className="block text-[var(--brown-light)]">Weight</span>
+                  <span className="font-mono font-bold">{formatGrams(totalWeight.toFixed(4))}</span>
+                </div>
+                <div className="rounded-md border border-[var(--gs-border)] bg-[var(--cream)] px-2 py-1">
+                  <span className="block text-[var(--brown-light)]">Touch</span>
+                  <span className="font-mono">{selectedPurity ? Number(selectedPurity.fineness).toFixed(4) : "—"}</span>
+                </div>
+              </div>
+
+              <div
+                className="rounded-xl border p-2.5"
+                style={{ background: "#fdf8f0", borderColor: "#e8c990" }}
               >
-                Fixed
-              </button>
-              <button
-                type="button"
-                onClick={() => setRateType("UNFIXED")}
-                className={`flex-1 rounded-md py-1.5 text-[11px] font-bold transition ${
-                  rateType === "UNFIXED"
-                    ? "bg-amber-500 text-white"
-                    : "text-[var(--brown)] hover:bg-white/60"
-                }`}
-              >
-                Unfixed
-              </button>
-            </div>
-          </div>
+                <h4 className="mb-1.5 text-[10px] font-bold uppercase" style={{ color: "#9a7209" }}>
+                  Outstanding
+                </h4>
+                <div className="grid grid-cols-2 gap-1.5 min-[850px]:grid-cols-2 xl:grid-cols-4">
+                  <div className="min-w-0 rounded-md border border-[var(--gs-border)] bg-[var(--cream)] px-2 py-1">
+                    <p className="text-[9px] font-bold uppercase text-[var(--brown-light)]">Gold JAMA</p>
+                    <p className="truncate font-mono text-[11px] font-bold">
+                      {partyPosition ? formatGrams(partyPosition.gold) : "—"}
+                    </p>
+                  </div>
+                  <div className="min-w-0 rounded-md border border-[var(--gs-border)] bg-[var(--cream)] px-2 py-1">
+                    <p className="text-[9px] font-bold uppercase text-[var(--brown-light)]">Silver JAMA</p>
+                    <p className="truncate font-mono text-[11px] font-bold">
+                      {partyPosition ? formatGrams(partyPosition.silver) : "—"}
+                    </p>
+                  </div>
+                  <div className="min-w-0 rounded-md border border-[var(--gs-border)] bg-[var(--cream)] px-2 py-1">
+                    <p className="text-[9px] font-bold uppercase text-[var(--brown-light)]">Previous</p>
+                    <p className="truncate font-mono text-[11px] font-bold">
+                      {partyPosition ? formatCurrency(partyPosition.cash) : "—"}
+                    </p>
+                    {partyPosition && (
+                      <p className="truncate text-[9px] text-[var(--text-muted)]">{outstandingMeaning(partyPosition.cash)}</p>
+                    )}
+                  </div>
+                  <div className="min-w-0 rounded-md border border-[var(--gs-border)] bg-[var(--cream)] px-2 py-1">
+                    <p className="text-[9px] font-bold uppercase text-[var(--brown-light)]">Resulting</p>
+                    <p className="truncate font-mono text-[11px] font-bold">
+                      {resultingCash == null ? "—" : formatCurrency(resultingCash)}
+                    </p>
+                    {resultingCash != null && (
+                      <p className="truncate text-[9px] text-[var(--text-muted)]">{outstandingMeaning(resultingCash)}</p>
+                    )}
+                  </div>
+                </div>
+              </div>
 
-          <div className="grid grid-cols-3 gap-2.5">
-            <div className="min-w-0">
-              <label className={lbl} style={lblColor}>Weight (g)</label>
-              <input
-                type="text"
-                value={weightGrams}
-                onChange={(e) => setWeightGrams(e.target.value)}
-                className={`${field} font-mono ${
-                  isInsufficient
-                    ? "border-red-500 text-red-500"
-                    : "border-amber-300 bg-amber-50 text-amber-800"
-                }`}
+              <CashBankSettlementFields
+                invoiceTotal={previewTotal}
+                deliveryStatus={deliveryStatus}
+                onDeliveryStatusChange={setDeliveryStatus}
+                billStatus={{ pending: pendingInvoice, onChange: setPendingInvoice, completedLabel: "Delivered" }}
+                cashAmount={cashAmount}
+                onCashAmountChange={setCashAmount}
+                bankAmount={bankAmount}
+                onBankAmountChange={(v) => {
+                  setBankAmount(v);
+                  setBankAccountError(null);
+                }}
+                bankAccountId={bankAccountId}
+                onBankAccountIdChange={(v) => {
+                  setBankAccountId(v);
+                  setBankAccountError(null);
+                  if (v) setFormError(null);
+                }}
+                bankAccounts={bankAccounts}
+                bankAccountError={bankAccountError}
+                availableCredit={activeAvailableCredit}
+                creditUsed={creditUsed}
+                onCreditUsedChange={(v) => {
+                  setCreditTouched(true);
+                  setCreditUsed(v);
+                }}
+                creditLabel={activeCreditLabels.creditLabel}
+                excessLabel={activeCreditLabels.excessLabel}
+                labelStyle={lblColor}
               />
-              {isInsufficient && (
-                <p className="mt-0.5 flex items-center gap-1 text-[10px] font-semibold text-red-500">
-                  <AlertTriangle className="h-3 w-3" />
-                  Exceeds stock
-                </p>
-              )}
-            </div>
-            <div className="min-w-0">
-              <label className={lbl} style={lblColor}>
-                {rateType === "FIXED" ? "Rate / g" : "Prov. rate / g"}
-              </label>
-              <input
-                type="text"
-                value={ratePerGram}
-                onChange={(e) => setRatePerGram(e.target.value)}
-                className={`${field} font-mono`}
-              />
-            </div>
-            <div className="min-w-0">
-              <label className={lbl} style={lblColor}>Making / premium (₹)</label>
-              <input
-                type="text"
-                value={makingCharge}
-                onChange={(e) => setMakingCharge(e.target.value)}
-                className={`${field} font-mono`}
-              />
-            </div>
+            </aside>
           </div>
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            <div className="min-w-0">
-              <label className={lbl} style={lblColor}>Booking / g</label>
-              <input type="text" value={bookingRate} onChange={(e) => setBookingRate(e.target.value)} className={`${field} font-mono`} />
-            </div>
-            <div className="min-w-0">
-              <label className={lbl} style={lblColor}>Origin</label>
-              <input type="text" value={origin} onChange={(e) => setOrigin(e.target.value)} className={field} />
-            </div>
-            <div className="min-w-0">
-              <label className={lbl} style={lblColor}>Discount (₹)</label>
-              <input type="text" value={discountAmount} onChange={(e) => setDiscountAmount(e.target.value)} className={`${field} font-mono`} />
-            </div>
-            <div className="min-w-0">
-              <label className={lbl} style={lblColor}>Other (₹)</label>
-              <input type="text" value={otherCharges} onChange={(e) => setOtherCharges(e.target.value)} className={`${field} font-mono`} />
-            </div>
-          </div>
-          <GstFields
-            gstPct={gstPct}
-            gstAmount={gstAmount}
-            taxable={calculateSaleLineBilling({
-              weightGrams,
-              ratePerGram,
-              makingCharge,
-              otherCharges,
-              discountAmount,
-              gstPct: "0",
-              gstAmount: "0",
-            }).subtotal}
-            onPctChange={(pct, computed) => {
-              setGstPct(pct);
-              setGstAmount(computed);
-            }}
-            onAmountChange={setGstAmount}
-          />
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            <div className="min-w-0">
-              <label className={lbl} style={lblColor}>Qty</label>
-              <input type="text" value={quantity} onChange={(e) => setQuantity(e.target.value)} className={`${field} font-mono`} />
-            </div>
-            <div className="min-w-0">
-              <label className={lbl} style={lblColor}>Unit</label>
-              <input type="text" value={unit} onChange={(e) => setUnit(e.target.value)} className={field} />
-            </div>
-            <div className="min-w-0">
-              <label className={lbl} style={lblColor}>Calc. wt (g)</label>
-              <input type="text" value={calculatedWeight} onChange={(e) => setCalculatedWeight(e.target.value)} className={`${field} font-mono`} />
-            </div>
-            <div className="min-w-0">
-              <label className={lbl} style={lblColor}>TDS (₹)</label>
-              <input type="text" value={tdsAmount} onChange={(e) => setTdsAmount(e.target.value)} className={`${field} font-mono`} />
-            </div>
-          </div>
-
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={rememberLine}
-              className="rounded-lg border border-[var(--gs-primary)] px-2.5 py-1 text-[11px] font-semibold text-[var(--gs-primary)] hover:bg-[var(--gs-primary)]/10"
-            >
-              {editingIndex == null ? "Add item" : "Update item"}
-            </button>
-          </div>
-
-          {rateType === "UNFIXED" && totalAmount.lte(0) ? (
-            <div className="flex items-center justify-between rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-2">
-              <span className="text-[11px] font-semibold text-amber-800">Provisional total</span>
-              <span className="font-mono text-xs font-bold text-amber-800">Awaiting fix</span>
-            </div>
-          ) : (
-            <BillBreakupPanel
-              title={rateType === "FIXED" ? "Sale total" : "Provisional total"}
-              metalAmount={metalAmount}
-              makingCharge={totalMaking}
-              otherCharges={totalOther}
-              discountAmount={totalDiscount}
-              subtotal={bill.subtotal}
-              gstPct={bill.gstPct}
-              gstAmount={bill.gstAmount}
-              grandTotal={bill.grandTotal}
-            />
-          )}
-
-          <div className="grid grid-cols-2 gap-1.5 text-[10px] sm:grid-cols-2">
-            <div className="rounded-md border border-[var(--gs-border)] bg-[var(--cream)] px-2 py-1">
-              <span className="block text-[var(--brown-light)]">Weight</span>
-              <span className="font-mono font-bold">{formatGrams(totalWeight.toFixed(4))}</span>
-            </div>
-            <div className="rounded-md border border-[var(--gs-border)] bg-[var(--cream)] px-2 py-1">
-              <span className="block text-[var(--brown-light)]">Touch</span>
-              <span className="font-mono">{selectedPurity ? Number(selectedPurity.fineness).toFixed(4) : "—"}</span>
-            </div>
-          </div>
-
-          <div
-            className="rounded-xl border p-2.5"
-            style={{ background: "#fdf8f0", borderColor: "#e8c990" }}
-          >
-            <h4 className="mb-1.5 text-[10px] font-bold uppercase" style={{ color: "#9a7209" }}>
-              Outstanding
-            </h4>
-            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-              <div className="min-w-0 rounded-md border border-[var(--gs-border)] bg-[var(--cream)] px-2 py-1">
-                <p className="text-[9px] font-bold uppercase text-[var(--brown-light)]">Gold JAMA</p>
-                <p className="truncate font-mono text-[11px] font-bold">
-                  {partyPosition ? formatGrams(partyPosition.gold) : "—"}
-                </p>
-              </div>
-              <div className="min-w-0 rounded-md border border-[var(--gs-border)] bg-[var(--cream)] px-2 py-1">
-                <p className="text-[9px] font-bold uppercase text-[var(--brown-light)]">Silver JAMA</p>
-                <p className="truncate font-mono text-[11px] font-bold">
-                  {partyPosition ? formatGrams(partyPosition.silver) : "—"}
-                </p>
-              </div>
-              <div className="min-w-0 rounded-md border border-[var(--gs-border)] bg-[var(--cream)] px-2 py-1">
-                <p className="text-[9px] font-bold uppercase text-[var(--brown-light)]">Previous</p>
-                <p className="truncate font-mono text-[11px] font-bold">
-                  {partyPosition ? formatCurrency(partyPosition.cash) : "—"}
-                </p>
-                {partyPosition && (
-                  <p className="truncate text-[9px] text-[var(--text-muted)]">{outstandingMeaning(partyPosition.cash)}</p>
-                )}
-              </div>
-              <div className="min-w-0 rounded-md border border-[var(--gs-border)] bg-[var(--cream)] px-2 py-1">
-                <p className="text-[9px] font-bold uppercase text-[var(--brown-light)]">Resulting</p>
-                <p className="truncate font-mono text-[11px] font-bold">
-                  {resultingCash == null ? "—" : formatCurrency(resultingCash)}
-                </p>
-                {resultingCash != null && (
-                  <p className="truncate text-[9px] text-[var(--text-muted)]">{outstandingMeaning(resultingCash)}</p>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <CashBankSettlementFields
-            invoiceTotal={previewTotal}
-            deliveryStatus={deliveryStatus}
-            onDeliveryStatusChange={setDeliveryStatus}
-            cashAmount={cashAmount}
-            onCashAmountChange={setCashAmount}
-            bankAmount={bankAmount}
-            onBankAmountChange={(v) => {
-              setBankAmount(v);
-              setBankAccountError(null);
-            }}
-            bankAccountId={bankAccountId}
-            onBankAccountIdChange={(v) => {
-              setBankAccountId(v);
-              setBankAccountError(null);
-              if (v) setFormError(null);
-            }}
-            bankAccounts={bankAccounts}
-            bankAccountError={bankAccountError}
-            labelStyle={lblColor}
-          />
-
-          <div className="min-w-0">
-            <label className={lbl} style={lblColor}>Notes</label>
-            <input
-              type="text"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              className={field}
-            />
-          </div>
-
-          <section
-            className="space-y-1.5 rounded-xl border p-2.5"
-            style={{ background: "#fdf8f0", borderColor: "#e8c990" }}
-          >
-            <h4 className="text-[10px] font-bold uppercase" style={{ color: "#9a7209" }}>
-              Sell bookings
-            </h4>
-            {partyBookings.length === 0 ? (
-              <p className="text-[11px] text-[var(--text-muted)]">
-                {selectedBuyerId ? "No rate bookings for this customer." : "Select a customer to see their rate bookings."}
-              </p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-[11px]">
-                  <thead className="text-[var(--text-muted)] uppercase">
-                    <tr>
-                      <th className="py-1 pr-2">Action</th>
-                      <th className="py-1 pr-2">Date</th>
-                      <th className="py-1 pr-2">Origin</th>
-                      <th className="py-1 pr-2 text-right">Booking weight</th>
-                      <th className="py-1 pr-2 text-right">Delivery weight</th>
-                      <th className="py-1 pr-2 text-right">Balance qty</th>
-                      <th className="py-1 pr-2 text-right">Total delivery</th>
-                      <th className="py-1 pr-2 text-right">Baki</th>
-                      <th className="py-1 text-right">Booking rate</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {partyBookings.map((booking) => (
-                      <tr key={booking.id} className="border-t border-[var(--border-primary)]">
-                        <td className="py-1.5 pr-2">
-                          {booking.status === "ACTIVE" ? (
-                            <Link
-                              href={`/sales?rateBlockId=${booking.id}&counterpartyId=${booking.counterpartyId || ""}&weight=${booking.blockedWeightGrams}&rate=${booking.blockedRatePerGram}`}
-                              className="font-semibold text-[var(--gs-primary)]"
-                            >
-                              {booking.blockNumber}
-                            </Link>
-                          ) : (
-                            booking.blockNumber
-                          )}
-                          <span className="mt-0.5 block text-[10px] text-[var(--text-muted)]">{booking.status}</span>
-                        </td>
-                        <td className="py-1.5 pr-2">{formatDate(booking.date)}</td>
-                        <td className="py-1.5 pr-2" title="Origin is not stored on a rate booking">—</td>
-                        <td className="py-1.5 pr-2 text-right font-mono">{formatGrams(booking.blockedWeightGrams)}</td>
-                        <td className="py-1.5 pr-2 text-right font-mono">{booking.deliveryWeight ? formatGrams(booking.deliveryWeight) : "—"}</td>
-                        <td className="py-1.5 pr-2 text-right" title="Balance quantity is not stored">—</td>
-                        <td className="py-1.5 pr-2 text-right" title="Total delivery is not stored">—</td>
-                        <td className="py-1.5 pr-2 text-right" title="Baki is not stored">—</td>
-                        <td className="py-1.5 text-right font-mono">{formatCurrency(booking.blockedRatePerGram)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
 
         </div>
 
@@ -2086,6 +2238,7 @@ function EditSaleModal({
   const [invoiceNumber, setInvoiceNumber] = useState(sale.invoiceNumber);
   const [date, setDate] = useState(() => new Date(sale.date).toISOString().split("T")[0]);
   const [selectedBuyerId, setSelectedBuyerId] = useState(sale.counterpartyId || "");
+  const [selectedPartySide, setSelectedPartySide] = useState<PartySelectionSide>("");
   const [buyerName, setBuyerName] = useState(sale.buyerName);
   const [buyerContact, setBuyerContact] = useState(sale.buyerContact || "");
   const [metalId, setMetalId] = useState(sale.metalId);
@@ -2103,21 +2256,43 @@ function EditSaleModal({
   const [deliveryStatus, setDeliveryStatus] = useState<InvoiceDeliveryStatus>(
     deliveryStatusFromFlag(!!sale.deliveryDone),
   );
+  const [pendingInvoice, setPendingInvoice] = useState(Boolean(sale.pendingInvoice));
   const [cashAmount, setCashAmount] = useState("");
   const [bankAmount, setBankAmount] = useState("");
+  const [creditUsed, setCreditUsed] = useState("");
+  const [availableStoreCredit, setAvailableStoreCredit] = useState("0");
+  const [availableVendorCredit, setAvailableVendorCredit] = useState("0");
   const [bankAccountId, setBankAccountId] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [bankAccountError, setBankAccountError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const alreadyPaid = sale.amountPaid || (sale.paymentDone ? sale.totalAmount : "0");
+  const [purityPending, setPurityPending] = useState(false);
 
   useEffect(() => {
-    const next = selectedMetal?.purities.filter((p) => p.isActive) || [];
-    setMetalPurities(next);
-    setPurityId((prev) =>
-      next.some((p) => p.id === prev) ? prev : defaultPurityId(next, selectedMetal?.code),
-    );
-  }, [metalId, selectedMetal]);
+    if (!selectedBuyerId) {
+      setAvailableStoreCredit("0");
+      setAvailableVendorCredit("0");
+      return;
+    }
+    let current = true;
+    void getPartyDualBalanceAction(selectedBuyerId).then((res) => {
+      if (!current) return;
+      setAvailableStoreCredit(
+        res.success && res.data
+          ? new Decimal(res.data.cashOutstanding?.storeCreditBalance || 0).toFixed(2)
+          : "0",
+      );
+      setAvailableVendorCredit(
+        res.success && res.data
+          ? new Decimal(res.data.cashOutstanding?.vendorCreditBalance || 0).toFixed(2)
+          : "0",
+      );
+    });
+    return () => {
+      current = false;
+    };
+  }, [selectedBuyerId]);
 
   const lineBilling = calculateSaleLineBilling({
     weightGrams,
@@ -2137,8 +2312,10 @@ function EditSaleModal({
   const handleBuyerSelect = (
     id: string,
     row?: { name: string; phone?: string | null },
+    side?: PartySelectionSide,
   ) => {
     setSelectedBuyerId(id);
+    setSelectedPartySide(id ? side || "" : "");
     const s = row || allParties.find((x) => x.id === id);
     if (s) {
       setBuyerName(s.name);
@@ -2148,6 +2325,17 @@ function EditSaleModal({
       setBuyerContact("");
     }
   };
+
+  const activeCreditBook = resolvePartyCreditBook({
+    partyId: selectedBuyerId,
+    selectedSide: selectedPartySide,
+    customers: buyers,
+    parties,
+    fallbackBook: "CUSTOMER",
+  });
+  const activeAvailableCredit =
+    activeCreditBook === "CUSTOMER" ? availableStoreCredit : availableVendorCredit;
+  const activeCreditLabels = partyCreditLabels(activeCreditBook);
 
   const handleMetalChange = (newMetalId: string) => {
     if (!canEditMetal) return;
@@ -2164,10 +2352,10 @@ function EditSaleModal({
   };
 
   const handleSave = async () => {
-    if (locked) return;
+    if (locked || loading || purityPending) return;
     setFormError(null);
     setBankAccountError(null);
-    if (!selectedBuyerId || !buyerName.trim()) {
+    if (!buyerName.trim()) {
       showModalError("Please select a party or customer");
       return;
     }
@@ -2179,8 +2367,19 @@ function EditSaleModal({
       invoiceTotal: previewTotal,
       cashAmount,
       bankAmount,
+      creditUsed,
       alreadyPaid,
     });
+    const hasSettlement = settlement.amountPaid.gt(0) || settlement.creditUsed.gt(0);
+    if (hasSettlement && !selectedBuyerId) {
+      showModalError("Select a party or customer before recording a payment");
+      return;
+    }
+    if (canEditMetal && !purityId) {
+      showModalError("Select a purity before saving");
+      return;
+    }
+    const deliveryDone = deliveryStatus === "DELIVERED";
     if (settlement.bank.gt(0) && !bankAccountId) {
       showModalError(
         "Select a bank account for the bank receipt leg",
@@ -2196,24 +2395,27 @@ function EditSaleModal({
       buyerName: buyerName.trim(),
       buyerContact: buyerContact.trim() || null,
       counterpartyId: selectedBuyerId || null,
-      metalId: canEditMetal ? metalId : undefined,
-      purityId: canEditMetal ? purityId : undefined,
-      weightGrams: canEditMetal ? weightGrams : undefined,
+      metalId: canEditMetal && metalId !== sale.metalId ? metalId : undefined,
+      purityId: canEditMetal && purityId !== sale.purityId ? purityId : undefined,
+      weightGrams: canEditMetal && weightGrams !== sale.weightGrams ? weightGrams : undefined,
       ratePerGram: !rateLocked && isDraft && !multiItem ? ratePerGram : undefined,
       makingCharge: !multiItem ? makingCharge.trim() || null : undefined,
       gstPct: !multiItem ? gstPct.trim() || null : undefined,
       gstAmount: !multiItem
         ? gstAmount.trim() || (lineBilling.gstAmount.gt(0) ? lineBilling.gstAmount.toFixed(2) : null)
         : undefined,
-      paymentMode: settlement.paymentMode,
+      paymentMode: hasSettlement ? settlement.paymentMode : undefined,
       notes: notes.trim() || null,
-      deliveryDone: deliveryStatus === "DELIVERED",
+      deliveryDone: deliveryDone !== Boolean(sale.deliveryDone) ? deliveryDone : undefined,
+      pendingInvoice: pendingInvoice !== Boolean(sale.pendingInvoice) ? pendingInvoice : undefined,
       ...(
-        settlement.amountPaid.gt(0)
+        hasSettlement
           ? {
               paymentStatus: settlement.paymentStatus,
               cashAmount: settlement.cash.gt(0) ? settlement.cash.toFixed(2) : undefined,
               bankAmount: settlement.bank.gt(0) ? settlement.bank.toFixed(2) : undefined,
+              creditUsed: settlement.creditUsed.gt(0) ? settlement.creditUsed.toFixed(2) : undefined,
+              creditBook: activeCreditBook,
               bankAccountId: bankAccountId || undefined,
             }
           : {}
@@ -2225,32 +2427,40 @@ function EditSaleModal({
       return;
     }
     const data = res.data as Partial<SaleRow>;
-    const metal = metals.find((m) => m.id === (data.metalId || metalId));
-    const purity = metal?.purities.find((p) => p.id === (data.purityId || purityId));
+    const metal = data.metal || sale.metal;
+    const purity = data.purity || sale.purity;
     onSaved({
       ...sale,
       ...data,
-      metal: metal
-        ? { id: metal.id, name: metal.name, code: metal.code }
-        : sale.metal,
-      purity: purity
-        ? { id: purity.id, label: purity.label, fineness: String(purity.fineness) }
-        : sale.purity,
+      metal,
+      purity: { ...purity, fineness: String(purity.fineness) },
       paymentDone: data.paymentDone ?? sale.paymentDone,
       deliveryDone: data.deliveryDone ?? sale.deliveryDone,
       makingCharge: data.makingCharge ?? makingCharge,
       paymentStatus: settlement.paymentStatus,
-      paymentMode: settlement.paymentMode,
-      amountPaid: settlement.totalPaid.toFixed(2),
+      paymentMode: data.paymentMode ?? sale.paymentMode,
+      amountPaid: settlement.alreadyPaid
+        .plus(settlement.creditUsed)
+        .plus(settlement.appliedToInvoice)
+        .toFixed(2),
+      creditUsed: new Decimal(sale.creditUsed || 0).plus(settlement.creditUsed).toFixed(2),
+      excessCredit: new Decimal(sale.excessCredit || 0).plus(settlement.excessCredit).toFixed(2),
       buyerName: buyerName.trim() || sale.buyerName,
       buyerContact: buyerContact.trim() || sale.buyerContact,
       items: sale.items?.map((item, idx) =>
         idx === 0 && !multiItem
           ? {
               ...item,
+              metalId: data.metalId ?? item.metalId,
+              purityId: data.purityId ?? item.purityId,
+              metal,
+              purity: { ...purity, fineness: String(purity.fineness) },
+              weightGrams: String(data.weightGrams ?? item.weightGrams),
+              ratePerGram: String(data.ratePerGram ?? item.ratePerGram),
+              makingCharge: data.makingCharge ?? null,
               gstPct: lineBilling.gstPct.gt(0) ? lineBilling.gstPct.toFixed(2) : null,
               gstAmount: lineBilling.gstAmount.gt(0) ? lineBilling.gstAmount.toFixed(2) : null,
-              totalAmount: previewTotal,
+              totalAmount: String(data.totalAmount ?? previewTotal),
             }
           : item,
       ),
@@ -2331,7 +2541,7 @@ function EditSaleModal({
               </label>
               <select
                 value={metalId}
-                disabled={!canEditMetal}
+                disabled={!canEditMetal || purityPending || loading}
                 onChange={(e) => handleMetalChange(e.target.value)}
                 className="input-gold w-full text-sm"
               >
@@ -2354,6 +2564,8 @@ function EditSaleModal({
                   value={purityId}
                   onChange={(id) => setPurityId(id)}
                   onPuritiesChange={setMetalPurities}
+                  onPendingChange={setPurityPending}
+                  disabled={loading}
                   className="input-gold w-full text-sm"
                 />
               ) : (
@@ -2482,6 +2694,7 @@ function EditSaleModal({
             alreadyPaid={alreadyPaid}
             deliveryStatus={deliveryStatus}
             onDeliveryStatusChange={setDeliveryStatus}
+            billStatus={{ pending: pendingInvoice, onChange: setPendingInvoice, completedLabel: "Delivered" }}
             cashAmount={cashAmount}
             onCashAmountChange={setCashAmount}
             bankAmount={bankAmount}
@@ -2497,6 +2710,11 @@ function EditSaleModal({
             }}
             bankAccounts={bankAccounts}
             bankAccountError={bankAccountError}
+            availableCredit={activeAvailableCredit}
+            creditUsed={creditUsed}
+            onCreditUsedChange={setCreditUsed}
+            creditLabel={activeCreditLabels.creditLabel}
+            excessLabel={activeCreditLabels.excessLabel}
             disabled={locked}
           />
 
@@ -2537,7 +2755,7 @@ function EditSaleModal({
           {!locked && (
             <button
               type="button"
-              disabled={loading}
+              disabled={loading || purityPending}
               onClick={() => void handleSave()}
               className="btn-gold flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold disabled:opacity-50 sm:w-auto"
             >

@@ -9,6 +9,7 @@ import {
   runTransaction,
 } from "@/backend/db";
 import { writeAudit } from "./audit-service";
+import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
 import type { Role } from "@/backend/db/types";
 
 export interface CashDrawerSummary {
@@ -37,6 +38,7 @@ export interface RecordCashClosingServiceInput {
  * Calculates expected drawer cash for a specific date based on opening balance + transactions
  */
 export async function getCashSummaryForDate(dateStr: string): Promise<CashDrawerSummary> {
+  await ensurePartyCreditSchema();
   const startOfDay = new Date(`${dateStr}T00:00:00.000Z`);
   const endOfDay = new Date(`${dateStr}T23:59:59.999Z`);
 

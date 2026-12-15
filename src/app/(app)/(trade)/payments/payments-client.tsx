@@ -127,7 +127,13 @@ export function PaymentsClient({
   const [statusTab, setStatusTab] = useState<"ALL" | "POSTED" | "CANCELLED">("ALL");
   const [modeFilter, setModeFilter] = useState("ALL");
   const { dateFrom, dateTo } = useUrlDateRange();
-  const [partyPosition, setPartyPosition] = useState<{ phone: string | null; net: string; label: string } | null>(null);
+  const [partyPosition, setPartyPosition] = useState<{
+    phone: string | null;
+    net: string;
+    label: string;
+    storeCredit?: string;
+    vendorCredit?: string;
+  } | null>(null);
 
   // Create Modal State
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -177,6 +183,7 @@ export function PaymentsClient({
 
   // Status feedback
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [createError, setCreateError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
@@ -198,6 +205,8 @@ export function PaymentsClient({
         phone: party?.phone || res.data.counterparty?.phone || null,
         net: String(res.data.netOutstanding),
         label: net >= 0 ? "Receivable from party" : "Payable to party",
+        storeCredit: String(res.data.storeCreditBalance || "0"),
+        vendorCredit: String(res.data.vendorCreditBalance || "0"),
       });
     });
     return () => {
@@ -267,13 +276,15 @@ export function PaymentsClient({
   // Handle Create Payment
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isPending) return;
+    setCreateError(null);
     setErrorMsg(null);
     setSuccessMsg(null);
 
     const isExpense = voucherKind === VOUCHER_KIND.SHOP_EXPENSE;
     const isPartyVoucher = voucherKind === VOUCHER_KIND.PARTY;
     if (!isExpense && !counterpartyId) {
-      setErrorMsg(
+      setCreateError(
         voucherKind === VOUCHER_KIND.CAPITAL_IN || voucherKind === VOUCHER_KIND.CAPITAL_OUT
           ? "Select an owner or partner party"
           : "Please select a counterparty",
@@ -281,21 +292,23 @@ export function PaymentsClient({
       return;
     }
     if (isExpense && !expenseCategory) {
-      setErrorMsg("Select an expense category");
+      setCreateError("Select an expense category");
       return;
     }
-    if (isPending) return;
     if (amountNum <= 0) {
-      setErrorMsg("Payment amount must be greater than zero");
+      setCreateError("Payment amount must be greater than zero");
       return;
     }
     if (paymentMode === "CASH" && calculatedCashTotal > 0 && cashDiff !== 0) {
-      setErrorMsg(
+      setCreateError(
         `Physical cash denominations total (₹${calculatedCashTotal}) does not match payment amount (₹${amountNum})`
       );
       return;
     }
-    if (["BANK_TRANSFER", "UPI", "RTGS_NEFT"].includes(paymentMode) && !bankAccountId) { setErrorMsg("Select the bank account used for this payment."); return; }
+    if (["BANK_TRANSFER", "UPI", "RTGS_NEFT"].includes(paymentMode) && !bankAccountId) {
+      setCreateError("Select the bank account used for this payment.");
+      return;
+    }
 
     startTransition(async () => {
       const payload: any = {
@@ -318,7 +331,13 @@ export function PaymentsClient({
         payload.cashDenominations = denoms;
       }
 
-      const res = await createPaymentAction(payload);
+      let res: Awaited<ReturnType<typeof createPaymentAction>>;
+      try {
+        res = await createPaymentAction(payload);
+      } catch {
+        setCreateError("The posting result could not be confirmed. Check the Payments list before trying again.");
+        return;
+      }
       if (res.success && res.data) {
         const linkedSale = linkedSaleId ? sales.find((s) => s.id === linkedSaleId) : null;
         const linkedPurchase = linkedPurchaseId
@@ -360,15 +379,15 @@ export function PaymentsClient({
             : created.purchase,
           ...(printSettlement || {}),
         };
-        setPayments([slip, ...payments]);
-        setSuccessMsg(`Payment ${res.data.paymentNumber} posted successfully!`);
+        setPayments((current) => [slip, ...current.filter((payment) => payment.id !== slip.id)]);
+        setSuccessMsg(`${isExpense ? "Expense voucher" : "Payment"} ${res.data.paymentNumber} posted.`);
         setShowCreateModal(false);
         resetForm();
         setAutoPrintSlip(true);
         setSelectedSlip(slip);
         router.refresh();
       } else {
-        setErrorMsg(res.error || "Failed to create payment");
+        setCreateError(res.error || (isExpense ? "Failed to post expense voucher." : "Failed to post payment."));
       }
     });
   };
@@ -417,6 +436,7 @@ export function PaymentsClient({
   };
 
   const resetForm = () => {
+    setCreateError(null);
     setCounterpartyId("");
     setAmount("");
     setBankAccountId("");
@@ -807,7 +827,12 @@ export function PaymentsClient({
       {/* ==================== CREATE PAYMENT MODAL ==================== */}
       {showCreateModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fadeIn">
-          <div className="bg-[var(--bg-card)] border border-[var(--gs-border)] rounded-2xl w-full max-w-xl max-h-[90vh] overflow-y-auto p-6 space-y-5">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="payment-voucher-title"
+            className="bg-[var(--bg-card)] border border-[var(--gs-border)] rounded-2xl w-full max-w-xl max-h-[90vh] overflow-y-auto p-6 space-y-5"
+          >
             <div className="flex items-center justify-between pb-3 border-b border-[var(--gs-border)]">
               <div className="flex items-center gap-2">
                 <div
@@ -823,7 +848,7 @@ export function PaymentsClient({
                     <ArrowUpRight className="w-4 h-4" />
                   )}
                 </div>
-                <h3 className="font-bold text-base text-[var(--brown)]">
+                <h3 id="payment-voucher-title" className="font-bold text-base text-[var(--brown)]">
                   {voucherKind === VOUCHER_KIND.SHOP_EXPENSE
                     ? "Shop Expense Voucher"
                     : voucherKind === VOUCHER_KIND.CAPITAL_IN
@@ -836,6 +861,8 @@ export function PaymentsClient({
                 </h3>
               </div>
               <button
+                type="button"
+                disabled={isPending}
                 onClick={() => setShowCreateModal(false)}
                 className="text-[var(--brown-light)] hover:text-[var(--brown)]"
               >
@@ -969,6 +996,12 @@ export function PaymentsClient({
                     {partyPosition
                       ? `Outstanding ${formatCurrency(partyPosition.net)} (${partyPosition.label}). This is one rupee figure. Cash and bank are not separated.`
                       : "Loading the existing party outstanding..."}
+                    {partyPosition && Number(partyPosition.storeCredit || 0) > 0
+                      ? ` · Store credit: ${formatCurrency(partyPosition.storeCredit!)}`
+                      : ""}
+                    {partyPosition && Number(partyPosition.vendorCredit || 0) > 0
+                      ? ` · Vendor credit: ${formatCurrency(partyPosition.vendorCredit!)}`
+                      : ""}
                   </p>
                 )}
               </div>
@@ -1115,6 +1148,11 @@ export function PaymentsClient({
                       {cashDiff > 0 ? "short" : "excess"} of payment amount.
                     </div>
                   )}
+                  {calculatedCashTotal === 0 && (
+                    <p className="text-[10px] text-[var(--brown-light)]">
+                      Optional. When entered, the cash count must match the voucher amount.
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -1168,9 +1206,15 @@ export function PaymentsClient({
               </div>
 
               {/* Submit Buttons */}
+              {createError && (
+                <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                  {createError}
+                </p>
+              )}
               <div className="flex items-center justify-end gap-3 border-t border-[var(--gs-border)] pt-3">
                 <button
                   type="button"
+                  disabled={isPending}
                   onClick={() => setShowCreateModal(false)}
                   className="rounded-xl border border-[var(--gs-border)] bg-[var(--cream)] px-4 py-2 font-semibold text-[var(--brown)] hover:bg-[var(--cream-dark)]"
                 >
@@ -1190,7 +1234,7 @@ export function PaymentsClient({
                   ) : (
                     <CheckCircle2 className="h-4 w-4" />
                   )}
-                  <span>Post Payment</span>
+                  <span>{voucherKind === VOUCHER_KIND.SHOP_EXPENSE ? "Post Expense" : "Post Payment"}</span>
                 </button>
               </div>
             </form>

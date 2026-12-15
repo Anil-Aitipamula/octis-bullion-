@@ -10,8 +10,8 @@
 | UI Library | React 19 |
 | Language | TypeScript 5 |
 | Styling | Tailwind CSS v4 |
-| Database ORM | Prisma 7 |
-| Database | PostgreSQL |
+| Database ORM | Sequelize ORM |
+| Database | MySQL (MariaDB) / PostgreSQL |
 | Authentication | Better Auth |
 | Validation | Zod |
 | Testing | Vitest |
@@ -23,13 +23,13 @@
 ### 1. Prerequisites
 
 - Node.js 18+
-- PostgreSQL (local or remote)
+- MySQL / MariaDB (local) or PostgreSQL
 
 ### 2. Environment Setup
 
 ```bash
 cp .env.example .env.local
-# Edit .env.local with your DATABASE_URL, DIRECT_URL, BETTER_AUTH_SECRET
+# Edit .env.local with your DATABASE_URL (or MYSQL_* vars), BETTER_AUTH_SECRET, BETTER_AUTH_URL
 ```
 
 ### 3. Install Dependencies
@@ -41,8 +41,7 @@ npm install
 ### 4. Database Setup
 
 ```bash
-npm run db:push    # Push schema to database
-npm run db:seed    # Seed initial data (metals, purities, admin user)
+npm run db:sync    # Sync schema and seed initial data (metals, purities, admin/staff users)
 ```
 
 ### 5. Run Dev Server (frontend + backend together)
@@ -76,12 +75,15 @@ Staff:  staff@vibhavagold.com  /  VibhavaGold@Staff1
 |--------|-------------|
 | `npm run dev` | Start app (frontend + backend) on port 3001 |
 | `npm run build` | Production build |
-| `npm run test` | Run unit tests |
+| `npm run test` | Run full Vitest suite (requires `bullion_test_db`) |
+| `npm run test:pure` | Run CI-safe pure unit tests (no DB) |
 | `npm run typecheck` | TypeScript type check |
 | `npm run lint` | ESLint |
-| `npm run db:push` | Push Prisma schema |
+| `npm run ci` | Run lint, typecheck, pure tests, and production build |
+| `npm run db:sync` | Sync schema and seed database |
 | `npm run db:seed` | Seed database |
-| `npm run db:studio` | Prisma Studio |
+| `npm run db:schema:postgres` | Export PostgreSQL schema |
+| `npm run db:migrate:dry-run` | Dry-run MySQL-to-Postgres migration check |
 
 ## Domain Modules
 
@@ -103,7 +105,7 @@ Staff:  staff@vibhavagold.com  /  VibhavaGold@Staff1
 
 Bullion has **zero runtime dependency** on Pawnify:
 - Separate `package.json` and `node_modules`
-- Separate Prisma schema (`bullion_db` database)
+- Separate Sequelize models and database (`bullion_db`)
 - Separate Better Auth instance
 - Separate `BETTER_AUTH_SECRET`
 - No `../Pawnify/...` imports anywhere

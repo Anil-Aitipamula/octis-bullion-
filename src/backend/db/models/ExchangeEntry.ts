@@ -34,6 +34,9 @@ export interface ExchangeEntryAttributes {
   /** Settlement money mode for purchaseReceipt / sellReceipt legs. */
   paymentMode?: "CASH" | "BANK_TRANSFER" | "OTHER" | "UPI" | "RTGS_NEFT" | null;
   bankAccountId?: string | null;
+  creditUsed?: number | string | null;
+  excessCredit?: number | string | null;
+  pendingInvoice: boolean;
   status: "DRAFT" | "POSTED" | "CANCELLED";
   cancelReason?: string | null;
   cancelledAt?: Date | null;
@@ -68,6 +71,9 @@ export type ExchangeEntryCreationAttributes = Optional<
   | "gstAmount"
   | "paymentMode"
   | "bankAccountId"
+  | "creditUsed"
+  | "excessCredit"
+  | "pendingInvoice"
   | "cancelReason"
   | "cancelledAt"
   | "createdAt"
@@ -104,6 +110,9 @@ export class ExchangeEntry
   declare gstAmount: number | string | null;
   declare paymentMode: "CASH" | "BANK_TRANSFER" | "OTHER" | "UPI" | "RTGS_NEFT" | null;
   declare bankAccountId: string | null;
+  declare creditUsed: number | string;
+  declare excessCredit: number | string;
+  declare pendingInvoice: boolean;
   declare status: "DRAFT" | "POSTED" | "CANCELLED";
   declare cancelReason: string | null;
   declare cancelledAt: Date | null;
@@ -148,6 +157,9 @@ ExchangeEntry.init(
       defaultValue: "CASH",
     },
     bankAccountId: { type: DataTypes.STRING(191), allowNull: true },
+    creditUsed: { type: DataTypes.DECIMAL(16, 2), allowNull: false, defaultValue: 0 },
+    excessCredit: { type: DataTypes.DECIMAL(16, 2), allowNull: false, defaultValue: 0 },
+    pendingInvoice: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     status: { type: DataTypes.ENUM("DRAFT", "POSTED", "CANCELLED"), allowNull: false },
     cancelReason: { type: DataTypes.TEXT, allowNull: true },
     cancelledAt: { type: DataTypes.DATE, allowNull: true },

@@ -37,7 +37,10 @@ import {
 import type { MovementType } from "@/backend/db/types";
 import { getAllStockPositions, getDetailedStockPositions } from "./stock-service";
 import { ensureSaleItemSchema } from "@/backend/db/ensure-sale-item";
+import { ensureSaleSchema } from "@/backend/db/ensure-sale";
+import { ensurePurchaseSchema } from "@/backend/db/ensure-purchase";
 import { ensureExchangeSchema } from "@/backend/db/ensure-exchange";
+import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
 import { metalLinesFromSale } from "./sale-service";
 
 // ---------------------------------------------------------------------------
@@ -134,6 +137,7 @@ export interface PurchaseRegisterResult {
 export async function getPurchaseRegisterReport(
   filters: BaseReportFilters = {}
 ): Promise<PurchaseRegisterResult> {
+  await Promise.all([ensurePurchaseSchema(), ensurePartyCreditSchema()]);
   const dateRange = parseDateRange(filters.dateFrom, filters.dateTo);
 
   const where: any = {};
@@ -282,6 +286,7 @@ export interface SalesRegisterResult {
 export async function getSalesRegisterReport(
   filters: BaseReportFilters = {}
 ): Promise<SalesRegisterResult> {
+  await Promise.all([ensureSaleSchema(), ensureSaleItemSchema(), ensurePartyCreditSchema()]);
   const dateRange = parseDateRange(filters.dateFrom, filters.dateTo);
 
   const where: any = {};
@@ -533,6 +538,7 @@ export interface SupplierWisePurchaseResult {
 export async function getSupplierWisePurchaseReport(
   filters: BaseReportFilters = {}
 ): Promise<SupplierWisePurchaseResult> {
+  await Promise.all([ensurePurchaseSchema(), ensurePartyCreditSchema()]);
   const dateRange = parseDateRange(filters.dateFrom, filters.dateTo);
 
   const where: any = {
@@ -674,6 +680,7 @@ export interface BuyerWiseSalesResult {
 export async function getBuyerWiseSalesReport(
   filters: BaseReportFilters = {}
 ): Promise<BuyerWiseSalesResult> {
+  await Promise.all([ensureSaleSchema(), ensureSaleItemSchema(), ensurePartyCreditSchema()]);
   const dateRange = parseDateRange(filters.dateFrom, filters.dateTo);
 
   const where: any = {

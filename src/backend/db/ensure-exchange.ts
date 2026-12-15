@@ -1,6 +1,5 @@
 import { sequelize } from "./sequelize";
-
-let exchangeSchemaReady: Promise<void> | null = null;
+import { execAddColumnSafe, runEnsureSchemaOnce } from "./ensure-schema-lock";
 
 const MOVEMENT_ENUM = `
   'OPENING','PURCHASE','PURCHASE_CANCEL','SALE','SALE_CANCEL',
@@ -36,24 +35,16 @@ async function ensureExchangeEntryColumns() {
     { name: "bankAccountId", mysql: "VARCHAR(191) NULL", postgres: "varchar(191)" },
     { name: "gstPct", mysql: "DECIMAL(5,2) NULL", postgres: "numeric(5,2)" },
     { name: "gstAmount", mysql: "DECIMAL(16,2) NULL", postgres: "numeric(16,2)" },
+    { name: "pendingInvoice", mysql: "TINYINT(1) NOT NULL DEFAULT 0", postgres: "boolean NOT NULL DEFAULT false" },
   ];
 
   for (const column of columns) {
     if (await columnExists("exchange_entry", column.name)) continue;
-    try {
-      if (postgres) {
-        await sequelize.query(
-          `ALTER TABLE exchange_entry ADD COLUMN "${column.name}" ${column.postgres}`,
-        );
-      } else {
-        await sequelize.query(
-          `ALTER TABLE exchange_entry ADD COLUMN ${column.name} ${column.mysql}`,
-        );
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "";
-      if (!/duplicate column|already exists/i.test(message)) throw error;
-    }
+    await execAddColumnSafe(
+      postgres
+        ? `ALTER TABLE exchange_entry ADD COLUMN "${column.name}" ${column.postgres}`
+        : `ALTER TABLE exchange_entry ADD COLUMN ${column.name} ${column.mysql}`,
+    );
   }
 }
 
@@ -72,138 +63,123 @@ async function ensureExchangeItemColumns() {
 
   for (const column of columns) {
     if (await columnExists("exchange_item", column.name)) continue;
-    try {
-      if (postgres) {
-        await sequelize.query(
-          `ALTER TABLE exchange_item ADD COLUMN "${column.name}" ${column.postgres}`,
-        );
-      } else {
-        await sequelize.query(
-          `ALTER TABLE exchange_item ADD COLUMN ${column.name} ${column.mysql}`,
-        );
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "";
-      if (!/duplicate column|already exists/i.test(message)) throw error;
-    }
+    await execAddColumnSafe(
+      postgres
+        ? `ALTER TABLE exchange_item ADD COLUMN "${column.name}" ${column.postgres}`
+        : `ALTER TABLE exchange_item ADD COLUMN ${column.name} ${column.mysql}`,
+    );
   }
 }
 
 /** Creates the exchange tables and the stock columns they post into. Existing purchase and sale rows are not changed. */
 export function ensureExchangeSchema() {
-  if (!exchangeSchemaReady) {
-    exchangeSchemaReady = (async () => {
-      const postgres = sequelize.getDialect() === "postgres";
+  return runEnsureSchemaOnce("exchange", async () => {
+    const postgres = sequelize.getDialect() === "postgres";
 
-      if (postgres) {
-        // Hosted Postgres may lag migrations; add missing columns at request time.
-        await ensureExchangeEntryColumns();
-        await ensureExchangeItemColumns();
-        return;
-      }
-
-      await sequelize.query(`
-        CREATE TABLE IF NOT EXISTS exchange_entry (
-          id VARCHAR(191) NOT NULL,
-          voucherNumber VARCHAR(100) NOT NULL,
-          date DATETIME NOT NULL,
-          metalId VARCHAR(191) NOT NULL,
-          purityId VARCHAR(191) NULL,
-          counterpartyId VARCHAR(191) NULL,
-          partyName VARCHAR(191) NOT NULL,
-          contactNumber VARCHAR(50) NULL,
-          ledgerAction VARCHAR(191) NULL,
-          mode ENUM('EXCHANGE','PURCHASE','SELL') NOT NULL,
-          makingType VARCHAR(100) NULL,
-          makingAmount DECIMAL(16,2) NULL,
-          grossWeight DECIMAL(14,4) NOT NULL,
-          fineWeight DECIMAL(14,4) NULL,
-          purchaseRate DECIMAL(12,4) NULL,
-          purchaseDiscount DECIMAL(16,2) NULL,
-          purchaseReceipt DECIMAL(16,2) NULL,
-          sellRate DECIMAL(12,4) NULL,
-          sellDiscount DECIMAL(16,2) NULL,
-          sellCharges DECIMAL(16,2) NULL,
-          sellReceipt DECIMAL(16,2) NULL,
-          status ENUM('DRAFT','POSTED','CANCELLED') NOT NULL,
-          cancelReason TEXT NULL,
-          cancelledAt DATETIME NULL,
-          createdById VARCHAR(191) NOT NULL,
-          createdAt DATETIME NOT NULL,
-          updatedAt DATETIME NOT NULL,
-          PRIMARY KEY (id),
-          UNIQUE KEY exchange_entry_voucher (voucherNumber),
-          KEY exchange_entry_metal (metalId),
-          KEY exchange_entry_party (counterpartyId),
-          KEY exchange_entry_status (status)
-        )
-      `);
-      await sequelize.query(`
-        CREATE TABLE IF NOT EXISTS exchange_item (
-          id VARCHAR(191) NOT NULL,
-          exchangeId VARCHAR(191) NOT NULL,
-          lineNumber INT NOT NULL,
-          itemCode VARCHAR(100) NULL,
-          itemName VARCHAR(191) NULL,
-          metalId VARCHAR(191) NULL,
-          purityId VARCHAR(191) NULL,
-          grossWeight DECIMAL(14,4) NOT NULL,
-          touch DECIMAL(12,4) NULL,
-          point DECIMAL(12,4) NULL,
-          actualTouch DECIMAL(12,4) NULL,
-          fineWeight DECIMAL(14,4) NULL,
-          applicableRate DECIMAL(12,4) NULL,
-          metalValue DECIMAL(16,2) NULL,
-          createdAt DATETIME NOT NULL,
-          updatedAt DATETIME NOT NULL,
-          PRIMARY KEY (id),
-          UNIQUE KEY exchange_item_line (exchangeId, lineNumber),
-          CONSTRAINT exchange_item_entry_fk FOREIGN KEY (exchangeId) REFERENCES exchange_entry (id) ON DELETE CASCADE
-        )
-      `);
-
-      await ensureExchangeItemColumns();
+    if (postgres) {
+      // Hosted Postgres may lag migrations; add missing columns at request time.
       await ensureExchangeEntryColumns();
+      await ensureExchangeItemColumns();
+      return;
+    }
 
-      // Allow OTHER (cash+bank split) on older ENUM columns.
-      {
-        const [rows] = await sequelize.query(
-          `SELECT COLUMN_TYPE AS columnType FROM information_schema.COLUMNS
-           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'exchange_entry' AND COLUMN_NAME = 'paymentMode'`,
-        );
-        const columnType = String((rows as { columnType: string }[])[0]?.columnType || "");
-        if (columnType.startsWith("enum(") && !columnType.includes("OTHER")) {
-          await sequelize.query(
-            `ALTER TABLE exchange_entry MODIFY paymentMode VARCHAR(32) NULL DEFAULT 'CASH'`,
-          );
-        }
-      }
+    await sequelize.query(`
+      CREATE TABLE IF NOT EXISTS exchange_entry (
+        id VARCHAR(191) NOT NULL,
+        voucherNumber VARCHAR(100) NOT NULL,
+        date DATETIME NOT NULL,
+        metalId VARCHAR(191) NOT NULL,
+        purityId VARCHAR(191) NULL,
+        counterpartyId VARCHAR(191) NULL,
+        partyName VARCHAR(191) NOT NULL,
+        contactNumber VARCHAR(50) NULL,
+        ledgerAction VARCHAR(191) NULL,
+        mode ENUM('EXCHANGE','PURCHASE','SELL') NOT NULL,
+        makingType VARCHAR(100) NULL,
+        makingAmount DECIMAL(16,2) NULL,
+        grossWeight DECIMAL(14,4) NOT NULL,
+        fineWeight DECIMAL(14,4) NULL,
+        purchaseRate DECIMAL(12,4) NULL,
+        purchaseDiscount DECIMAL(16,2) NULL,
+        purchaseReceipt DECIMAL(16,2) NULL,
+        sellRate DECIMAL(12,4) NULL,
+        sellDiscount DECIMAL(16,2) NULL,
+        sellCharges DECIMAL(16,2) NULL,
+        sellReceipt DECIMAL(16,2) NULL,
+        status ENUM('DRAFT','POSTED','CANCELLED') NOT NULL,
+        cancelReason TEXT NULL,
+        cancelledAt DATETIME NULL,
+        createdById VARCHAR(191) NOT NULL,
+        createdAt DATETIME NOT NULL,
+        updatedAt DATETIME NOT NULL,
+        PRIMARY KEY (id),
+        UNIQUE KEY exchange_entry_voucher (voucherNumber),
+        KEY exchange_entry_metal (metalId),
+        KEY exchange_entry_party (counterpartyId),
+        KEY exchange_entry_status (status)
+      )
+    `);
+    await sequelize.query(`
+      CREATE TABLE IF NOT EXISTS exchange_item (
+        id VARCHAR(191) NOT NULL,
+        exchangeId VARCHAR(191) NOT NULL,
+        lineNumber INT NOT NULL,
+        itemCode VARCHAR(100) NULL,
+        itemName VARCHAR(191) NULL,
+        metalId VARCHAR(191) NULL,
+        purityId VARCHAR(191) NULL,
+        grossWeight DECIMAL(14,4) NOT NULL,
+        touch DECIMAL(12,4) NULL,
+        point DECIMAL(12,4) NULL,
+        actualTouch DECIMAL(12,4) NULL,
+        fineWeight DECIMAL(14,4) NULL,
+        applicableRate DECIMAL(12,4) NULL,
+        metalValue DECIMAL(16,2) NULL,
+        createdAt DATETIME NOT NULL,
+        updatedAt DATETIME NOT NULL,
+        PRIMARY KEY (id),
+        UNIQUE KEY exchange_item_line (exchangeId, lineNumber),
+        CONSTRAINT exchange_item_entry_fk FOREIGN KEY (exchangeId) REFERENCES exchange_entry (id) ON DELETE CASCADE
+      )
+    `);
 
-      const [typeRows] = await sequelize.query(
-        `SELECT COLUMN_TYPE AS columnType
-         FROM information_schema.COLUMNS
-         WHERE TABLE_SCHEMA = DATABASE()
-           AND TABLE_NAME = 'stock_movement'
-           AND COLUMN_NAME = 'movementType'`,
+    await ensureExchangeItemColumns();
+    await ensureExchangeEntryColumns();
+
+    // Allow OTHER (cash+bank split) on older ENUM columns.
+    {
+      const [rows] = await sequelize.query(
+        `SELECT COLUMN_TYPE AS columnType FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'exchange_entry' AND COLUMN_NAME = 'paymentMode'`,
       );
-      const columnType = String((typeRows as { columnType: string }[])[0]?.columnType || "");
-      if (!columnType.includes("EXCHANGE_RECEIPT")) {
+      const columnType = String((rows as { columnType: string }[])[0]?.columnType || "");
+      if (columnType.startsWith("enum(") && !columnType.includes("OTHER")) {
         await sequelize.query(
-          `ALTER TABLE stock_movement MODIFY movementType ENUM(${MOVEMENT_ENUM}) NOT NULL`,
+          `ALTER TABLE exchange_entry MODIFY paymentMode VARCHAR(32) NULL DEFAULT 'CASH'`,
         );
       }
+    }
 
-      if (!(await columnExists("stock_movement", "exchangeId"))) {
-        await sequelize.query(
-          `ALTER TABLE stock_movement
-             ADD COLUMN exchangeId VARCHAR(191) NULL,
-             ADD KEY stock_movement_exchange (exchangeId)`,
-        );
-      }
-    })().catch((error) => {
-      exchangeSchemaReady = null;
-      throw error;
-    });
-  }
-  return exchangeSchemaReady;
+    const [typeRows] = await sequelize.query(
+      `SELECT COLUMN_TYPE AS columnType
+       FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE()
+         AND TABLE_NAME = 'stock_movement'
+         AND COLUMN_NAME = 'movementType'`,
+    );
+    const columnType = String((typeRows as { columnType: string }[])[0]?.columnType || "");
+    if (!columnType.includes("EXCHANGE_RECEIPT")) {
+      await sequelize.query(
+        `ALTER TABLE stock_movement MODIFY movementType ENUM(${MOVEMENT_ENUM}) NOT NULL`,
+      );
+    }
+
+    if (!(await columnExists("stock_movement", "exchangeId"))) {
+      await execAddColumnSafe(
+        `ALTER TABLE stock_movement
+           ADD COLUMN exchangeId VARCHAR(191) NULL,
+           ADD KEY stock_movement_exchange (exchangeId)`,
+      );
+    }
+  });
 }

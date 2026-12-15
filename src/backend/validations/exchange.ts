@@ -64,6 +64,7 @@ export const SaveExchangeSchema = z.object({
   sellReceipt: optionalDecimal("Sell receipt"),
   gstPct: optionalDecimal("GST %"),
   gstAmount: optionalDecimal("GST amount"),
+  pendingInvoice: z.boolean().optional(),
   paymentMode: z
     .enum(["CASH", "BANK_TRANSFER", "OTHER", "UPI", "RTGS_NEFT"])
     .optional()
@@ -71,6 +72,8 @@ export const SaveExchangeSchema = z.object({
   bankAccountId: z.string().optional().nullable(),
   cashAmount: optionalDecimal("Cash amount"),
   bankAmount: optionalDecimal("Bank amount"),
+  creditUsed: optionalDecimal("Credit amount"),
+  creditBook: z.enum(["CUSTOMER", "VENDOR"]).optional(),
   items: z.array(ExchangeItemSchema).min(1, "Add at least one item"),
 }).superRefine((data, ctx) => {
   const paid = Number(data.purchaseReceipt || 0);
@@ -101,14 +104,21 @@ export const ExchangeCashBankSchema = z.object({
   exchangeId: z.string().min(1),
   cashAmount: optionalDecimal("Cash amount"),
   bankAmount: optionalDecimal("Bank amount"),
+  creditUsed: optionalDecimal("Credit amount"),
+  creditBook: z.enum(["CUSTOMER", "VENDOR"]).optional(),
   bankAccountId: z.string().optional().nullable(),
 }).superRefine((data, ctx) => {
   const cash = Number(data.cashAmount || 0);
   const bank = Number(data.bankAmount || 0);
-  if ((!Number.isFinite(cash) || cash <= 0) && (!Number.isFinite(bank) || bank <= 0)) {
+  const credit = Number(data.creditUsed || 0);
+  if (
+    (!Number.isFinite(cash) || cash <= 0) &&
+    (!Number.isFinite(bank) || bank <= 0) &&
+    (!Number.isFinite(credit) || credit <= 0)
+  ) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: "Enter a cash or bank amount.",
+      message: "Enter a cash, bank, or credit amount.",
       path: ["cashAmount"],
     });
   }
@@ -122,3 +132,8 @@ export const ExchangeCashBankSchema = z.object({
 });
 
 export type SaveExchangeInput = z.infer<typeof SaveExchangeSchema>;
+
+export const ExchangeBillStatusSchema = z.object({
+  id: z.string().min(1),
+  pendingInvoice: z.boolean(),
+});

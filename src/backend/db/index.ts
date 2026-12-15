@@ -33,6 +33,7 @@ import { StockClosing } from "./models/StockClosing";
 import { OperationalRecord } from "./models/OperationalRecord";
 import { BankAccount } from "./models/BankAccount";
 import { BankLedger } from "./models/BankLedger";
+import { PartyCreditEntry } from "./models/PartyCreditEntry";
 
 export * from "./types";
 
@@ -222,6 +223,11 @@ export function initAssociations() {
   PartySettlement.belongsTo(StockMovement, { foreignKey: "linkedStockMovementId", as: "stockMovement" });
   PartySettlement.belongsTo(User, { foreignKey: "createdById", as: "createdBy" });
 
+  // PartyCreditEntry relations
+  Counterparty.hasMany(PartyCreditEntry, { foreignKey: "counterpartyId", as: "creditEntries" });
+  PartyCreditEntry.belongsTo(Counterparty, { foreignKey: "counterpartyId", as: "counterparty" });
+  PartyCreditEntry.belongsTo(User, { foreignKey: "createdById", as: "createdBy" });
+
   associationsInitialized = true;
 }
 
@@ -277,6 +283,7 @@ export {
   OperationalRecord,
   BankAccount,
   BankLedger,
+  PartyCreditEntry,
 };
 
 export default sequelize;

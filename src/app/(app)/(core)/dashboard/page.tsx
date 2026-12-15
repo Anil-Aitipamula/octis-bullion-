@@ -5,6 +5,7 @@ import { requireUser } from "@/backend/auth/session";
 import { Counterparty } from "@/backend/db";
 import { ensurePurchaseSchema } from "@/backend/db/ensure-purchase";
 import { ensurePaymentSchema } from "@/backend/db/ensure-payment";
+import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
 import { getDashboardSnapshot } from "@/backend/services/dashboard-service";
 import { serializeForClient } from "@/shared/utils/serialize";
 import { DashboardView } from "./dashboard-view";
@@ -17,7 +18,7 @@ interface PageProps {
 
 export default async function DashboardPage(props: PageProps) {
   await requireUser();
-  await Promise.all([ensurePurchaseSchema(), ensurePaymentSchema()]);
+  await Promise.all([ensurePurchaseSchema(), ensurePaymentSchema(), ensurePartyCreditSchema()]);
   const searchParams = await props.searchParams;
   const [snapshot, parties] = await Promise.all([
     getDashboardSnapshot({

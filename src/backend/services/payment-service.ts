@@ -11,6 +11,7 @@ import {
   User,
   BankAccount,
   BankLedger,
+  ExchangeEntry,
 } from "../db";
 import { modeRequiresBankAccount } from "./bank-account-service";
 import type { CashDenominationBreakdown } from "../db/models/Payment";
@@ -23,6 +24,13 @@ import {
   type VoucherKind,
 } from "@/shared/domain/shop-expense";
 import { ensurePaymentSchema } from "@/backend/db/ensure-payment";
+import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
+import {
+  addOverpaymentCreditInTransaction,
+  deductPartyCreditOnPayoutInTransaction,
+  reverseCreditForWhereInTransaction,
+  type PartyCreditBook,
+} from "./party-credit-service";
 
 export interface CreatePaymentInput {
   type: "PAYMENT_MADE" | "PAYMENT_RECEIVED";
@@ -40,6 +48,8 @@ export interface CreatePaymentInput {
   voucherKind?: VoucherKind | string | null;
   expenseCategory?: string | null;
   expenseSubcategory?: string | null;
+  /** Internal: caller (sale/purchase/exchange) manages invoice excess credit directly. */
+  skipCreditTracking?: boolean;
 }
 
 export interface PaymentFilterInput {
@@ -70,6 +80,8 @@ export interface PartyOutstandingSummary {
   supplierPayableOutstanding: Decimal; // Shop owes supplier
   customerReceivableOutstanding: Decimal; // Customer owes shop
   netOutstanding: Decimal; // Positive = Customer owes shop; Negative = Shop owes party
+  storeCreditBalance: Decimal; // Customer store credit (available to apply on future sales)
+  vendorCreditBalance: Decimal; // Vendor credit / advance (available to apply on future purchases)
   recentTransactions: Array<{
     id: string;
     date: Date;
@@ -153,7 +165,15 @@ export async function createPayment(input: CreatePaymentInput): Promise<Payment>
   throw lastError;
 }
 
+async function ensurePaymentPostingSchema(input: CreatePaymentInput) {
+  await ensurePaymentSchema();
+  if (input.voucherKind !== VOUCHER_KIND.SHOP_EXPENSE || input.linkedPurchaseId || input.linkedSaleId) {
+    await ensurePartyCreditSchema();
+  }
+}
+
 async function insertPayment(input: CreatePaymentInput, amountDec: Decimal): Promise<Payment> {
+  await ensurePaymentPostingSchema(input);
   return runTransaction(async (t) => createPaymentInTransaction(t, input, amountDec));
 }
 
@@ -166,7 +186,7 @@ export async function createPaymentInTransaction(
   input: CreatePaymentInput,
   amountDec = new Decimal(input.amount),
 ): Promise<Payment> {
-  await ensurePaymentSchema();
+  await ensurePaymentPostingSchema(input);
   if (amountDec.lessThanOrEqualTo(0)) {
     throw new Error("Payment amount must be greater than zero");
   }
@@ -228,20 +248,64 @@ export async function createPaymentInTransaction(
     if (!bankAccount) throw new Error("Selected bank account is unavailable.");
   }
 
+  let linkedSale: Sale | null = null;
+  let linkedPurchase: Purchase | null = null;
+  let priorLinkedPaid = new Decimal(0);
+  let priorCustomerOpen = new Decimal(0);
+  let priorVendorOpen = new Decimal(0);
+
   if (input.linkedPurchaseId) {
-    const purchase = await Purchase.findByPk(input.linkedPurchaseId, {
-      attributes: ["id"],
+    linkedPurchase = await Purchase.findByPk(input.linkedPurchaseId, {
+      attributes: ["id", "invoiceNumber", "status", "totalAmount", "creditUsed", "excessCredit"],
       transaction: t,
+      lock: t.LOCK.UPDATE,
     });
-    if (!purchase) throw new Error("Linked purchase invoice not found");
+    if (!linkedPurchase) throw new Error("Linked purchase invoice not found");
+    if (linkedPurchase.status === "CANCELLED") throw new Error("Cannot post a payment against a cancelled purchase.");
+    if (!input.skipCreditTracking) {
+      priorLinkedPaid = await sumLinkedPayments({ purchaseId: linkedPurchase.id }, t);
+    }
   }
 
   if (input.linkedSaleId) {
-    const sale = await Sale.findByPk(input.linkedSaleId, {
-      attributes: ["id"],
+    linkedSale = await Sale.findByPk(input.linkedSaleId, {
+      attributes: ["id", "invoiceNumber", "status", "totalAmount", "creditUsed", "excessCredit"],
       transaction: t,
+      lock: t.LOCK.UPDATE,
     });
-    if (!sale) throw new Error("Linked sale invoice not found");
+    if (!linkedSale) throw new Error("Linked sale invoice not found");
+    if (linkedSale.status === "CANCELLED") throw new Error("Cannot post a receipt against a cancelled sale.");
+    if (!input.skipCreditTracking) {
+      priorLinkedPaid = await sumLinkedPayments({ saleId: linkedSale.id }, t);
+    }
+  }
+
+  if (
+    !input.skipCreditTracking &&
+    voucherKind === VOUCHER_KIND.PARTY &&
+    counterparty &&
+    !input.linkedSaleId &&
+    !input.linkedPurchaseId &&
+    !input.referenceNumber?.startsWith("EX-")
+  ) {
+    const [salesSum, purchasesSum, receivedSum, madeSum] = await Promise.all([
+      Sale.sum("totalAmount", { where: { counterpartyId: counterparty.id, status: "POSTED" }, transaction: t }),
+      Purchase.sum("totalAmount", { where: { counterpartyId: counterparty.id, status: "POSTED" }, transaction: t }),
+      Payment.sum("amount", { where: { counterpartyId: counterparty.id, type: "PAYMENT_RECEIVED", status: "POSTED" }, transaction: t }),
+      Payment.sum("amount", { where: { counterpartyId: counterparty.id, type: "PAYMENT_MADE", status: "POSTED" }, transaction: t }),
+    ]);
+    priorCustomerOpen = Decimal.max(
+      0,
+      new Decimal(salesSum || 0)
+        .plus(counterparty.openingDebit || 0)
+        .minus(receivedSum || 0),
+    );
+    priorVendorOpen = Decimal.max(
+      0,
+      new Decimal(purchasesSum || 0)
+        .plus(counterparty.openingCredit || 0)
+        .minus(madeSum || 0),
+    );
   }
 
   const paymentNumber = await generatePaymentNumber(input.type, input.date, t, voucherKind);
@@ -287,6 +351,142 @@ export async function createPaymentInTransaction(
       },
       { transaction: t },
     );
+  }
+
+  if (!input.skipCreditTracking && voucherKind === VOUCHER_KIND.PARTY && counterparty) {
+    if (input.type === "PAYMENT_RECEIVED" && linkedSale) {
+      const priorApplied = Decimal.max(0, priorLinkedPaid.minus(linkedSale.excessCredit || 0)).plus(
+        linkedSale.creditUsed || 0,
+      );
+      const remainingDue = Decimal.max(0, new Decimal(linkedSale.totalAmount || 0).minus(priorApplied));
+      const excess = amountDec.minus(remainingDue).toDecimalPlaces(2);
+      if (excess.gt(0.009)) {
+        linkedSale.excessCredit = new Decimal(linkedSale.excessCredit || 0).plus(excess).toFixed(2);
+        await linkedSale.save({ transaction: t });
+        await addOverpaymentCreditInTransaction(t, {
+          counterpartyId: counterparty.id,
+          creditBook: "CUSTOMER",
+          amount: excess,
+          actorId: input.createdById,
+          saleId: linkedSale.id,
+          paymentId: payment.id,
+          reference: linkedSale.invoiceNumber,
+          description: `Overpayment credit — ${linkedSale.invoiceNumber}`,
+        });
+      }
+    } else if (input.type === "PAYMENT_MADE" && linkedPurchase) {
+      const priorApplied = Decimal.max(0, priorLinkedPaid.minus(linkedPurchase.excessCredit || 0)).plus(
+        linkedPurchase.creditUsed || 0,
+      );
+      const remainingDue = Decimal.max(0, new Decimal(linkedPurchase.totalAmount || 0).minus(priorApplied));
+      const excess = amountDec.minus(remainingDue).toDecimalPlaces(2);
+      if (excess.gt(0.009)) {
+        linkedPurchase.excessCredit = new Decimal(linkedPurchase.excessCredit || 0).plus(excess).toFixed(2);
+        await linkedPurchase.save({ transaction: t });
+        await addOverpaymentCreditInTransaction(t, {
+          counterpartyId: counterparty.id,
+          creditBook: "VENDOR",
+          amount: excess,
+          actorId: input.createdById,
+          purchaseId: linkedPurchase.id,
+          paymentId: payment.id,
+          reference: linkedPurchase.invoiceNumber,
+          description: `Overpayment vendor credit — ${linkedPurchase.invoiceNumber}`,
+        });
+      }
+    } else if (!input.linkedSaleId && !input.linkedPurchaseId && !input.referenceNumber?.startsWith("EX-")) {
+      if (input.type === "PAYMENT_RECEIVED") {
+        const vendorCreditAvail = new Decimal(counterparty.vendorCreditBalance || 0);
+        if (
+          vendorCreditAvail.gt(0) &&
+          priorCustomerOpen.lte(0.009) &&
+          (counterparty.type === "SUPPLIER" || priorVendorOpen.lte(0.009))
+        ) {
+          const refundAmt = Decimal.min(amountDec, vendorCreditAvail).toDecimalPlaces(2);
+          if (refundAmt.gt(0.009)) {
+            await deductPartyCreditOnPayoutInTransaction(t, {
+              counterpartyId: counterparty.id,
+              creditBook: "VENDOR",
+              amount: refundAmt,
+              actorId: input.createdById,
+              paymentId: payment.id,
+              reference: payment.paymentNumber,
+              description: `Vendor credit refund received — ${payment.paymentNumber}`,
+            });
+          }
+          const remainder = amountDec.minus(refundAmt).toDecimalPlaces(2);
+          if (remainder.gt(0.009) && counterparty.type !== "SUPPLIER") {
+            await addOverpaymentCreditInTransaction(t, {
+              counterpartyId: counterparty.id,
+              creditBook: "CUSTOMER",
+              amount: remainder,
+              actorId: input.createdById,
+              paymentId: payment.id,
+              reference: payment.paymentNumber,
+              description: `Advance store credit — ${payment.paymentNumber}`,
+            });
+          }
+        } else {
+          const excess = Decimal.max(0, amountDec.minus(priorCustomerOpen)).toDecimalPlaces(2);
+          if (excess.gt(0.009)) {
+            await addOverpaymentCreditInTransaction(t, {
+              counterpartyId: counterparty.id,
+              creditBook: "CUSTOMER",
+              amount: excess,
+              actorId: input.createdById,
+              paymentId: payment.id,
+              reference: payment.paymentNumber,
+              description: `Overpayment / advance store credit — ${payment.paymentNumber}`,
+            });
+          }
+        }
+      } else if (input.type === "PAYMENT_MADE") {
+        const storeCreditAvail = new Decimal(counterparty.storeCreditBalance || 0);
+        if (
+          storeCreditAvail.gt(0) &&
+          priorVendorOpen.lte(0.009) &&
+          (counterparty.type === "CUSTOMER" || priorCustomerOpen.lte(0.009))
+        ) {
+          const payoutAmt = Decimal.min(amountDec, storeCreditAvail).toDecimalPlaces(2);
+          if (payoutAmt.gt(0.009)) {
+            await deductPartyCreditOnPayoutInTransaction(t, {
+              counterpartyId: counterparty.id,
+              creditBook: "CUSTOMER",
+              amount: payoutAmt,
+              actorId: input.createdById,
+              paymentId: payment.id,
+              reference: payment.paymentNumber,
+              description: `Store credit refund paid — ${payment.paymentNumber}`,
+            });
+          }
+          const remainder = amountDec.minus(payoutAmt).toDecimalPlaces(2);
+          if (remainder.gt(0.009) && counterparty.type !== "CUSTOMER") {
+            await addOverpaymentCreditInTransaction(t, {
+              counterpartyId: counterparty.id,
+              creditBook: "VENDOR",
+              amount: remainder,
+              actorId: input.createdById,
+              paymentId: payment.id,
+              reference: payment.paymentNumber,
+              description: `Advance vendor credit — ${payment.paymentNumber}`,
+            });
+          }
+        } else {
+          const excess = Decimal.max(0, amountDec.minus(priorVendorOpen)).toDecimalPlaces(2);
+          if (excess.gt(0.009)) {
+            await addOverpaymentCreditInTransaction(t, {
+              counterpartyId: counterparty.id,
+              creditBook: "VENDOR",
+              amount: excess,
+              actorId: input.createdById,
+              paymentId: payment.id,
+              reference: payment.paymentNumber,
+              description: `Overpayment / advance vendor credit — ${payment.paymentNumber}`,
+            });
+          }
+        }
+      }
+    }
   }
 
   await refreshInvoicePaymentDoneFlag(t, input.linkedPurchaseId, input.linkedSaleId);
@@ -365,9 +565,11 @@ export async function refreshInvoicePaymentDoneFlag(
   linkedPurchaseId?: string | null,
   linkedSaleId?: string | null,
 ) {
+  if (!linkedPurchaseId && !linkedSaleId) return;
+  await ensurePartyCreditSchema();
   if (linkedPurchaseId) {
     const purchase = await Purchase.findByPk(linkedPurchaseId, {
-      attributes: ["id", "totalAmount", "paymentDone"],
+      attributes: ["id", "totalAmount", "paymentDone", "creditUsed", "excessCredit"],
       transaction: t,
       lock: t.LOCK.UPDATE,
     });
@@ -378,8 +580,9 @@ export async function refreshInvoicePaymentDoneFlag(
         transaction: t,
       });
       const paid = rows.reduce((sum, row) => sum.plus(row.amount || 0), new Decimal(0));
+      const applied = Decimal.max(0, paid.minus(purchase.excessCredit || 0)).plus(purchase.creditUsed || 0);
       const total = new Decimal(purchase.totalAmount || 0);
-      const paymentDone = total.lte(0) ? paid.gt(0) : paid.plus(0.009).gte(total);
+      const paymentDone = total.lte(0) ? applied.gt(0) : applied.plus(0.009).gte(total);
       if (purchase.paymentDone !== paymentDone) {
         purchase.paymentDone = paymentDone;
         await purchase.save({ transaction: t });
@@ -388,7 +591,7 @@ export async function refreshInvoicePaymentDoneFlag(
   }
   if (linkedSaleId) {
     const sale = await Sale.findByPk(linkedSaleId, {
-      attributes: ["id", "totalAmount", "paymentDone"],
+      attributes: ["id", "totalAmount", "paymentDone", "creditUsed", "excessCredit"],
       transaction: t,
       lock: t.LOCK.UPDATE,
     });
@@ -399,8 +602,9 @@ export async function refreshInvoicePaymentDoneFlag(
         transaction: t,
       });
       const paid = rows.reduce((sum, row) => sum.plus(row.amount || 0), new Decimal(0));
+      const applied = Decimal.max(0, paid.minus(sale.excessCredit || 0)).plus(sale.creditUsed || 0);
       const total = new Decimal(sale.totalAmount || 0);
-      const paymentDone = total.lte(0) ? paid.gt(0) : paid.plus(0.009).gte(total);
+      const paymentDone = total.lte(0) ? applied.gt(0) : applied.plus(0.009).gte(total);
       if (sale.paymentDone !== paymentDone) {
         sale.paymentDone = paymentDone;
         await sale.save({ transaction: t });
@@ -437,6 +641,9 @@ export async function cancelPayment(
     throw new Error("Cancellation reason is mandatory");
   }
 
+  await ensurePaymentSchema();
+  await ensurePartyCreditSchema();
+
   return await runTransaction(async (t) => {
     const payment = await Payment.findByPk(paymentId, { transaction: t, lock: t.LOCK.UPDATE });
     if (!payment) throw new Error("Payment record not found");
@@ -459,6 +666,97 @@ export async function cancelPayment(
     );
     if (payment.bankAccountId) await BankLedger.create({ bankAccountId: payment.bankAccountId, paymentId: payment.id, entryType: "REVERSAL", direction: payment.type === "PAYMENT_RECEIVED" ? "DEBIT" : "CREDIT", amount: payment.amount, entryDate: now }, { transaction: t });
 
+    // Reconcile store/vendor credit tied to this payment
+    if (payment.linkedSaleId && payment.counterpartyId) {
+      const sale = await Sale.findByPk(payment.linkedSaleId, { transaction: t, lock: t.LOCK.UPDATE });
+      if (sale) {
+        const prevExcess = new Decimal(sale.excessCredit || 0).toDecimalPlaces(2);
+        const remaining = await sumLinkedPayments({ saleId: sale.id }, t);
+        const rawSettled = remaining.plus(sale.creditUsed || 0);
+        const nextExcess = Decimal.max(0, rawSettled.minus(sale.totalAmount || 0)).toDecimalPlaces(2);
+        const delta = prevExcess.minus(nextExcess).toDecimalPlaces(2);
+        if (delta.gt(0.009)) {
+          await deductPartyCreditForReversal(t, {
+            counterpartyId: payment.counterpartyId,
+            creditBook: "CUSTOMER",
+            amount: delta,
+            actorId: cancelledById,
+            saleId: sale.id,
+            paymentId: payment.id,
+            reference: payment.paymentNumber,
+          });
+          sale.excessCredit = nextExcess.toFixed(2);
+          await sale.save({ transaction: t });
+        }
+      }
+    } else if (payment.linkedPurchaseId && payment.counterpartyId) {
+      const purchase = await Purchase.findByPk(payment.linkedPurchaseId, { transaction: t, lock: t.LOCK.UPDATE });
+      if (purchase) {
+        const prevExcess = new Decimal(purchase.excessCredit || 0).toDecimalPlaces(2);
+        const remaining = await sumLinkedPayments({ purchaseId: purchase.id }, t);
+        const rawSettled = remaining.plus(purchase.creditUsed || 0);
+        const nextExcess = Decimal.max(0, rawSettled.minus(purchase.totalAmount || 0)).toDecimalPlaces(2);
+        const delta = prevExcess.minus(nextExcess).toDecimalPlaces(2);
+        if (delta.gt(0.009)) {
+          await deductPartyCreditForReversal(t, {
+            counterpartyId: payment.counterpartyId,
+            creditBook: "VENDOR",
+            amount: delta,
+            actorId: cancelledById,
+            purchaseId: purchase.id,
+            paymentId: payment.id,
+            reference: payment.paymentNumber,
+          });
+          purchase.excessCredit = nextExcess.toFixed(2);
+          await purchase.save({ transaction: t });
+        }
+      }
+    } else if (payment.referenceNumber?.startsWith("EX-") && payment.counterpartyId) {
+      const exchangeId = payment.referenceNumber.slice(3);
+      const entry = await ExchangeEntry.findByPk(exchangeId, {
+        attributes: ["id", "sellReceipt", "purchaseReceipt", "creditUsed", "excessCredit"],
+        transaction: t,
+        lock: t.LOCK.UPDATE,
+      });
+      if (entry) {
+        const sell = new Decimal(entry.sellReceipt || 0);
+        const pur = new Decimal(entry.purchaseReceipt || 0);
+        const netDue = sell.gt(0) && pur.gt(0) ? sell.minus(pur).abs() : sell.gt(0) ? sell : pur;
+        const creditBook: PartyCreditBook = payment.type === "PAYMENT_MADE" ? "VENDOR" : "CUSTOMER";
+        const prevExcess = new Decimal(entry.excessCredit || 0).toDecimalPlaces(2);
+        const rows = await Payment.findAll({
+          where: { referenceNumber: payment.referenceNumber, status: "POSTED" },
+          attributes: ["amount"],
+          transaction: t,
+        });
+        const remaining = rows.reduce((s, r) => s.plus(r.amount || 0), new Decimal(0));
+        const rawSettled = remaining.plus(entry.creditUsed || 0);
+        const nextExcess = Decimal.max(0, rawSettled.minus(netDue)).toDecimalPlaces(2);
+        const delta = prevExcess.minus(nextExcess).toDecimalPlaces(2);
+        if (delta.gt(0.009)) {
+          await deductPartyCreditForReversal(t, {
+            counterpartyId: payment.counterpartyId,
+            creditBook,
+            amount: delta,
+            actorId: cancelledById,
+            exchangeId: entry.id,
+            paymentId: payment.id,
+            reference: payment.paymentNumber,
+          });
+          entry.excessCredit = nextExcess.toFixed(2);
+          await entry.save({ transaction: t });
+        }
+      }
+    } else {
+      await reverseCreditForWhereInTransaction(t, {
+        where: { paymentId: payment.id },
+        actorId: cancelledById,
+        paymentId: payment.id,
+        reference: payment.paymentNumber,
+        reason,
+      });
+    }
+
     await refreshInvoicePaymentDoneFlag(t, payment.linkedPurchaseId, payment.linkedSaleId);
 
     await AuditLog.create(
@@ -475,6 +773,42 @@ export async function cancelPayment(
 
     return payment;
   });
+}
+
+async function deductPartyCreditForReversal(
+  t: Transaction,
+  opts: {
+    counterpartyId: string;
+    creditBook: PartyCreditBook;
+    amount: Decimal;
+    actorId: string;
+    saleId?: string | null;
+    purchaseId?: string | null;
+    exchangeId?: string | null;
+    paymentId?: string | null;
+    reference: string;
+  },
+) {
+  const label = opts.creditBook === "CUSTOMER" ? "store credit" : "vendor credit";
+  try {
+    await deductPartyCreditOnPayoutInTransaction(t, {
+      counterpartyId: opts.counterpartyId,
+      creditBook: opts.creditBook,
+      amount: opts.amount,
+      actorId: opts.actorId,
+      paymentId: opts.paymentId || opts.reference,
+      saleId: opts.saleId ?? null,
+      purchaseId: opts.purchaseId ?? null,
+      exchangeId: opts.exchangeId ?? null,
+      entryType: "REVERSAL",
+      reference: opts.reference,
+      description: `Reversal of ${label} (${opts.reference})`,
+    });
+  } catch {
+    throw new Error(
+      `Cannot cancel payment ${opts.reference}: ₹${opts.amount.toFixed(2)} ${label} from this payment has already been used on another transaction.`,
+    );
+  }
 }
 
 /**
@@ -554,6 +888,7 @@ export async function getPaymentsList(filters: PaymentFilterInput = {}) {
  */
 export async function getPartyOutstanding(counterpartyId: string): Promise<PartyOutstandingSummary> {
   await ensurePaymentSchema();
+  await ensurePartyCreditSchema();
   const counterparty = await Counterparty.findByPk(counterpartyId);
   if (!counterparty) {
     throw new Error("Counterparty not found");
@@ -718,6 +1053,8 @@ export async function getPartyOutstanding(counterpartyId: string): Promise<Party
     supplierPayableOutstanding,
     customerReceivableOutstanding,
     netOutstanding,
+    storeCreditBalance: new Decimal(counterparty.storeCreditBalance || 0),
+    vendorCreditBalance: new Decimal(counterparty.vendorCreditBalance || 0),
     recentTransactions,
   };
 }

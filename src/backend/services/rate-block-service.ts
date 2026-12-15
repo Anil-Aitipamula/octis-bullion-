@@ -285,18 +285,17 @@ export async function fulfillRateBlock(
   saleId: string
 ): Promise<RateBlock> {
   return runTransaction(async (t) => {
-    const block = await RateBlock.findByPk(blockId, { transaction: t });
+    const sale = await Sale.findByPk(saleId, { transaction: t, lock: t.LOCK.UPDATE });
+    if (!sale) throw new Error("Target Sale invoice not found");
+    if (sale.status === "CANCELLED") throw new Error("A cancelled sale cannot be used to fulfill a booking.");
+
+    const block = await RateBlock.findByPk(blockId, { transaction: t, lock: t.LOCK.UPDATE });
     if (!block) {
       throw new Error("Rate Block not found");
     }
 
     if (block.status !== "ACTIVE") {
       throw new Error(`Cannot fulfill rate block in ${block.status} status`);
-    }
-
-    const sale = await Sale.findByPk(saleId, { transaction: t });
-    if (!sale) {
-      throw new Error("Target Sale invoice not found");
     }
 
     const prevState = { ...block.toJSON() };

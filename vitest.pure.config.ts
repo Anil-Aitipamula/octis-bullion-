@@ -24,6 +24,7 @@ export default defineConfig({
       "tests/unit/production-readiness.test.ts",
       "tests/unit/connection-routing.test.ts",
       "tests/unit/sale-billing.test.ts",
+      "tests/unit/cash-bank-settlement.test.ts",
     ],
     maxWorkers: 2,
   },

@@ -25,6 +25,7 @@ import {
 } from "@/backend/db";
 import { ensureRefineSchema } from "@/backend/db/ensure-refine";
 import { ensureExchangeSchema } from "@/backend/db/ensure-exchange";
+import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
 import { writeAudit } from "./audit-service";
 import { assertMetalActive, assertPurityActive } from "./master-service";
 import { assertSufficientStock, UnauthorizedError } from "./stock-service";
@@ -153,6 +154,7 @@ export async function getAvailableUnrefinedStock(
 ): Promise<UnrefinedPoolResult> {
   await ensureExchangeSchema();
   await ensureRefineSchema();
+  await ensurePartyCreditSchema();
 
   const metal = await Metal.findByPk(metalId, {
     include: [{ model: Purity, as: "purities" }],

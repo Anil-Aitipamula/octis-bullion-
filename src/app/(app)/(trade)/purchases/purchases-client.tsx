@@ -13,6 +13,7 @@ import {
   Pencil,
   Send,
   Ban,
+  Trash2,
   Loader2,
   DollarSign,
   Scale,
@@ -23,6 +24,11 @@ import {
 } from "lucide-react";
 import { GsKpiCard, GsKpiGrid } from "@/frontend/components/ui/gs-kpi";
 import { PartyCustomerSelectRow } from "@/frontend/components/parties/party-customer-select-row";
+import {
+  partyCreditLabels,
+  resolvePartyCreditBook,
+  type PartySelectionSide,
+} from "@/shared/utils/party-credit-book";
 import { DateFilterBar, useUrlDateRange } from "@/frontend/components/ui/date-filter-bar";
 import { inDateRange } from "@/shared/utils/dates";
 import {
@@ -30,11 +36,14 @@ import {
   postPurchaseAction,
   createAndPostPurchaseAction,
   cancelPurchaseAction,
+  deletePurchaseDraftAction,
   fixPurchaseRateAction,
   setPurchasePendingInvoiceAction,
   updatePurchaseAction,
 } from "@/backend/actions/purchase-actions";
 import { getPartyDualBalanceAction } from "@/backend/actions/settlement-actions";
+import { BillStatusSelect } from "@/frontend/components/trade/bill-status-select";
+import { DRAFT_DELETION_PREFIX } from "@/shared/utils/draft-deletion";
 import { getPaymentsListAction } from "@/backend/actions/payment-actions";
 import { outstandingMeaning } from "@/shared/domain/outstanding-sign";
 import { formatCurrency, formatGrams, formatDate } from "@/shared/utils/helpers";
@@ -102,6 +111,8 @@ interface PurchaseRow {
   gstAmount?: string | null;
   totalAmount: string;
   amountPaid?: string;
+  creditUsed?: string;
+  excessCredit?: string;
   paymentStatus?: InvoicePaymentStatus;
   paymentMode: PaymentMode;
   pendingInvoice?: boolean;
@@ -152,6 +163,7 @@ export function PurchasesClient({
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [metalFilter, setMetalFilter] = useState<string>("ALL");
+  const [rateStatusFilter, setRateStatusFilter] = useState("ALL");
   const { dateFrom, dateTo } = useUrlDateRange();
   const [isPending, startTransition] = useTransition();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -162,6 +174,8 @@ export function PurchasesClient({
   const [cancellingPurchase, setCancellingPurchase] = useState<PurchaseRow | null>(null);
   const [fixingPurchase, setFixingPurchase] = useState<PurchaseRow | null>(null);
   const [cancelReason, setCancelReason] = useState("");
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const deletingDraft = cancellingPurchase?.status === "DRAFT";
   const [printVouchers, setPrintVouchers] = useState<PaymentVoucherSlip[] | null>(null);
   const [printInvoice, setPrintInvoice] = useState<TaxInvoiceBillData | null>(null);
   const router = useRouter();
@@ -305,21 +319,23 @@ export function PurchasesClient({
       p.invoiceNumber.toLowerCase().includes(search.toLowerCase()) ||
       p.supplierName.toLowerCase().includes(search.toLowerCase());
 
-    const matchesStatus = statusFilter === "ALL" || p.status === statusFilter;
+    const deletedDraft = p.status === "CANCELLED" && p.cancelReason?.startsWith(DRAFT_DELETION_PREFIX);
+    const matchesStatus = statusFilter === "ALL" ? !deletedDraft : p.status === statusFilter;
     const matchesMetal = metalFilter === "ALL" || p.metalId === metalFilter;
     const matchesDate = inDateRange(p.date, dateFrom, dateTo);
+    const matchesRateStatus =
+      rateStatusFilter === "ALL" || (p.rateStatus ?? "FIXED") === rateStatusFilter;
 
-    return matchesSearch && matchesStatus && matchesMetal && matchesDate;
+    return matchesSearch && matchesStatus && matchesMetal && matchesDate && matchesRateStatus;
   });
 
   const summary = summarizePurchases(filtered);
 
-  const togglePending = (purchase: PurchaseRow) => {
+  const setBillPending = (purchase: PurchaseRow, next: boolean) => {
     startTransition(async () => {
-      const next = !purchase.pendingInvoice;
       const res = await setPurchasePendingInvoiceAction(purchase.id, next);
       if (!res.success) {
-        setErrorMsg(res.error || "Could not update the pending invoice flag");
+        setErrorMsg(res.error || "Could not update bill status");
         return;
       }
       setPurchases((current) =>
@@ -433,6 +449,16 @@ export function PurchasesClient({
           <option value="CANCELLED">Cancelled</option>
         </select>
         <select
+          aria-label="Rate status"
+          value={rateStatusFilter}
+          onChange={(e) => setRateStatusFilter(e.target.value)}
+          className="input-gold !w-auto h-9 shrink-0 px-2.5 text-xs"
+        >
+          <option value="ALL">All rates</option>
+          <option value="FIXED">Fixed rate</option>
+          <option value="UNFIXED">Unfixed rate</option>
+        </select>
+        <select
           value={metalFilter}
           onChange={(e) => setMetalFilter(e.target.value)}
           className="input-gold !w-auto h-9 shrink-0 px-2.5 text-xs"
@@ -455,7 +481,7 @@ export function PurchasesClient({
           </span>
         </div>
         <div className="overflow-x-auto">
-          <table className="table-gold w-full min-w-[56rem] text-left text-[11px]">
+          <table className="table-gold w-full min-w-[62rem] text-left text-[11px]">
             <thead>
               <tr>
                 <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Date</th>
@@ -468,6 +494,7 @@ export function PurchasesClient({
                 <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Mode</th>
                 <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Payment</th>
                 <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Delivery</th>
+                <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Bill</th>
                 <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Ledger</th>
                 <th className="whitespace-nowrap px-2 py-1.5 text-right font-semibold">Actions</th>
               </tr>
@@ -475,7 +502,7 @@ export function PurchasesClient({
             <tbody>
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={12} className="p-8 text-center text-xs text-[var(--text-muted)]">
+                  <td colSpan={13} className="p-8 text-center text-xs text-[var(--text-muted)]">
                     No purchase transactions found. Add a purchase to get started.
                   </td>
                 </tr>
@@ -613,10 +640,23 @@ export function PurchasesClient({
                         >
                           {INVOICE_DELIVERY_STATUS_OPTIONS.map((o) => (
                             <option key={o.key} value={o.key}>
-                              {o.shortLabel}
+                              {o.key === "DELIVERED" ? "Received" : o.shortLabel}
                             </option>
                           ))}
                         </select>
+                      )}
+                    </td>
+                    <td className="whitespace-nowrap px-2 py-2" onClick={(e) => e.stopPropagation()}>
+                      {p.status === "CANCELLED" ? (
+                        <span className="text-[10px] font-bold text-red-600">—</span>
+                      ) : (
+                        <BillStatusSelect
+                          pending={Boolean(p.pendingInvoice)}
+                          onChange={(pending) => setBillPending(p, pending)}
+                          completedLabel="Received"
+                          disabled={isPending}
+                          className="input-gold !w-auto min-w-0 py-1 pl-1.5 pr-1 text-[10px] font-semibold"
+                        />
                       )}
                     </td>
                     <td className="whitespace-nowrap px-2 py-2">
@@ -636,7 +676,8 @@ export function PurchasesClient({
                         ) : (
                           <XCircle className="h-3 w-3 shrink-0" />
                         )}
-                        {p.status === "POSTED" ? "Posted" : p.status === "DRAFT" ? "Draft" : "Cancel"}
+                        {p.status === "POSTED" ? "Posted" : p.status === "DRAFT" ? "Draft" :
+                          p.cancelReason?.startsWith(DRAFT_DELETION_PREFIX) ? "Deleted" : "Cancel"}
                       </span>
                     </td>
                     <td className="whitespace-nowrap px-2 py-2 text-right" onClick={(e) => e.stopPropagation()}>
@@ -664,7 +705,7 @@ export function PurchasesClient({
                           <button
                             type="button"
                             disabled={isPending}
-                            onClick={() => togglePending(p)}
+                            onClick={() => setBillPending(p, !p.pendingInvoice)}
                             className="inline-flex h-6 shrink-0 items-center rounded-md border border-amber-500/30 px-1.5 text-[9px] font-bold text-amber-700 hover:bg-amber-500/10 disabled:opacity-40"
                             title={
                               p.pendingInvoice
@@ -703,10 +744,28 @@ export function PurchasesClient({
                             Post
                           </button>
                         )}
+                        {p.status === "DRAFT" && (
+                          <button
+                            type="button"
+                            disabled={isPending}
+                            onClick={() => {
+                              setCancelError(null);
+                              setCancellingPurchase(p);
+                            }}
+                            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-red-500/30 bg-red-500/10 text-red-600 hover:bg-red-500/20 disabled:opacity-40"
+                            title="Delete draft"
+                            aria-label={`Delete purchase draft ${p.invoiceNumber}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                         {p.status === "POSTED" && isAdmin && (
                           <button
                             type="button"
-                            onClick={() => setCancellingPurchase(p)}
+                            onClick={() => {
+                              setCancelError(null);
+                              setCancellingPurchase(p);
+                            }}
                             className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-red-500/30 bg-red-500/10 text-red-500 hover:bg-red-500/20"
                             title="Cancel purchase"
                           >
@@ -788,20 +847,29 @@ export function PurchasesClient({
       {/* Cancel Reason Modal */}
       {cancellingPurchase && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="w-full max-w-md bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl p-6 shadow-2xl space-y-4">
-            <h3 className="text-base font-bold text-red-500 flex items-center gap-2">
-              <Ban className="w-4 h-4" />
-              <span>Cancel Purchase {cancellingPurchase.invoiceNumber}</span>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="purchase-cancel-title"
+            className="w-full max-w-md bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl p-6 shadow-2xl space-y-4"
+          >
+            <h3 id="purchase-cancel-title" className="text-base font-bold text-red-500 flex items-center gap-2">
+              {deletingDraft ? <Trash2 className="h-4 w-4" /> : <Ban className="h-4 w-4" />}
+              <span>{deletingDraft ? "Delete draft" : "Cancel Purchase"} {cancellingPurchase.invoiceNumber}</span>
             </h3>
             <p className="text-xs text-[var(--text-secondary)]">
-              This action will reverse the physical stock (+{formatGrams(cancellingPurchase.weightGrams)})
-              by creating an immutable PURCHASE_CANCEL movement in the ledger.
+              {deletingDraft
+                ? isAdmin
+                  ? "The draft will move to Cancelled history. Any linked payments or credit will be reversed."
+                  : "The draft will move to Cancelled history. An admin must delete drafts with linked payments or credit."
+                : `This action will reverse ${formatGrams(cancellingPurchase.weightGrams)} of stock in the ledger.`}
             </p>
             <div className="space-y-1">
-              <label className="block text-xs font-semibold text-[var(--text-secondary)]">
-                Reason for Cancellation
+              <label htmlFor="purchase-cancel-reason" className="block text-xs font-semibold text-[var(--text-secondary)]">
+                {deletingDraft ? "Reason for deletion" : "Reason for cancellation"}
               </label>
               <textarea
+                id="purchase-cancel-reason"
                 rows={3}
                 value={cancelReason}
                 onChange={(e) => setCancelReason(e.target.value)}
@@ -809,9 +877,11 @@ export function PurchasesClient({
                 className="w-full p-2.5 text-xs rounded-xl bg-[var(--bg-input)] border border-[var(--border-primary)] text-[var(--text-primary)]"
               />
             </div>
+            {cancelError && <p role="alert" className="text-xs text-red-600">{cancelError}</p>}
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
+                disabled={isPending}
                 onClick={() => {
                   setCancellingPurchase(null);
                   setCancelReason("");
@@ -825,7 +895,9 @@ export function PurchasesClient({
                 disabled={!cancelReason.trim() || isPending}
                 onClick={() => {
                   startTransition(async () => {
-                    const res = await cancelPurchaseAction({
+                    setCancelError(null);
+                    const remove = deletingDraft ? deletePurchaseDraftAction : cancelPurchaseAction;
+                    const res = await remove({
                       id: cancellingPurchase.id,
                       reason: cancelReason,
                     });
@@ -833,14 +905,14 @@ export function PurchasesClient({
                       setCancellingPurchase(null);
                       setCancelReason("");
                     } else {
-                      setErrorMsg(res.error || "Failed to cancel purchase");
+                      setCancelError(res.error || (deletingDraft ? "Failed to delete draft" : "Failed to cancel purchase"));
                     }
                   });
                 }}
                 className="px-4 py-2 text-xs rounded-xl bg-red-600 text-white font-semibold hover:bg-red-700 disabled:opacity-50 flex items-center gap-2"
               >
                 {isPending && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                Confirm Cancellation
+                {deletingDraft ? "Delete Draft" : "Confirm Cancellation"}
               </button>
             </div>
           </div>
@@ -894,6 +966,7 @@ function NewPurchaseModal({
   // Party / customer selection (shared counterpartyId)
   const allParties = [...suppliers, ...customers];
   const [selectedSupplierId, setSelectedSupplierId] = useState<string>("");
+  const [selectedPartySide, setSelectedPartySide] = useState<PartySelectionSide>("");
   const [supplierName, setSupplierName] = useState("");
   const [supplierContact, setSupplierContact] = useState("");
   const [makingCharge, setMakingCharge] = useState("");
@@ -901,8 +974,13 @@ function NewPurchaseModal({
   const [gstPct, setGstPct] = useState("");
   const [gstAmount, setGstAmount] = useState("");
   const [deliveryStatus, setDeliveryStatus] = useState<InvoiceDeliveryStatus>("PENDING");
+  const [pendingInvoice, setPendingInvoice] = useState(false);
   const [cashAmount, setCashAmount] = useState("");
   const [bankAmount, setBankAmount] = useState("");
+  const [creditUsed, setCreditUsed] = useState("");
+  const [creditTouched, setCreditTouched] = useState(false);
+  const [availableStoreCredit, setAvailableStoreCredit] = useState("0");
+  const [availableVendorCredit, setAvailableVendorCredit] = useState("0");
   const [bankAccountId, setBankAccountId] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [bankAccountError, setBankAccountError] = useState<string | null>(null);
@@ -955,12 +1033,26 @@ function NewPurchaseModal({
   useEffect(() => {
     if (!selectedSupplierId) {
       setPartyCash(null);
+      setAvailableStoreCredit("0");
+      setAvailableVendorCredit("0");
+      setCreditUsed("");
+      setCreditTouched(false);
       return;
     }
     let current = true;
     void getPartyDualBalanceAction(selectedSupplierId).then((res) => {
       if (!current) return;
       setPartyCash(res.success && res.data ? new Decimal(res.data.cashOutstanding?.netOutstanding || 0).toFixed(2) : null);
+      setAvailableStoreCredit(
+        res.success && res.data
+          ? new Decimal(res.data.cashOutstanding?.storeCreditBalance || 0).toFixed(2)
+          : "0",
+      );
+      setAvailableVendorCredit(
+        res.success && res.data
+          ? new Decimal(res.data.cashOutstanding?.vendorCreditBalance || 0).toFixed(2)
+          : "0",
+      );
     });
     return () => {
       current = false;
@@ -991,8 +1083,12 @@ function NewPurchaseModal({
   const handleSupplierSelect = (
     id: string,
     row?: { name: string; phone?: string | null },
+    side?: PartySelectionSide,
   ) => {
     setSelectedSupplierId(id);
+    setSelectedPartySide(id ? side || "" : "");
+    setCreditTouched(false);
+    setCreditUsed("");
     if (id) {
       const s = row || allParties.find((x) => x.id === id);
       if (s) {
@@ -1005,6 +1101,17 @@ function NewPurchaseModal({
     }
   };
 
+  const activeCreditBook = resolvePartyCreditBook({
+    partyId: selectedSupplierId,
+    selectedSide: selectedPartySide,
+    customers,
+    parties: suppliers,
+    fallbackBook: "VENDOR",
+  });
+  const activeAvailableCredit =
+    activeCreditBook === "CUSTOMER" ? availableStoreCredit : availableVendorCredit;
+  const activeCreditLabels = partyCreditLabels(activeCreditBook);
+
   // Preview total
   const weightNum = parseFloat(weightGrams) || 0;
   const rateNum = parseFloat(ratePerGram) || 0;
@@ -1013,6 +1120,17 @@ function NewPurchaseModal({
   const gstPctNum = parseFloat(gstPct) || 0;
   const gstAmtNum = parseFloat(gstAmount) || 0;
   const previewTotal = purchaseAmount.toFixed(2);
+
+  useEffect(() => {
+    if (creditTouched) return;
+    const avail = new Decimal(activeAvailableCredit || 0);
+    const total = new Decimal(previewTotal || 0);
+    if (avail.gt(0) && total.gt(0)) {
+      setCreditUsed(Decimal.min(avail, total).toFixed(2));
+    } else {
+      setCreditUsed("");
+    }
+  }, [activeAvailableCredit, previewTotal, creditTouched]);
 
   const showModalError = (msg: string, bankErr?: string) => {
     setFormError(msg);
@@ -1042,6 +1160,7 @@ function NewPurchaseModal({
       invoiceTotal: previewTotal,
       cashAmount: postImmediately ? cashAmount : "0",
       bankAmount: postImmediately ? bankAmount : "0",
+      creditUsed: postImmediately ? creditUsed : "0",
     });
     if (postImmediately && settlement.bank.gt(0) && !bankAccountId) {
       showModalError(
@@ -1073,9 +1192,12 @@ function NewPurchaseModal({
       paymentMode: settlement.paymentMode,
       notes: notes.trim() || undefined,
       deliveryDone: deliveryStatus === "DELIVERED",
+      pendingInvoice,
       paymentStatus: postImmediately ? settlement.paymentStatus : "PENDING",
       cashAmount: postImmediately ? cashAmount : undefined,
       bankAmount: postImmediately ? bankAmount : undefined,
+      creditUsed: postImmediately && settlement.creditUsed.gt(0) ? settlement.creditUsed.toFixed(2) : undefined,
+      creditBook: postImmediately ? activeCreditBook : undefined,
       bankAccountId: postImmediately && bankAccountId ? bankAccountId : undefined,
     };
 
@@ -1396,6 +1518,8 @@ function NewPurchaseModal({
             invoiceTotal={previewTotal}
             deliveryStatus={deliveryStatus}
             onDeliveryStatusChange={setDeliveryStatus}
+            billStatus={{ pending: pendingInvoice, onChange: setPendingInvoice, completedLabel: "Received" }}
+            deliveredLabel="Received"
             cashAmount={cashAmount}
             onCashAmountChange={setCashAmount}
             bankAmount={bankAmount}
@@ -1411,6 +1535,14 @@ function NewPurchaseModal({
             }}
             bankAccounts={bankAccounts}
             bankAccountError={bankAccountError}
+            availableCredit={activeAvailableCredit}
+            creditUsed={creditUsed}
+            onCreditUsedChange={(v) => {
+              setCreditTouched(true);
+              setCreditUsed(v);
+            }}
+            creditLabel={activeCreditLabels.creditLabel}
+            excessLabel={activeCreditLabels.excessLabel}
           />
 
           <div
@@ -1539,6 +1671,7 @@ function EditPurchaseModal({
     () => new Date(purchase.date).toISOString().split("T")[0],
   );
   const [selectedSupplierId, setSelectedSupplierId] = useState(purchase.counterpartyId || "");
+  const [selectedPartySide, setSelectedPartySide] = useState<PartySelectionSide>("");
   const [supplierName, setSupplierName] = useState(purchase.supplierName);
   const [supplierContact, setSupplierContact] = useState(purchase.supplierContact || "");
   const [metalId, setMetalId] = useState(purchase.metalId);
@@ -1560,21 +1693,43 @@ function EditPurchaseModal({
   const [deliveryStatus, setDeliveryStatus] = useState<InvoiceDeliveryStatus>(
     deliveryStatusFromFlag(!!purchase.deliveryDone),
   );
+  const [pendingInvoice, setPendingInvoice] = useState(Boolean(purchase.pendingInvoice));
   const [cashAmount, setCashAmount] = useState("");
   const [bankAmount, setBankAmount] = useState("");
+  const [creditUsed, setCreditUsed] = useState("");
+  const [availableStoreCredit, setAvailableStoreCredit] = useState("0");
+  const [availableVendorCredit, setAvailableVendorCredit] = useState("0");
   const [bankAccountId, setBankAccountId] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [bankAccountError, setBankAccountError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const alreadyPaid = purchase.amountPaid || (purchase.paymentDone ? purchase.totalAmount : "0");
+  const [purityPending, setPurityPending] = useState(false);
 
   useEffect(() => {
-    const next = selectedMetal?.purities.filter((p) => p.isActive) || [];
-    setMetalPurities(next);
-    setPurityId((prev) =>
-      next.some((p) => p.id === prev) ? prev : defaultPurityId(next, selectedMetal?.code),
-    );
-  }, [metalId, selectedMetal]);
+    if (!selectedSupplierId) {
+      setAvailableStoreCredit("0");
+      setAvailableVendorCredit("0");
+      return;
+    }
+    let current = true;
+    void getPartyDualBalanceAction(selectedSupplierId).then((res) => {
+      if (!current) return;
+      setAvailableStoreCredit(
+        res.success && res.data
+          ? new Decimal(res.data.cashOutstanding?.storeCreditBalance || 0).toFixed(2)
+          : "0",
+      );
+      setAvailableVendorCredit(
+        res.success && res.data
+          ? new Decimal(res.data.cashOutstanding?.vendorCreditBalance || 0).toFixed(2)
+          : "0",
+      );
+    });
+    return () => {
+      current = false;
+    };
+  }, [selectedSupplierId]);
 
   const weightNum = parseFloat(weightGrams) || 0;
   const purchaseBill = calculatePurchaseBilling({
@@ -1596,6 +1751,7 @@ function EditPurchaseModal({
     const denom = denominations.find((d) => d.id === id);
     if (!denom) return;
     setMetalId(denom.metalId);
+    setMetalPurities(metals.find((m) => m.id === denom.metalId)?.purities.filter((p) => p.isActive) || []);
     setPurityId(denom.purityId);
     setWeightGrams(String(denom.weightGrams));
     setItemName(denom.name);
@@ -1608,8 +1764,10 @@ function EditPurchaseModal({
   const handleSupplierSelect = (
     id: string,
     row?: { name: string; phone?: string | null },
+    side?: PartySelectionSide,
   ) => {
     setSelectedSupplierId(id);
+    setSelectedPartySide(id ? side || "" : "");
     const s = row || allParties.find((x) => x.id === id);
     if (s) {
       setSupplierName(s.name);
@@ -1619,6 +1777,17 @@ function EditPurchaseModal({
       setSupplierContact("");
     }
   };
+
+  const activeCreditBook = resolvePartyCreditBook({
+    partyId: selectedSupplierId,
+    selectedSide: selectedPartySide,
+    customers,
+    parties: suppliers,
+    fallbackBook: "VENDOR",
+  });
+  const activeAvailableCredit =
+    activeCreditBook === "CUSTOMER" ? availableStoreCredit : availableVendorCredit;
+  const activeCreditLabels = partyCreditLabels(activeCreditBook);
 
   const handleMetalChange = (newMetalId: string) => {
     if (!canEditMetal) return;
@@ -1636,23 +1805,30 @@ function EditPurchaseModal({
   };
 
   const handleSave = async () => {
-    if (locked) return;
+    if (locked || loading || purityPending) return;
     setFormError(null);
     setBankAccountError(null);
     if (!supplierName.trim()) {
       showModalError("Please select a vendor");
       return;
     }
-    if (isDraft && weightNum <= 0) {
+    if (canEditMetal && weightNum <= 0) {
       showModalError("Weight must be greater than 0");
+      return;
+    }
+    if (canEditMetal && !purityId) {
+      showModalError("Select a purity before saving");
       return;
     }
     const settlement = calculateCashBankSettlement({
       invoiceTotal: previewTotal,
       cashAmount,
       bankAmount,
+      creditUsed,
       alreadyPaid,
     });
+    const hasSettlement = settlement.amountPaid.gt(0) || settlement.creditUsed.gt(0);
+    const deliveryDone = deliveryStatus === "DELIVERED";
     if (settlement.bank.gt(0) && !bankAccountId) {
       showModalError(
         "Select a bank account for the bank payment leg",
@@ -1668,26 +1844,29 @@ function EditPurchaseModal({
       supplierName: supplierName.trim(),
       supplierContact: supplierContact.trim() || null,
       counterpartyId: selectedSupplierId || null,
-      metalId: canEditMetal ? metalId : undefined,
-      purityId: canEditMetal ? purityId : undefined,
+      metalId: canEditMetal && metalId !== purchase.metalId ? metalId : undefined,
+      purityId: canEditMetal && purityId !== purchase.purityId ? purityId : undefined,
       itemCode: itemCode.trim() || null,
       itemName: itemName.trim() || null,
       denominationId: denominationId || null,
-      weightGrams: canEditMetal ? weightGrams : undefined,
+      weightGrams: canEditMetal && weightGrams !== purchase.weightGrams ? weightGrams : undefined,
       ratePerGram: !rateLocked && isDraft ? ratePerGram : undefined,
       makingCharge: makingCharge.trim() || null,
       discountAmount: discountAmount.trim() || null,
       gstPct: gstPct.trim() || null,
       gstAmount: gstAmount.trim() || null,
-      paymentMode: settlement.paymentMode,
+      paymentMode: hasSettlement ? settlement.paymentMode : undefined,
       notes: notes.trim() || null,
-      deliveryDone: deliveryStatus === "DELIVERED",
+      deliveryDone: deliveryDone !== Boolean(purchase.deliveryDone) ? deliveryDone : undefined,
+      pendingInvoice: pendingInvoice !== Boolean(purchase.pendingInvoice) ? pendingInvoice : undefined,
       ...(
-        settlement.amountPaid.gt(0)
+        hasSettlement
           ? {
               paymentStatus: settlement.paymentStatus,
               cashAmount: cashAmount || undefined,
               bankAmount: bankAmount || undefined,
+              creditUsed: settlement.creditUsed.gt(0) ? settlement.creditUsed.toFixed(2) : undefined,
+              creditBook: activeCreditBook,
               bankAccountId: bankAccountId || undefined,
             }
           : {}
@@ -1699,10 +1878,10 @@ function EditPurchaseModal({
       return;
     }
     const data = res.data as Partial<PurchaseRow>;
-    const metal = metals.find((m) => m.id === (data.metalId || metalId));
-    const purity = metal?.purities.find((p) => p.id === (data.purityId || purityId));
+    const metal = data.metal || purchase.metal;
+    const purity = data.purity || purchase.purity;
     const metalLabel =
-      `${metal?.name || purchase.metal.name} ${purity?.label || purchase.purity.label}`.trim();
+      `${metal.name} ${purity.label}`.trim();
     const printSettlement = invoicePrintSettlement({
       invoiceTotal: data.totalAmount || previewTotal || purchase.totalAmount,
       amountPaid: settlement.totalPaid.toFixed(2),
@@ -1737,18 +1916,19 @@ function EditPurchaseModal({
         itemCode: itemCode.trim() || null,
         itemName: itemName.trim() || null,
         denominationId: denominationId || null,
-        metal: metal
-          ? { id: metal.id, name: metal.name, code: metal.code }
-          : purchase.metal,
-        purity: purity
-          ? { id: purity.id, label: purity.label, fineness: String(purity.fineness) }
-          : purchase.purity,
+        metal,
+        purity: { ...purity, fineness: String(purity.fineness) },
         paymentDone: data.paymentDone ?? purchase.paymentDone,
         deliveryDone: data.deliveryDone ?? purchase.deliveryDone,
         makingCharge: data.makingCharge ?? makingCharge,
         paymentStatus: settlement.paymentStatus,
-        paymentMode: settlement.paymentMode,
-        amountPaid: settlement.totalPaid.toFixed(2),
+        paymentMode: data.paymentMode ?? purchase.paymentMode,
+        amountPaid: settlement.alreadyPaid
+          .plus(settlement.creditUsed)
+          .plus(settlement.appliedToInvoice)
+          .toFixed(2),
+        creditUsed: new Decimal(purchase.creditUsed || 0).plus(settlement.creditUsed).toFixed(2),
+        excessCredit: new Decimal(purchase.excessCredit || 0).plus(settlement.excessCredit).toFixed(2),
       } as PurchaseRow,
       vouchers,
     );
@@ -1880,7 +2060,7 @@ function EditPurchaseModal({
               </label>
               <select
                 value={metalId}
-                disabled={!canEditMetal}
+                disabled={!canEditMetal || purityPending || loading}
                 onChange={(e) => handleMetalChange(e.target.value)}
                 className="input-gold w-full text-sm"
               >
@@ -1903,6 +2083,8 @@ function EditPurchaseModal({
                   value={purityId}
                   onChange={(id) => setPurityId(id)}
                   onPuritiesChange={setMetalPurities}
+                  onPendingChange={setPurityPending}
+                  disabled={loading}
                   className="input-gold w-full text-sm"
                 />
               ) : (
@@ -2035,6 +2217,8 @@ function EditPurchaseModal({
             alreadyPaid={alreadyPaid}
             deliveryStatus={deliveryStatus}
             onDeliveryStatusChange={setDeliveryStatus}
+            billStatus={{ pending: pendingInvoice, onChange: setPendingInvoice, completedLabel: "Received" }}
+            deliveredLabel="Received"
             cashAmount={cashAmount}
             onCashAmountChange={setCashAmount}
             bankAmount={bankAmount}
@@ -2050,6 +2234,11 @@ function EditPurchaseModal({
             }}
             bankAccounts={bankAccounts}
             bankAccountError={bankAccountError}
+            availableCredit={activeAvailableCredit}
+            creditUsed={creditUsed}
+            onCreditUsedChange={setCreditUsed}
+            creditLabel={activeCreditLabels.creditLabel}
+            excessLabel={activeCreditLabels.excessLabel}
             disabled={locked}
           />
 
@@ -2090,7 +2279,7 @@ function EditPurchaseModal({
           {!locked && (
             <button
               type="button"
-              disabled={loading}
+              disabled={loading || purityPending}
               onClick={() => void handleSave()}
               className="btn-gold flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold disabled:opacity-50 sm:w-auto"
             >

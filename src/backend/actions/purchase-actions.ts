@@ -7,6 +7,7 @@ import {
   createAndPostPurchase,
   postPurchase,
   cancelPurchase,
+  deletePurchaseDraft,
   setPurchasePendingInvoice,
   updatePurchase,
 } from "@/backend/services/purchase-service";
@@ -41,9 +42,12 @@ function mapCreateInput(parsed: ReturnType<typeof CreatePurchaseSchema.parse>) {
     notes: parsed.notes,
     rateType: parsed.rateType,
     deliveryDone: parsed.deliveryDone,
+    pendingInvoice: parsed.pendingInvoice,
     paymentStatus: parsed.paymentStatus,
     cashAmount: parsed.cashAmount,
     bankAmount: parsed.bankAmount,
+    creditUsed: parsed.creditUsed,
+    creditBook: parsed.creditBook,
     bankAccountId: parsed.bankAccountId,
   };
 }
@@ -65,6 +69,7 @@ export async function createPurchaseDraftAction(formData: unknown) {
     revalidatePath("/stock");
     revalidatePath("/dashboard");
     revalidatePath("/payments");
+    revalidatePath("/reports/pending-invoices");
     return { success: true, data: serializeForClient(purchase) };
   } catch (err: unknown) {
     return { success: false, error: sanitizeErrorMessage(err, "Failed to create purchase draft") };
@@ -81,6 +86,9 @@ export async function postPurchaseAction(purchaseId: string) {
     revalidatePath("/transactions");
     revalidatePath("/dashboard");
     revalidatePath("/payments");
+    revalidatePath("/parties");
+    revalidatePath("/customers");
+    revalidatePath("/outstanding");
     return { success: true, data: serializeForClient(purchase) };
   } catch (err: unknown) {
     return { success: false, error: sanitizeErrorMessage(err, "Failed to post purchase") };
@@ -99,6 +107,10 @@ export async function createAndPostPurchaseAction(formData: unknown) {
     revalidatePath("/transactions");
     revalidatePath("/dashboard");
     revalidatePath("/payments");
+    revalidatePath("/parties");
+    revalidatePath("/customers");
+    revalidatePath("/outstanding");
+    revalidatePath("/reports/pending-invoices");
     return {
       success: true,
       data: serializeForClient(posted.purchase),
@@ -130,6 +142,9 @@ export async function fixPurchaseRateAction(formData: unknown) {
     revalidatePath("/transactions");
     revalidatePath("/dashboard");
     revalidatePath("/payments");
+    revalidatePath("/parties");
+    revalidatePath("/customers");
+    revalidatePath("/outstanding");
     return { success: true, data: serializeForClient(fixed) };
   } catch (err: unknown) {
     return { success: false, error: sanitizeErrorMessage(err, "Failed to fix purchase rate") };
@@ -142,6 +157,7 @@ export async function setPurchasePendingInvoiceAction(purchaseId: string, pendin
     const purchase = await setPurchasePendingInvoice(user.id, user.role, purchaseId, pendingInvoice);
 
     revalidatePath("/purchases");
+    revalidatePath("/dashboard");
     revalidatePath("/reports/pending-invoices");
     return { success: true, data: serializeForClient(purchase) };
   } catch (err: unknown) {
@@ -166,6 +182,9 @@ export async function updatePurchaseAction(formData: unknown) {
     revalidatePath("/stock");
     revalidatePath("/dashboard");
     revalidatePath("/payments");
+    revalidatePath("/parties");
+    revalidatePath("/customers");
+    revalidatePath("/outstanding");
     revalidatePath("/reports/pending-invoices");
     return {
       success: true,
@@ -178,11 +197,20 @@ export async function updatePurchaseAction(formData: unknown) {
 }
 
 export async function cancelPurchaseAction(formData: unknown) {
+  return removePurchase(formData, false);
+}
+
+export async function deletePurchaseDraftAction(formData: unknown) {
+  return removePurchase(formData, true);
+}
+
+async function removePurchase(formData: unknown, deletingDraft: boolean) {
   try {
     const user = await requireUser();
     const parsed = CancelTransactionSchema.parse(formData);
 
-    const cancelled = await cancelPurchase(
+    const remove = deletingDraft ? deletePurchaseDraft : cancelPurchase;
+    const cancelled = await remove(
       user.id,
       user.role,
       parsed.id,
@@ -194,8 +222,12 @@ export async function cancelPurchaseAction(formData: unknown) {
     revalidatePath("/transactions");
     revalidatePath("/dashboard");
     revalidatePath("/payments");
+    revalidatePath("/parties");
+    revalidatePath("/customers");
+    revalidatePath("/outstanding");
+    revalidatePath("/reports/pending-invoices");
     return { success: true, data: serializeForClient(cancelled) };
   } catch (err: unknown) {
-    return { success: false, error: sanitizeErrorMessage(err, "Failed to cancel purchase") };
+    return { success: false, error: sanitizeErrorMessage(err, deletingDraft ? "Failed to delete purchase draft" : "Failed to cancel purchase") };
   }
 }

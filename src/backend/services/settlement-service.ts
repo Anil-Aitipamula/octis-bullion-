@@ -20,6 +20,7 @@ import {
 import { cancelPostedPaymentsInTransaction, getPartyOutstanding } from "./payment-service";
 import { modeRequiresBankAccount } from "./bank-account-service";
 import { ensureSaleItemSchema } from "@/backend/db/ensure-sale-item";
+import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
 import { metalLinesFromSale } from "./sale-service";
 import { assertMetalActive, assertPurityActive } from "./master-service";
 import { assertSufficientStock, UnauthorizedError } from "./stock-service";
@@ -57,6 +58,8 @@ export interface PartyDualBalanceResult {
     customerReceivable: number;
     supplierPayable: number;
     netOutstanding: number;
+    storeCreditBalance: number;
+    vendorCreditBalance: number;
   };
   metalBalances: Array<{
     metalId: string;
@@ -93,6 +96,7 @@ async function generateSettlementNumber(): Promise<string> {
  * Derives live dual balances (Cash & Metal positions) for a party
  */
 export async function getPartyDualBalance(counterpartyId: string): Promise<PartyDualBalanceResult> {
+  await ensurePartyCreditSchema();
   const party = await Counterparty.findByPk(counterpartyId);
   if (!party) throw new Error("Counterparty not found");
   await ensureSaleItemSchema();
@@ -192,6 +196,8 @@ export async function getPartyDualBalance(counterpartyId: string): Promise<Party
       customerReceivable: cashSummary.customerReceivableOutstanding.toNumber(),
       supplierPayable: cashSummary.supplierPayableOutstanding.toNumber(),
       netOutstanding: cashSummary.netOutstanding.toNumber(),
+      storeCreditBalance: cashSummary.storeCreditBalance.toNumber(),
+      vendorCreditBalance: cashSummary.vendorCreditBalance.toNumber(),
     },
     metalBalances,
   };

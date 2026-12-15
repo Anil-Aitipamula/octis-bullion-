@@ -127,9 +127,12 @@ describe("exchange vouchers", () => {
     expect(new Decimal(item?.applicableRate || 0).toFixed(4)).toBe("95.5000");
     expect(item?.metalValue).toBeNull();
     await postExchange(testUser.id, "ADMIN", saved.id);
-    const posted = await StockMovement.findOne({ where: { exchangeId: saved.id } });
+    const posted = await StockMovement.findOne({
+      where: { exchangeId: saved.id, movementType: "EXCHANGE_RECEIPT" },
+    });
     expect(new Decimal(posted?.weightGrams || 0).toFixed(4)).toBe("3.9488");
-    expect(posted?.metalId).toBe(silver.id);
+    expect(posted?.metalId).toBe(gold.id);
+    expect(posted?.purityId).toBe(goldPurity.id);
   });
 
   it("posts each item to its own metal and purity bucket", async () => {

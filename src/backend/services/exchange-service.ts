@@ -11,7 +11,7 @@
  */
 
 import Decimal from "decimal.js";
-import { Op, type Transaction } from "sequelize";
+import { Op, type Transaction, type WhereOptions } from "sequelize";
 import {
   ExchangeEntry,
   ExchangeItem,
@@ -23,6 +23,14 @@ import {
   runTransaction,
 } from "@/backend/db";
 import { ensureExchangeSchema } from "@/backend/db/ensure-exchange";
+import { ensurePaymentSchema } from "@/backend/db/ensure-payment";
+import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
+import {
+  addOverpaymentCreditInTransaction,
+  applyPartyCreditInTransaction,
+  reverseCreditForWhereInTransaction,
+} from "./party-credit-service";
+import { resolvePartyCreditBook, type PartyCreditBook } from "@/shared/utils/party-credit-book";
 import { writeAudit } from "./audit-service";
 import { assertMetalActive, assertPurityActive } from "./master-service";
 import { assertSufficientStock, UnauthorizedError } from "./stock-service";
@@ -45,6 +53,8 @@ type SettlementPaymentMode = "CASH" | "BANK_TRANSFER" | "OTHER" | "UPI" | "RTGS_
 export type ExchangeCashBankInput = {
   cashAmount?: string;
   bankAmount?: string;
+  creditUsed?: string;
+  creditBook?: PartyCreditBook;
   bankAccountId?: string | null;
 };
 
@@ -90,6 +100,7 @@ export interface SaveExchangeInput {
   gstAmount?: string;
   paymentMode?: SettlementPaymentMode;
   bankAccountId?: string;
+  pendingInvoice?: boolean;
   items: ExchangeLineInput[];
 }
 
@@ -231,6 +242,7 @@ async function reload(id: string, t?: import("sequelize").Transaction) {
 
 export async function listExchanges() {
   await ensureExchangeSchema();
+  await ensurePartyCreditSchema();
   const rows = await ExchangeEntry.findAll({
     include,
     order: [["date", "DESC"], ["createdAt", "DESC"]],
@@ -243,16 +255,75 @@ export async function listExchanges() {
   return withExchangePaymentStatus(plains);
 }
 
+export async function listPendingInvoiceExchanges(filters?: {
+  dateFrom?: string;
+  dateTo?: string;
+  metalId?: string;
+  purityId?: string;
+  search?: string;
+}) {
+  await ensureExchangeSchema();
+  await ensurePartyCreditSchema();
+  const search = filters?.search?.trim();
+  const where: WhereOptions<ExchangeEntryAttributes> = {
+    pendingInvoice: true,
+    status: { [Op.ne]: "CANCELLED" },
+    ...(filters?.metalId && { metalId: filters.metalId }),
+    ...(filters?.purityId && { purityId: filters.purityId }),
+    ...((filters?.dateFrom || filters?.dateTo) && {
+      date: {
+        ...(filters.dateFrom && { [Op.gte]: new Date(`${filters.dateFrom}T00:00:00`) }),
+        ...(filters.dateTo && { [Op.lte]: new Date(`${filters.dateTo}T23:59:59`) }),
+      },
+    }),
+    ...(search && {
+      [Op.or]: [
+        { voucherNumber: { [Op.like]: `%${search}%` } },
+        { partyName: { [Op.like]: `%${search}%` } },
+      ],
+    }),
+  };
+  const entries = await ExchangeEntry.findAll({
+    where,
+    include: [
+      { model: Metal, as: "metal", attributes: ["id", "name", "code"] },
+      { model: Purity, as: "purity", attributes: ["id", "label", "fineness"] },
+    ],
+  });
+  return entries.map((entry) => {
+    const due = settlementDue(entry);
+    const isPurchase = entry.mode === "PURCHASE" ||
+      (entry.mode === "EXCHANGE" && due.type === "PAYMENT_MADE");
+    return {
+      ...entry.get({ plain: true }),
+      totalAmount: due.amount.toFixed(2),
+      ratePerGram: String((isPurchase ? entry.purchaseRate : entry.sellRate) ?? 0),
+    };
+  });
+}
+
 export async function withExchangePaymentStatus<
   T extends {
     id: string;
     sellReceipt?: string | number | null;
     purchaseReceipt?: string | number | null;
     mode: ExchangeMode;
+    creditUsed?: string | number | null;
+    excessCredit?: string | number | null;
   },
 >(
   rows: T[],
-): Promise<Array<T & { amountPaid: string; paymentStatus: InvoicePaymentStatus; settlementDue: string }>> {
+): Promise<
+  Array<
+    T & {
+      amountPaid: string;
+      paymentStatus: InvoicePaymentStatus;
+      settlementDue: string;
+      creditUsed: string;
+      excessCredit: string;
+    }
+  >
+> {
   if (rows.length === 0) return [];
   const refs = rows.map((row) => exchangePaymentRef(row.id));
   const payments = await Payment.findAll({
@@ -268,12 +339,18 @@ export async function withExchangePaymentStatus<
   }
   return rows.map((row) => {
     const due = settlementDue(row).amount;
-    const amountPaid = (paidMap.get(row.id) || new Decimal(0)).toFixed(2);
+    const rawPaid = paidMap.get(row.id) || new Decimal(0);
+    const creditUsedDec = new Decimal(row.creditUsed || 0);
+    const excessCreditDec = new Decimal(row.excessCredit || 0);
+    const appliedCashBank = Decimal.max(0, rawPaid.minus(excessCreditDec));
+    const amountPaid = appliedCashBank.plus(creditUsedDec).toFixed(2);
     return {
       ...row,
       amountPaid,
       settlementDue: due.toFixed(2),
       paymentStatus: paymentStatusFromAmounts(due, amountPaid),
+      creditUsed: creditUsedDec.toFixed(2),
+      excessCredit: excessCreditDec.toFixed(2),
     };
   });
 }
@@ -283,8 +360,8 @@ async function reverseExchangeStock(
   t: Transaction,
   entry: ExchangeEntry,
   actorId: string,
-  reason: string,
-): Promise<boolean> {
+  reference: string,
+): Promise<void> {
   const rows = await StockMovement.findAll({
     where: {
       exchangeId: entry.id,
@@ -314,7 +391,22 @@ async function reverseExchangeStock(
     cur.net = cur.net.plus(row.weightGrams || 0);
     map.set(key, cur);
   }
-  let reversed = false;
+  // Return the outgoing metal first so it can cover the incoming reversal in the same bucket.
+  for (const bucket of issueNet.values()) {
+    if (bucket.net.gte(0)) continue;
+    await StockMovement.create(
+      {
+        metalId: bucket.metalId,
+        purityId: bucket.purityId,
+        movementType: "EXCHANGE_ISSUE_CANCEL",
+        weightGrams: bucket.net.abs().toFixed(4),
+        exchangeId: entry.id,
+        createdById: actorId,
+        reference,
+      },
+      { transaction: t },
+    );
+  }
   for (const bucket of receiptNet.values()) {
     if (bucket.net.lte(0)) continue;
     await assertSufficientStock(t, bucket.metalId, bucket.purityId, bucket.net);
@@ -326,29 +418,11 @@ async function reverseExchangeStock(
         weightGrams: bucket.net.negated().toFixed(4),
         exchangeId: entry.id,
         createdById: actorId,
-        reference: `Edit reverse exchange ${entry.voucherNumber}: ${reason}`,
+        reference,
       },
       { transaction: t },
     );
-    reversed = true;
   }
-  for (const bucket of issueNet.values()) {
-    if (bucket.net.gte(0)) continue;
-    await StockMovement.create(
-      {
-        metalId: bucket.metalId,
-        purityId: bucket.purityId,
-        movementType: "EXCHANGE_ISSUE_CANCEL",
-        weightGrams: bucket.net.abs().toFixed(4),
-        exchangeId: entry.id,
-        createdById: actorId,
-        reference: `Edit reverse exchange ${entry.voucherNumber}: ${reason}`,
-      },
-      { transaction: t },
-    );
-    reversed = true;
-  }
-  return reversed;
 }
 
 async function exchangeHasUnreversedStock(t: Transaction, exchangeId: string): Promise<boolean> {
@@ -504,6 +578,7 @@ async function writeExchangeStockMovements(
 
 export async function saveExchange(actorId: string, actorRole: Role, input: SaveExchangeInput) {
   await ensureExchangeSchema();
+  await ensurePartyCreditSchema();
   const lines = prepareLines(input.items);
   const header = totals(lines);
   const amounts = moneyFields(input);
@@ -540,6 +615,7 @@ export async function saveExchange(actorId: string, actorRole: Role, input: Save
       ...amounts,
       grossWeight: header.grossWeight,
       fineWeight: header.fineWeight,
+      ...(input.pendingInvoice !== undefined && { pendingInvoice: input.pendingInvoice }),
       targetFineWeight:
         optionalDecimal(input.targetFineWeight, 4, "Ex. fine weight")?.toFixed(4) ?? null,
     };
@@ -557,7 +633,12 @@ export async function saveExchange(actorId: string, actorRole: Role, input: Save
           throw new UnauthorizedError("edit metal or items on a posted exchange");
         }
         wasPosted = true;
-        await reverseExchangeStock(t, existing, actorId, "metal/purity/items correction");
+        await reverseExchangeStock(
+          t,
+          existing,
+          actorId,
+          `Edit reverse exchange ${existing.voucherNumber}: metal/purity/items correction`,
+        );
       } else if (existing.status !== "DRAFT") {
         throw new Error("Only a draft exchange can be edited.");
       }
@@ -613,6 +694,7 @@ export async function saveExchange(actorId: string, actorRole: Role, input: Save
         status: wasPosted ? "POSTED" : "DRAFT",
         voucherNumber: entry.voucherNumber,
         mode: input.mode,
+        pendingInvoice: entry.pendingInvoice,
         stockReposted: wasPosted,
       },
       description: wasPosted
@@ -639,25 +721,31 @@ async function postExchangeCashLegs(
   actorId: string,
   input: ExchangeCashBankInput = {},
 ) {
+  await ensurePartyCreditSchema();
   const due = settlementDue(entry);
   if (due.amount.lte(0)) return;
 
   const cash = new Decimal(input.cashAmount || 0);
   const bank = new Decimal(input.bankAmount || 0);
-  if (cash.lte(0) && bank.lte(0)) {
+  const credit = new Decimal(input.creditUsed || 0);
+  if (cash.lte(0) && bank.lte(0) && credit.lte(0)) {
     // Pending / partial later — metal posts without money legs.
     return;
   }
 
   if (!entry.counterpartyId) {
-    throw new Error("Select a customer/vendor when Exchange has cash or bank settlement.");
+    throw new Error("Select a customer/vendor when Exchange has cash, bank, or credit settlement.");
   }
 
-  const alreadyPaid = await sumExchangePayments(entry.id, t);
+  const rawPaid = await sumExchangePayments(entry.id, t);
+  const priorApplied = Decimal.max(0, rawPaid.minus(entry.excessCredit || 0));
+  const prevCreditUsed = new Decimal(entry.creditUsed || 0);
+  const alreadyPaid = priorApplied.plus(prevCreditUsed);
   const settlement = validateCashBankSettlement({
     invoiceTotal: due.amount,
     cashAmount: input.cashAmount || "0",
     bankAmount: input.bankAmount || "0",
+    creditUsed: input.creditUsed || "0",
     alreadyPaid,
   });
 
@@ -669,9 +757,34 @@ async function postExchangeCashLegs(
     throw new Error("Select a bank account for the bank settlement leg.");
   }
 
+  const partyRow = await Counterparty.findByPk(entry.counterpartyId, {
+    attributes: ["id", "type"],
+    transaction: t,
+  });
+  const creditBook = resolvePartyCreditBook({
+    partyType: partyRow?.type,
+    requestedBook: input.creditBook,
+    fallbackBook: due.type === "PAYMENT_MADE" ? "VENDOR" : "CUSTOMER",
+  });
+  const creditLabel = creditBook === "CUSTOMER" ? "Store credit" : "Vendor credit";
+
+  if (settlement.creditUsed.gt(0)) {
+    await applyPartyCreditInTransaction(t, {
+      counterpartyId: entry.counterpartyId,
+      creditBook,
+      amount: settlement.creditUsed,
+      actorId,
+      exchangeId: entry.id,
+      reference: entry.voucherNumber,
+      description: `${creditLabel} applied — ${entry.voucherNumber}`,
+    });
+    entry.creditUsed = prevCreditUsed.plus(settlement.creditUsed).toFixed(2);
+  }
+
   const noteBase = `Against exchange ${entry.voucherNumber}`;
+  let lastPaymentId: string | null = null;
   if (settlement.cash.gt(0)) {
-    await createPaymentInTransaction(t, {
+    const cashPay = await createPaymentInTransaction(t, {
       type: due.type,
       counterpartyId: entry.counterpartyId,
       amount: settlement.cash.toFixed(2),
@@ -680,10 +793,12 @@ async function postExchangeCashLegs(
       referenceNumber: exchangePaymentRef(entry.id),
       notes: `${noteBase} · Cash`,
       createdById: actorId,
+      skipCreditTracking: true,
     });
+    lastPaymentId = cashPay.id;
   }
   if (settlement.bank.gt(0)) {
-    await createPaymentInTransaction(t, {
+    const bankPay = await createPaymentInTransaction(t, {
       type: due.type,
       counterpartyId: entry.counterpartyId,
       amount: settlement.bank.toFixed(2),
@@ -693,7 +808,23 @@ async function postExchangeCashLegs(
       referenceNumber: exchangePaymentRef(entry.id),
       notes: `${noteBase} · Bank`,
       createdById: actorId,
+      skipCreditTracking: true,
     });
+    lastPaymentId = bankPay.id;
+  }
+
+  if (settlement.excessCredit.gt(0)) {
+    await addOverpaymentCreditInTransaction(t, {
+      counterpartyId: entry.counterpartyId,
+      creditBook,
+      amount: settlement.excessCredit,
+      actorId,
+      exchangeId: entry.id,
+      paymentId: lastPaymentId,
+      reference: entry.voucherNumber,
+      description: `Overpayment ${creditLabel.toLowerCase()} — ${entry.voucherNumber}`,
+    });
+    entry.excessCredit = new Decimal(entry.excessCredit || 0).plus(settlement.excessCredit).toFixed(2);
   }
 
   entry.paymentMode = settlement.paymentMode;
@@ -708,6 +839,8 @@ export async function postExchange(
   cashBank: ExchangeCashBankInput = {},
 ) {
   await ensureExchangeSchema();
+  await ensurePaymentSchema();
+  await ensurePartyCreditSchema();
   return runTransaction(async (t) => {
     const entry = await ExchangeEntry.findByPk(exchangeId, { transaction: t, lock: t.LOCK.UPDATE });
     if (!entry) throw new Error("Exchange not found.");
@@ -753,6 +886,8 @@ export async function recordExchangePayment(
   cashBank: ExchangeCashBankInput,
 ) {
   await ensureExchangeSchema();
+  await ensurePaymentSchema();
+  await ensurePartyCreditSchema();
   return runTransaction(async (t) => {
     const entry = await ExchangeEntry.findByPk(exchangeId, { transaction: t, lock: t.LOCK.UPDATE });
     if (!entry) throw new Error("Exchange not found.");
@@ -777,6 +912,29 @@ export async function recordExchangePayment(
   });
 }
 
+export async function setExchangePendingInvoice(actorId: string, exchangeId: string, pendingInvoice: boolean) {
+  await ensureExchangeSchema();
+  await ensurePartyCreditSchema();
+  return runTransaction(async (t) => {
+    const entry = await ExchangeEntry.findByPk(exchangeId, { transaction: t, lock: t.LOCK.UPDATE });
+    if (!entry) throw new Error("Exchange not found.");
+    if (entry.status === "CANCELLED") throw new Error("Cannot update the bill on a cancelled exchange.");
+
+    const previous = entry.pendingInvoice;
+    if (previous === pendingInvoice) return;
+    await entry.update({ pendingInvoice }, { transaction: t });
+    await writeAudit(t, {
+      action: "UPDATE",
+      entityType: "Exchange",
+      entityId: entry.id,
+      actorId,
+      prevState: { pendingInvoice: previous },
+      nextState: { pendingInvoice },
+      description: `Bill status updated for exchange ${entry.voucherNumber}`,
+    });
+  });
+}
+
 export async function deleteExchangeDraft(actorId: string, _actorRole: Role, exchangeId: string) {
   await ensureExchangeSchema();
   return runTransaction(async (t) => {
@@ -784,6 +942,7 @@ export async function deleteExchangeDraft(actorId: string, _actorRole: Role, exc
     if (!entry) throw new Error("Exchange not found.");
     if (entry.status !== "DRAFT") throw new Error("Only a draft can be deleted. Posted exchanges are cancelled.");
     entry.status = "CANCELLED";
+    entry.pendingInvoice = false;
     entry.cancelReason = "Deleted before posting";
     entry.cancelledAt = new Date();
     await entry.save({ transaction: t });
@@ -803,21 +962,24 @@ export async function cancelExchange(actorId: string, actorRole: Role, exchangeI
   if (actorRole !== "ADMIN") throw new UnauthorizedError("cancel exchange");
   if (!reason?.trim()) throw new Error("Cancellation reason is required.");
   await ensureExchangeSchema();
+  await ensurePaymentSchema();
+  await ensurePartyCreditSchema();
 
   return runTransaction(async (t) => {
     const entry = await ExchangeEntry.findByPk(exchangeId, { transaction: t, lock: t.LOCK.UPDATE });
     if (!entry) throw new Error("Exchange not found.");
     if (entry.status !== "POSTED") throw new Error("Only a posted exchange can be cancelled.");
 
-    const movements = await StockMovement.findAll({
-      where: {
-        exchangeId: entry.id,
-        movementType: ["EXCHANGE_RECEIPT", "EXCHANGE_ISSUE"],
-      },
-      transaction: t,
+    await reverseCreditForWhereInTransaction(t, {
+      where: { exchangeId: entry.id },
+      actorId,
+      exchangeId: entry.id,
+      reference: entry.voucherNumber,
+      reason,
     });
 
     entry.status = "CANCELLED";
+    entry.pendingInvoice = false;
     entry.cancelReason = reason.trim();
     entry.cancelledAt = new Date();
     await entry.save({ transaction: t });
@@ -826,22 +988,7 @@ export async function cancelExchange(actorId: string, actorRole: Role, exchangeI
       referenceNumber: `EX-${entry.id}`,
     });
 
-    for (const movement of movements) {
-      const weight = new Decimal(movement.weightGrams.toString()).abs();
-      const receipt = movement.movementType === "EXCHANGE_RECEIPT";
-      await StockMovement.create(
-        {
-          metalId: movement.metalId,
-          purityId: movement.purityId,
-          movementType: receipt ? "EXCHANGE_RECEIPT_CANCEL" : "EXCHANGE_ISSUE_CANCEL",
-          weightGrams: receipt ? weight.negated().toFixed(4) : weight.toFixed(4),
-          exchangeId: entry.id,
-          createdById: actorId,
-          reference: `Cancel of exchange ${entry.voucherNumber}: ${reason.trim()}`,
-        },
-        { transaction: t }
-      );
-    }
+    await reverseExchangeStock(t, entry, actorId, `Cancel of exchange ${entry.voucherNumber}: ${reason.trim()}`);
 
     await writeAudit(t, {
       action: "CANCEL",

@@ -1,13 +1,10 @@
 import { sequelize } from "./sequelize";
-
-/** Run once per process — avoid schema checks on every /sales request. */
-let ensurePromise: Promise<void> | null = null;
+import { execAddColumnSafe, runEnsureSchemaOnce } from "./ensure-schema-lock";
 
 /** Ensure sale payment/delivery tracking columns exist (MySQL). */
-export async function ensureSaleSchema() {
-  if (sequelize.getDialect() === "postgres") return;
-  if (ensurePromise) return ensurePromise;
-  ensurePromise = (async () => {
+export function ensureSaleSchema() {
+  if (sequelize.getDialect() === "postgres") return Promise.resolve();
+  return runEnsureSchemaOnce("sale", async () => {
     const columns = [
       ["paymentDone", "TINYINT(1) NOT NULL DEFAULT 0"],
       ["deliveryDone", "TINYINT(1) NOT NULL DEFAULT 0"],
@@ -20,12 +17,8 @@ export async function ensureSaleSchema() {
         { replacements: { name } },
       );
       if ((rows as unknown[]).length === 0) {
-        await sequelize.query(`ALTER TABLE sale ADD COLUMN ${name} ${ddl}`);
+        await execAddColumnSafe(`ALTER TABLE sale ADD COLUMN ${name} ${ddl}`);
       }
     }
-  })().catch((err) => {
-    ensurePromise = null;
-    throw err;
   });
-  return ensurePromise;
 }

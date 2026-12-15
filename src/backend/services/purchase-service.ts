@@ -25,6 +25,15 @@ import {
   runTransaction,
 } from "@/backend/db";
 import { writeAudit } from "./audit-service";
+import { ensurePurchaseSchema } from "@/backend/db/ensure-purchase";
+import { ensurePaymentSchema } from "@/backend/db/ensure-payment";
+import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
+import {
+  addOverpaymentCreditInTransaction,
+  applyPartyCreditInTransaction,
+  reverseCreditForWhereInTransaction,
+} from "./party-credit-service";
+import { resolvePartyCreditBook, type PartyCreditBook } from "@/shared/utils/party-credit-book";
 import { assertMetalActive, assertPurityActive } from "./master-service";
 import { assertSufficientStock, UnauthorizedError } from "./stock-service";
 import {
@@ -43,6 +52,7 @@ import {
 import { validateCashBankSettlement } from "@/shared/utils/cash-bank-settlement";
 import type { PostedPaymentVoucher } from "@/shared/types/payment-voucher";
 import type { Transaction } from "sequelize";
+import { DRAFT_DELETION_PREFIX } from "@/shared/utils/draft-deletion";
 import {
   calculatePurchaseBilling,
   optionalStoredMoney,
@@ -83,9 +93,12 @@ export interface CreatePurchaseInput {
   provisionalRate?: string;
   /** Metal received now? Stock posts only when true on POST. */
   deliveryDone?: boolean;
+  pendingInvoice?: boolean;
   paymentStatus?: InvoicePaymentStatus;
   cashAmount?: string;
   bankAmount?: string;
+  creditUsed?: string;
+  creditBook?: PartyCreditBook;
   bankAccountId?: string;
 }
 
@@ -210,22 +223,28 @@ async function postPurchasePaymentLegs(
     purchase: Purchase;
     cashAmount?: string;
     bankAmount?: string;
+    creditUsed?: string;
+    creditBook?: PartyCreditBook;
     bankAccountId?: string;
   },
 ): Promise<{ paymentStatus: InvoicePaymentStatus; vouchers: PostedPaymentVoucher[] }> {
   const total = new Decimal(opts.purchase.totalAmount || 0);
-  const alreadyPaid = await sumLinkedPayments({ purchaseId: opts.purchase.id }, t);
+  const rawLinked = await sumLinkedPayments({ purchaseId: opts.purchase.id }, t);
+  const priorAppliedCashBank = Decimal.max(0, rawLinked.minus(opts.purchase.excessCredit || 0));
+  const prevCreditUsed = new Decimal(opts.purchase.creditUsed || 0);
+  const alreadyPaid = priorAppliedCashBank.plus(prevCreditUsed);
   const settlement = validateCashBankSettlement({
     invoiceTotal: total,
     cashAmount: opts.cashAmount || "0",
     bankAmount: opts.bankAmount || "0",
+    creditUsed: opts.creditUsed || "0",
     alreadyPaid,
   });
-  const { cash, bank, paymentStatus, paymentMode } = settlement;
+  const { cash, bank, creditUsed, excessCredit, paymentStatus, paymentMode } = settlement;
   const vouchers: PostedPaymentVoucher[] = [];
   const invoiceNo = opts.purchase.invoiceNumber;
 
-  if (cash.lte(0) && bank.lte(0)) {
+  if (cash.lte(0) && bank.lte(0) && creditUsed.lte(0)) {
     opts.purchase.paymentDone = false;
     opts.purchase.paymentMode = paymentMode;
     await opts.purchase.save({ transaction: t });
@@ -233,14 +252,39 @@ async function postPurchasePaymentLegs(
   }
 
   if (!opts.purchase.counterpartyId) {
-    throw new Error("Select a party/customer before recording cash or bank payment.");
+    throw new Error("Select a vendor/party before recording cash, bank, or vendor credit.");
   }
 
   if (bank.gt(0) && !opts.bankAccountId) {
     throw new Error("Select a bank account for the bank payment leg.");
   }
 
+  const partyRow = await Counterparty.findByPk(opts.purchase.counterpartyId, {
+    attributes: ["id", "type"],
+    transaction: t,
+  });
+  const creditBook = resolvePartyCreditBook({
+    partyType: partyRow?.type,
+    requestedBook: opts.creditBook,
+    fallbackBook: "VENDOR",
+  });
+  const creditLabel = creditBook === "CUSTOMER" ? "Store credit" : "Vendor credit";
+
+  if (creditUsed.gt(0)) {
+    await applyPartyCreditInTransaction(t, {
+      counterpartyId: opts.purchase.counterpartyId,
+      creditBook,
+      amount: creditUsed,
+      actorId: opts.actorId,
+      purchaseId: opts.purchase.id,
+      reference: invoiceNo,
+      description: `${creditLabel} applied — ${invoiceNo}`,
+    });
+    opts.purchase.creditUsed = prevCreditUsed.plus(creditUsed).toFixed(2);
+  }
+
   const noteBase = `Against purchase ${invoiceNo}`;
+  let lastPaymentId: string | null = null;
   if (cash.gt(0)) {
     const cashPay = await createPaymentInTransaction(t, {
       type: "PAYMENT_MADE",
@@ -251,7 +295,9 @@ async function postPurchasePaymentLegs(
       linkedPurchaseId: opts.purchase.id,
       notes: `${noteBase} · Cash`,
       createdById: opts.actorId,
+      skipCreditTracking: true,
     });
+    lastPaymentId = cashPay.id;
     vouchers.push(toPostedVoucher(cashPay, invoiceNo));
   }
   if (bank.gt(0)) {
@@ -265,8 +311,24 @@ async function postPurchasePaymentLegs(
       linkedPurchaseId: opts.purchase.id,
       notes: `${noteBase} · Bank`,
       createdById: opts.actorId,
+      skipCreditTracking: true,
     });
+    lastPaymentId = bankPay.id;
     vouchers.push(toPostedVoucher(bankPay, invoiceNo));
+  }
+
+  if (excessCredit.gt(0)) {
+    await addOverpaymentCreditInTransaction(t, {
+      counterpartyId: opts.purchase.counterpartyId,
+      creditBook,
+      amount: excessCredit,
+      actorId: opts.actorId,
+      purchaseId: opts.purchase.id,
+      paymentId: lastPaymentId,
+      reference: invoiceNo,
+      description: `Overpayment ${creditLabel.toLowerCase()} — ${invoiceNo}`,
+    });
+    opts.purchase.excessCredit = new Decimal(opts.purchase.excessCredit || 0).plus(excessCredit).toFixed(2);
   }
 
   opts.purchase.paymentMode = paymentMode;
@@ -334,7 +396,7 @@ export async function createPurchase(
         gstAmount: bill.gstAmount,
         totalAmount: bill.totalAmount,
         paymentMode: input.paymentMode,
-        pendingInvoice: false,
+        pendingInvoice: input.pendingInvoice ?? false,
         paymentDone: false,
         deliveryDone,
         notes: input.notes || null,
@@ -363,6 +425,7 @@ export async function createPurchase(
       nextState: {
         status: "DRAFT",
         invoiceNumber: purchase.invoiceNumber,
+        pendingInvoice: purchase.pendingInvoice,
         deliveryDone,
         paymentStatus,
       },
@@ -381,6 +444,9 @@ export async function createAndPostPurchase(
   _actorRole: Role,
   input: CreatePurchaseInput,
 ) {
+  await ensurePurchaseSchema();
+  await ensurePaymentSchema();
+  await ensurePartyCreditSchema();
   const isUnfixed = input.rateType === "UNFIXED";
   const weight = new Decimal(input.weightGrams);
   const rate = input.ratePerGram ? new Decimal(input.ratePerGram) : new Decimal(0);
@@ -401,6 +467,7 @@ export async function createAndPostPurchase(
     invoiceTotal: bill.totalAmount,
     cashAmount: input.cashAmount,
     bankAmount: input.bankAmount,
+    creditUsed: input.creditUsed,
   }).paymentMode;
 
   return runTransaction(async (t) => {
@@ -434,7 +501,7 @@ export async function createAndPostPurchase(
         gstAmount: bill.gstAmount,
         totalAmount: bill.totalAmount,
         paymentMode: derivedMode,
-        pendingInvoice: false,
+        pendingInvoice: input.pendingInvoice ?? false,
         paymentDone: false,
         deliveryDone,
         notes: input.notes || null,
@@ -456,6 +523,8 @@ export async function createAndPostPurchase(
       purchase,
       cashAmount: input.cashAmount,
       bankAmount: input.bankAmount,
+      creditUsed: input.creditUsed,
+      creditBook: input.creditBook,
       bankAccountId: input.bankAccountId,
     });
 
@@ -472,6 +541,7 @@ export async function createAndPostPurchase(
         deliveryDone,
         paymentStatus,
         invoiceNumber: purchase.invoiceNumber,
+        pendingInvoice: purchase.pendingInvoice,
       },
       description: `Purchase recorded: ${purchase.invoiceNumber}`,
     });
@@ -569,10 +639,31 @@ export async function cancelPurchase(
   purchaseId: string,
   reason: string
 ) {
-  if (actorRole !== "ADMIN") {
+  return cancelPurchaseInStatus(actorId, actorRole, purchaseId, reason, "POSTED");
+}
+
+export async function deletePurchaseDraft(actorId: string, actorRole: Role, purchaseId: string, reason: string) {
+  return cancelPurchaseInStatus(actorId, actorRole, purchaseId, reason, "DRAFT");
+}
+
+async function cancelPurchaseInStatus(
+  actorId: string,
+  actorRole: Role,
+  purchaseId: string,
+  reason: string,
+  expectedStatus: "DRAFT" | "POSTED",
+) {
+  const deletingDraft = expectedStatus === "DRAFT";
+  if (!deletingDraft && actorRole !== "ADMIN") {
     throw new UnauthorizedError("cancel purchase");
   }
-  if (!reason?.trim()) throw new Error("Cancellation reason is required.");
+  if (!reason?.trim()) {
+    throw new Error(deletingDraft ? "Deletion reason is required." : "Cancellation reason is required.");
+  }
+  const cancelReason = deletingDraft ? DRAFT_DELETION_PREFIX + reason.trim() : reason.trim();
+  await ensurePurchaseSchema();
+  await ensurePaymentSchema();
+  await ensurePartyCreditSchema();
 
   return runTransaction(async (t) => {
     const purchase = await Purchase.findByPk(purchaseId, {
@@ -584,13 +675,24 @@ export async function cancelPurchase(
       throw new Error(`Purchase ${purchaseId} not found.`);
     }
 
-    if (purchase.status !== "POSTED") {
+    if (purchase.status !== expectedStatus) {
       throw new Error(
-        `Only POSTED purchases can be cancelled. Current status: ${purchase.status}`
+        deletingDraft
+          ? "Only draft purchases can be deleted."
+          : `Only POSTED purchases can be cancelled. Current status: ${purchase.status}`,
       );
     }
 
     const hadStock = await purchaseHasStockIn(t, purchase.id);
+    if (deletingDraft && hadStock) {
+      throw new Error("This draft has stock movements and cannot be deleted.");
+    }
+    if (deletingDraft && actorRole !== "ADMIN") {
+      const hasCredit = new Decimal(purchase.creditUsed || 0).gt(0) || new Decimal(purchase.excessCredit || 0).gt(0);
+      if (hasCredit || (await sumLinkedPayments({ purchaseId: purchase.id }, t)).gt(0)) {
+        throw new UnauthorizedError("delete a purchase draft with payments or credit");
+      }
+    }
     if (hadStock) {
       await assertSufficientStock(
         t,
@@ -600,16 +702,24 @@ export async function cancelPurchase(
       );
     }
 
+    await reverseCreditForWhereInTransaction(t, {
+      where: { purchaseId: purchase.id },
+      actorId,
+      purchaseId: purchase.id,
+      reference: purchase.invoiceNumber,
+      reason: cancelReason,
+    });
+
     // 1. Mark CANCELLED
     purchase.status = "CANCELLED";
-    purchase.cancelReason = reason.trim();
+    purchase.cancelReason = cancelReason;
     purchase.cancelledAt = new Date();
     purchase.pendingInvoice = false;
     purchase.paymentDone = false;
     purchase.deliveryDone = false;
     await purchase.save({ transaction: t });
 
-    await cancelPostedPaymentsInTransaction(t, actorId, reason.trim(), {
+    await cancelPostedPaymentsInTransaction(t, actorId, cancelReason, {
       linkedPurchaseId: purchase.id,
     });
 
@@ -639,9 +749,9 @@ export async function cancelPurchase(
       purchaseId,
       metalId: purchase.metalId,
       purityId: purchase.purityId,
-      prevState: { status: "POSTED" },
-      nextState: { status: "CANCELLED", cancelReason: reason },
-      description: `Purchase cancelled: ${purchase.invoiceNumber}. Reason: ${reason}`,
+      prevState: { status: expectedStatus },
+      nextState: { status: "CANCELLED", cancelReason },
+      description: `${deletingDraft ? "Purchase draft deleted" : "Purchase cancelled"}: ${purchase.invoiceNumber}. Reason: ${reason.trim()}`,
     });
 
     return purchase.get({ plain: true });
@@ -668,10 +778,6 @@ export async function setPurchasePendingInvoice(
     if (purchase.status === "CANCELLED") {
       throw new Error("A cancelled purchase cannot be marked as a pending invoice.");
     }
-    if (purchase.paymentMode !== "BANK_TRANSFER") {
-      throw new Error("Pending invoice applies to bank purchases only.");
-    }
-
     const previous = purchase.pendingInvoice;
     purchase.pendingInvoice = pendingInvoice;
     await purchase.save({ transaction: t });
@@ -698,6 +804,8 @@ export async function setPurchasePendingInvoice(
 // ---------------------------------------------------------------------------
 
 export async function getPurchase(id: string) {
+  await ensurePurchaseSchema();
+  await ensurePartyCreditSchema();
   const purchase = await Purchase.findByPk(id, {
     include: [
       { model: Metal, as: "metal" },
@@ -715,6 +823,8 @@ export async function listPurchases(opts?: {
   purityId?: string;
   status?: TransactionStatus;
 }) {
+  await ensurePurchaseSchema();
+  await ensurePartyCreditSchema();
   const where: any = {};
   if (opts?.metalId) where.metalId = opts.metalId;
   if (opts?.purityId) where.purityId = opts.purityId;
@@ -742,9 +852,10 @@ export async function listPendingInvoicePurchases(filters?: {
   purityId?: string;
   search?: string;
 }) {
+  await ensurePurchaseSchema();
+  await ensurePartyCreditSchema();
   const where: any = {
     pendingInvoice: true,
-    paymentMode: "BANK_TRANSFER",
     status: { [Op.ne]: "CANCELLED" },
   };
 
@@ -808,6 +919,8 @@ export interface UpdatePurchaseInput {
   paymentStatus?: InvoicePaymentStatus;
   cashAmount?: string;
   bankAmount?: string;
+  creditUsed?: string;
+  creditBook?: PartyCreditBook;
   bankAccountId?: string;
 }
 
@@ -817,6 +930,9 @@ export async function updatePurchase(
   purchaseId: string,
   input: UpdatePurchaseInput,
 ) {
+  await ensurePurchaseSchema();
+  await ensurePaymentSchema();
+  await ensurePartyCreditSchema();
   return runTransaction(async (t) => {
     const purchase = await Purchase.findByPk(purchaseId, {
       transaction: t,
@@ -832,7 +948,7 @@ export async function updatePurchase(
     const rateLocked = purchase.rateStatus === "FIXED";
     const wantsMetalEdit =
       input.metalId != null || input.purityId != null || input.weightGrams != null;
-    let stockRepostNeeded = false;
+    let stockReposted = false;
 
     if (input.invoiceNumber != null) {
       purchase.invoiceNumber = await resolveVoucherNumber(
@@ -873,7 +989,8 @@ export async function updatePurchase(
       purchase.gstAmount = gst.gt(0) ? gst.toFixed(2) : null;
     }
     if (input.paymentDone != null) {
-      const paid = await sumLinkedPayments({ purchaseId: purchase.id }, t);
+      const rawPaid = await sumLinkedPayments({ purchaseId: purchase.id }, t);
+      const paid = Decimal.max(0, rawPaid.minus(purchase.excessCredit || 0)).plus(purchase.creditUsed || 0);
       const total = new Decimal(purchase.totalAmount || 0);
       if (input.paymentDone) {
         if (total.gt(0) && paid.plus(0.009).lt(total)) {
@@ -893,18 +1010,11 @@ export async function updatePurchase(
       }
       purchase.paymentDone = input.paymentDone;
     }
-    if (input.deliveryDone != null) {
-      const hadStock = await purchaseHasStockIn(t, purchase.id);
-      if (purchase.status === "POSTED" && input.deliveryDone === false && hadStock) {
-        throw new Error(
-          "Metal already received into stock. Cancel the purchase to reverse stock.",
-        );
-      }
-      purchase.deliveryDone = input.deliveryDone;
-      if (purchase.status === "POSTED" && input.deliveryDone) {
-        await postPurchaseStockIn(t, purchase, actorId);
-      }
+    const hadStock = !isDraft && await purchaseHasStockIn(t, purchase.id);
+    if (hadStock && input.deliveryDone === false) {
+      throw new Error("Metal already received into stock. Cancel the purchase to reverse stock.");
     }
+    purchase.deliveryDone = hadStock || (input.deliveryDone ?? purchase.deliveryDone);
     if (input.pendingInvoice != null) purchase.pendingInvoice = input.pendingInvoice;
     if (input.itemCode !== undefined) purchase.itemCode = input.itemCode?.trim() || null;
     if (input.itemName !== undefined) purchase.itemName = input.itemName?.trim() || null;
@@ -932,19 +1042,13 @@ export async function updatePurchase(
         nextPurityId !== purchase.purityId ||
         !nextWeight.equals(new Decimal(purchase.weightGrams));
 
-      if (metalChanged && !isDraft) {
-        const hadStock = await purchaseHasStockIn(t, purchase.id);
-        if (hadStock) {
-          await reversePurchaseStockIn(
-            t,
-            purchase,
-            actorId,
-            "metal/purity/weight correction",
-          );
-          stockRepostNeeded = true;
-        } else if (purchase.deliveryDone) {
-          stockRepostNeeded = true;
-        }
+      if (metalChanged && hadStock) {
+        stockReposted = await reversePurchaseStockIn(
+          t,
+          purchase,
+          actorId,
+          "metal/purity/weight correction",
+        );
       }
 
       purchase.metalId = nextMetalId;
@@ -1006,19 +1110,24 @@ export async function updatePurchase(
 
     await purchase.save({ transaction: t });
 
-    if (stockRepostNeeded && purchase.deliveryDone) {
+    if (!isDraft && purchase.deliveryDone &&
+        (stockReposted || (!hadStock && (input.deliveryDone || wantsMetalEdit)))) {
       await postPurchaseStockIn(t, purchase, actorId);
     }
 
     let paymentVouchers: PostedPaymentVoucher[] = [];
-    const hasCashBank =
-      new Decimal(input.cashAmount || 0).gt(0) || new Decimal(input.bankAmount || 0).gt(0);
-    if (hasCashBank) {
+    const hasSettlement =
+      new Decimal(input.cashAmount || 0).gt(0) ||
+      new Decimal(input.bankAmount || 0).gt(0) ||
+      new Decimal(input.creditUsed || 0).gt(0);
+    if (hasSettlement) {
       const legs = await postPurchasePaymentLegs(t, {
         actorId,
         purchase,
         cashAmount: input.cashAmount,
         bankAmount: input.bankAmount,
+        creditUsed: input.creditUsed,
+        creditBook: input.creditBook,
         bankAccountId: input.bankAccountId,
       });
       paymentVouchers = legs.vouchers;
@@ -1038,6 +1147,7 @@ export async function updatePurchase(
         invoiceNumber: prev.invoiceNumber,
         paymentDone: prev.paymentDone,
         deliveryDone: prev.deliveryDone,
+        pendingInvoice: prev.pendingInvoice,
         ratePerGram: prev.ratePerGram,
         metalId: prev.metalId,
         purityId: prev.purityId,
@@ -1047,13 +1157,14 @@ export async function updatePurchase(
         invoiceNumber: purchase.invoiceNumber,
         paymentDone: purchase.paymentDone,
         deliveryDone: purchase.deliveryDone,
+        pendingInvoice: purchase.pendingInvoice,
         ratePerGram: purchase.ratePerGram,
         totalAmount: purchase.totalAmount,
         makingCharge: purchase.makingCharge,
         metalId: purchase.metalId,
         purityId: purchase.purityId,
         weightGrams: purchase.weightGrams,
-        stockReposted: stockRepostNeeded,
+        stockReposted,
       },
       description: `Purchase updated: ${purchase.invoiceNumber}`,
     });
@@ -1161,9 +1272,26 @@ export async function fixPurchaseRate(
 }
 
 /** Attach amountPaid + paymentStatus for register/UI. */
-export async function attachPurchasePaymentSummaries<T extends { id: string; totalAmount: string | number; paymentDone?: boolean }>(
+export async function attachPurchasePaymentSummaries<
+  T extends {
+    id: string;
+    totalAmount: string | number;
+    paymentDone?: boolean;
+    creditUsed?: string | number | null;
+    excessCredit?: string | number | null;
+  },
+>(
   rows: T[],
-): Promise<Array<T & { amountPaid: string; paymentStatus: InvoicePaymentStatus }>> {
+): Promise<
+  Array<
+    T & {
+      amountPaid: string;
+      paymentStatus: InvoicePaymentStatus;
+      creditUsed: string;
+      excessCredit: string;
+    }
+  >
+> {
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
   const payments = await Payment.findAll({
@@ -1176,9 +1304,19 @@ export async function attachPurchasePaymentSummaries<T extends { id: string; tot
     paidMap.set(id, (paidMap.get(id) || new Decimal(0)).plus(p.amount || 0));
   }
   return rows.map((row) => {
-    const amountPaid = (paidMap.get(row.id) || new Decimal(0)).toFixed(2);
+    const rawPaid = paidMap.get(row.id) || new Decimal(0);
+    const creditUsedDec = new Decimal(row.creditUsed || 0);
+    const excessCreditDec = new Decimal(row.excessCredit || 0);
+    const appliedCashBank = Decimal.max(0, rawPaid.minus(excessCreditDec));
+    const amountPaid = appliedCashBank.plus(creditUsedDec).toFixed(2);
     const paymentStatus = paymentStatusFromAmounts(row.totalAmount, amountPaid);
-    return { ...row, amountPaid, paymentStatus };
+    return {
+      ...row,
+      amountPaid,
+      paymentStatus,
+      creditUsed: creditUsedDec.toFixed(2),
+      excessCredit: excessCreditDec.toFixed(2),
+    };
   });
 }
 

@@ -4,6 +4,10 @@ import { ReportsChrome } from "@/frontend/components/reports/reports-chrome";
 import { DateFilterBar } from "@/frontend/components/ui/date-filter-bar";
 import { requireUser } from "@/backend/auth/session";
 import { ExchangeEntry, Payment, Purchase, Sale } from "@/backend/db";
+import { ensurePurchaseSchema } from "@/backend/db/ensure-purchase";
+import { ensureSaleSchema } from "@/backend/db/ensure-sale";
+import { ensureExchangeSchema } from "@/backend/db/ensure-exchange";
+import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
 import { businessToday } from "@/shared/utils/dates";
 import { formatCurrency, formatGrams } from "@/shared/utils/helpers";
 
@@ -15,6 +19,12 @@ export default async function DaybookPage({
   searchParams: Promise<{ date?: string; dateFrom?: string; dateTo?: string }>;
 }) {
   await requireUser();
+  await Promise.all([
+    ensurePurchaseSchema(),
+    ensureSaleSchema(),
+    ensureExchangeSchema(),
+    ensurePartyCreditSchema(),
+  ]);
   const query = await searchParams;
   const today = businessToday();
   const dateFrom = query.dateFrom || query.date || today;

@@ -20,6 +20,7 @@ import { Purchase } from "@/backend/db/models/Purchase";
 import { Sale } from "@/backend/db/models/Sale";
 import { runTransaction } from "@/backend/db";
 import { writeAudit } from "./audit-service";
+import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
 import { UnauthorizedError } from "./stock-service";
 import type { Role, CounterpartyType } from "@/backend/db/types";
 import {
@@ -370,6 +371,7 @@ async function nextSerialNumber(transaction: Transaction): Promise<string> {
 }
 
 export async function getCounterparty(id: string) {
+  await ensurePartyCreditSchema();
   const cp = await Counterparty.findByPk(id);
   if (!cp) throw new Error(`Counterparty ${id} not found.`);
 
@@ -393,6 +395,7 @@ export async function listCounterparties(filters?: {
   isActive?: boolean;
   search?: string;
 }) {
+  await ensurePartyCreditSchema();
   const where: any = {};
 
   if (filters?.type) {

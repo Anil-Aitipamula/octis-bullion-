@@ -70,9 +70,12 @@ export const CreateSaleSchema = z
     notes: z.string().optional(),
     items: z.array(SaleItemSchema).min(1).optional(),
     deliveryDone: z.boolean().optional().default(false),
+    pendingInvoice: z.boolean().optional(),
     paymentStatus: z.enum(["PENDING", "PARTIAL", "PAID"]).optional().default("PENDING"),
     cashAmount: z.string().optional(),
     bankAmount: z.string().optional(),
+    creditUsed: optionalNonNegative("Credit amount"),
+    creditBook: z.enum(["CUSTOMER", "VENDOR"]).optional(),
     bankAccountId: z.string().optional(),
   })
   .superRefine((data, ctx) => {
@@ -165,6 +168,8 @@ export const UpdateSaleSchema = z.object({
   paymentStatus: z.enum(["PENDING", "PARTIAL", "PAID"]).optional(),
   cashAmount: z.string().optional(),
   bankAmount: z.string().optional(),
+  creditUsed: optionalNonNegative("Credit amount"),
+  creditBook: z.enum(["CUSTOMER", "VENDOR"]).optional(),
   bankAccountId: z.string().optional(),
   fulfillmentKey: z
     .enum([

@@ -11,6 +11,7 @@ import {
 } from "@/backend/db";
 import { getDebitCreditReport } from "@/backend/services/debit-credit-report";
 import { listPendingInvoicePurchases } from "@/backend/services/purchase-service";
+import { listPendingInvoiceExchanges } from "@/backend/services/exchange-service";
 import {
   getPurchaseRegisterReport,
   getSalesRegisterReport,
@@ -20,6 +21,8 @@ import { listPendingInvoiceSales } from "@/backend/services/sale-service";
 import { ensureExchangeSchema } from "@/backend/db/ensure-exchange";
 import { ensurePaymentSchema } from "@/backend/db/ensure-payment";
 import { ensurePurchaseSchema } from "@/backend/db/ensure-purchase";
+import { ensureSaleSchema } from "@/backend/db/ensure-sale";
+import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
 import { ensureRefineSchema } from "@/backend/db/ensure-refine";
 import { getShopMoneyBalances } from "@/backend/services/shop-money-service";
 import { ensureRateBlockSchema } from "@/backend/services/rate-block-service";
@@ -180,7 +183,9 @@ export async function getDashboardSnapshot(filters: DashboardFilters = {}): Prom
     ensureExchangeSchema(),
     ensureRefineSchema(),
     ensurePurchaseSchema(),
+    ensureSaleSchema(),
     ensurePaymentSchema(),
+    ensurePartyCreditSchema(),
   ]);
   const reportFilters = { dateFrom: dateFrom || undefined, dateTo: dateTo || undefined };
   const month = dateFrom || dateTo ? null : monthToDate();
@@ -196,6 +201,7 @@ export async function getDashboardSnapshot(filters: DashboardFilters = {}): Prom
     debitCredit,
     pendingPurchases,
     pendingSales,
+    pendingExchanges,
     activeParties,
     activeBookings,
     recentPurchases,
@@ -221,6 +227,7 @@ export async function getDashboardSnapshot(filters: DashboardFilters = {}): Prom
     getDebitCreditReport(reportFilters),
     listPendingInvoicePurchases(reportFilters),
     listPendingInvoiceSales(reportFilters),
+    listPendingInvoiceExchanges(reportFilters),
     Counterparty.count({ where: { isActive: true } }),
     RateBlock.count({
       where: { status: "ACTIVE", validUntil: { [Op.gte]: new Date() } },
@@ -324,7 +331,7 @@ export async function getDashboardSnapshot(filters: DashboardFilters = {}): Prom
       payable: debitCredit.totals.credit,
       balance: debitCredit.totals.balance,
     },
-    pendingInvoices: pendingPurchases.length + pendingSales.length,
+    pendingInvoices: pendingPurchases.length + pendingSales.length + pendingExchanges.length,
     activeParties,
     activeBookings,
     activity: {

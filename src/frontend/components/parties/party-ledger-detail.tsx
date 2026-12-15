@@ -24,6 +24,8 @@ type Outstanding = {
   supplierPayableOutstanding: string | number;
   customerReceivableOutstanding: string | number;
   netOutstanding: string | number;
+  storeCreditBalance?: string | number;
+  vendorCreditBalance?: string | number;
   recentTransactions: LedgerLine[];
 };
 
@@ -170,6 +172,30 @@ export function PartyLedgerDetail({
             </div>
           ))}
         </div>
+        {(Number(outstanding.storeCreditBalance || 0) > 0 || Number(outstanding.vendorCreditBalance || 0) > 0) && (
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            {Number(outstanding.storeCreditBalance || 0) > 0 && (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2">
+                <div className="text-[10px] font-bold uppercase text-emerald-800">
+                  Customer Store Credit Available
+                </div>
+                <div className="font-mono text-sm font-bold text-emerald-900">
+                  {formatCurrency(String(outstanding.storeCreditBalance))}
+                </div>
+              </div>
+            )}
+            {Number(outstanding.vendorCreditBalance || 0) > 0 && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2">
+                <div className="text-[10px] font-bold uppercase text-amber-800">
+                  Vendor Credit / Advance Available
+                </div>
+                <div className="font-mono text-sm font-bold text-amber-900">
+                  {formatCurrency(String(outstanding.vendorCreditBalance))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {isAdmin && (

@@ -52,6 +52,8 @@ export interface CounterpartyAttributes {
   vendorCode?: string | null;
   vendorType?: string | null;
   tags?: string[] | null;
+  storeCreditBalance?: number | string | null;
+  vendorCreditBalance?: number | string | null;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -104,6 +106,8 @@ export type CounterpartyCreationAttributes = Optional<
   | "vendorCode"
   | "vendorType"
   | "tags"
+  | "storeCreditBalance"
+  | "vendorCreditBalance"
   | "createdAt"
   | "updatedAt"
 >;
@@ -157,6 +161,8 @@ export class Counterparty extends Model<CounterpartyAttributes, CounterpartyCrea
   declare vendorCode: string | null;
   declare vendorType: string | null;
   declare tags: string[] | null;
+  declare storeCreditBalance: number | string;
+  declare vendorCreditBalance: number | string;
   declare readonly createdAt: Date;
   declare readonly updatedAt: Date;
 }
@@ -247,6 +253,16 @@ Counterparty.init(
       type: DataTypes.JSON,
       allowNull: true,
       defaultValue: [],
+    },
+    storeCreditBalance: {
+      type: DataTypes.DECIMAL(16, 2),
+      allowNull: false,
+      defaultValue: 0,
+    },
+    vendorCreditBalance: {
+      type: DataTypes.DECIMAL(16, 2),
+      allowNull: false,
+      defaultValue: 0,
     },
   },
   {

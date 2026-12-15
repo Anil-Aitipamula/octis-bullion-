@@ -35,6 +35,7 @@ export default async function ExchangesPage() {
               phone: party.phone,
               serialNumber: party.serialNumber,
               alias: party.alias,
+              city: party.city,
             }))}
           parties={parties
             .filter((party) => party.type === "SUPPLIER" || party.type === "BOTH")
@@ -44,6 +45,7 @@ export default async function ExchangesPage() {
               phone: party.phone,
               serialNumber: party.serialNumber,
               alias: party.alias,
+              city: party.city,
             }))}
           metals={metals.map((metal) => ({
             id: metal.id,
@@ -106,8 +108,11 @@ export default async function ExchangesPage() {
                 | null) || "CASH",
             bankAccountId: (entry as { bankAccountId?: string | null }).bankAccountId || "",
             amountPaid: (entry as { amountPaid?: string }).amountPaid || "0",
+            creditUsed: (entry as { creditUsed?: string }).creditUsed || "0",
+            excessCredit: (entry as { excessCredit?: string }).excessCredit || "0",
             settlementDue: (entry as { settlementDue?: string }).settlementDue || "0",
             paymentStatus: (entry as { paymentStatus?: "PENDING" | "PARTIAL" | "PAID" }).paymentStatus,
+            pendingInvoice: entry.pendingInvoice,
             status: entry.status,
             cancelReason: entry.cancelReason || "",
             items: (entry.items || []).map((item) => ({

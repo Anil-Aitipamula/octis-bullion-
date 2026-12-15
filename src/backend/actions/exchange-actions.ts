@@ -8,8 +8,9 @@ import {
   deleteExchangeDraft,
   cancelExchange,
   recordExchangePayment,
+  setExchangePendingInvoice,
 } from "@/backend/services/exchange-service";
-import { SaveExchangeSchema, ExchangeCashBankSchema } from "@/backend/validations/exchange";
+import { SaveExchangeSchema, ExchangeCashBankSchema, ExchangeBillStatusSchema } from "@/backend/validations/exchange";
 import { CancelTransactionSchema } from "@/backend/validations/purchase";
 import { sanitizeErrorMessage } from "@/shared/utils/errors";
 import { serializeForClient } from "@/shared/utils/serialize";
@@ -20,6 +21,10 @@ function refresh() {
   revalidatePath("/stock");
   revalidatePath("/transactions");
   revalidatePath("/dashboard");
+  revalidatePath("/customers");
+  revalidatePath("/parties");
+  revalidatePath("/outstanding");
+  revalidatePath("/reports/pending-invoices");
 }
 
 export async function saveExchangeAction(formData: unknown) {
@@ -41,13 +46,21 @@ export async function saveExchangeAction(formData: unknown) {
 
 export async function postExchangeAction(
   exchangeId: string,
-  cashBank?: { cashAmount?: string; bankAmount?: string; bankAccountId?: string | null },
+  cashBank?: {
+    cashAmount?: string;
+    bankAmount?: string;
+    creditUsed?: string;
+    creditBook?: "CUSTOMER" | "VENDOR";
+    bankAccountId?: string | null;
+  },
 ) {
   try {
     const user = await requireUser();
     const posted = await postExchange(user.id, user.role, exchangeId, {
       cashAmount: cashBank?.cashAmount,
       bankAmount: cashBank?.bankAmount,
+      creditUsed: cashBank?.creditUsed,
+      creditBook: cashBank?.creditBook,
       bankAccountId: cashBank?.bankAccountId,
     });
     refresh();
@@ -64,12 +77,28 @@ export async function recordExchangePaymentAction(formData: unknown) {
     const saved = await recordExchangePayment(user.id, user.role, parsed.exchangeId, {
       cashAmount: parsed.cashAmount,
       bankAmount: parsed.bankAmount,
+      creditUsed: parsed.creditUsed,
+      creditBook: parsed.creditBook,
       bankAccountId: parsed.bankAccountId,
     });
     refresh();
     return { success: true, data: serializeForClient(saved) };
   } catch (err: unknown) {
     return { success: false, error: sanitizeErrorMessage(err, "Failed to record exchange payment") };
+  }
+}
+
+export async function setExchangePendingInvoiceAction(formData: unknown) {
+  try {
+    const user = await requireUser();
+    const { id, pendingInvoice } = ExchangeBillStatusSchema.parse(formData);
+    await setExchangePendingInvoice(user.id, id, pendingInvoice);
+    revalidatePath("/exchanges");
+    revalidatePath("/reports/pending-invoices");
+    revalidatePath("/dashboard");
+    return { success: true };
+  } catch (err: unknown) {
+    return { success: false, error: sanitizeErrorMessage(err, "Failed to update bill status") };
   }
 }
 

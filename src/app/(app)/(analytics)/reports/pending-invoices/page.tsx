@@ -3,6 +3,7 @@ import { ReportFilters } from "@/frontend/components/reports/report-filters";
 import { requireUser } from "@/backend/auth/session";
 import { listPendingInvoicePurchases } from "@/backend/services/purchase-service";
 import { listPendingInvoiceSales } from "@/backend/services/sale-service";
+import { listPendingInvoiceExchanges } from "@/backend/services/exchange-service";
 import { Metal, Purity } from "@/backend/db";
 import { PendingInvoicesView } from "./pending-invoices-view";
 
@@ -29,11 +30,12 @@ export default async function PendingInvoicesPage(props: PageProps) {
     purityId: searchParams.purityId,
     search: searchParams.search,
   };
-  const [metals, purities, purchases, sales] = await Promise.all([
+  const [metals, purities, purchases, sales, exchanges] = await Promise.all([
     Metal.findAll({ where: { isActive: true }, attributes: ["id", "name", "code"], raw: true }),
     Purity.findAll({ where: { isActive: true }, attributes: ["id", "label", "metalId"], raw: true }),
     listPendingInvoicePurchases(filters),
     listPendingInvoiceSales(filters),
+    listPendingInvoiceExchanges(filters),
   ]);
 
   const rows = [
@@ -49,6 +51,7 @@ export default async function PendingInvoicesPage(props: PageProps) {
     weightGrams: String(purchase.weightGrams),
     ratePerGram: String(purchase.ratePerGram),
     totalAmount: String(purchase.totalAmount),
+    paymentMode: purchase.paymentMode,
     status: purchase.status,
   })),
     ...sales.map((sale) => ({
@@ -63,14 +66,30 @@ export default async function PendingInvoicesPage(props: PageProps) {
       weightGrams: String(sale.weightGrams),
       ratePerGram: String(sale.ratePerGram),
       totalAmount: String(sale.totalAmount),
+      paymentMode: sale.paymentMode,
       status: sale.status,
+    })),
+    ...exchanges.map((exchange) => ({
+      id: exchange.id,
+      kind: "Exchange" as const,
+      invoiceNumber: exchange.voucherNumber,
+      date: new Date(exchange.date).toISOString(),
+      supplierName: exchange.partyName,
+      supplierContact: exchange.contactNumber,
+      metalName: exchange.metal?.name || "",
+      purityLabel: exchange.purity?.label || "",
+      weightGrams: String(exchange.fineWeight ?? exchange.grossWeight),
+      ratePerGram: exchange.ratePerGram,
+      totalAmount: exchange.totalAmount,
+      paymentMode: exchange.paymentMode || "CASH",
+      status: exchange.status,
     })),
   ].sort((a, b) => b.date.localeCompare(a.date));
 
   return (
     <ReportsChrome
       title="Pending invoices"
-      subtitle="Bank purchases and sales marked pending. Each row is the original transaction."
+      subtitle="Purchases, sales, and exchanges with a pending bill."
     >
       <ReportFilters
         metals={metals}

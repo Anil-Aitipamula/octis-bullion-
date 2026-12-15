@@ -19,6 +19,16 @@ const positiveDecimalString = (field: string) =>
       { message: `${field} must be a positive number` },
     );
 
+const optionalNonNegative = (label: string) =>
+  z
+    .string()
+    .optional()
+    .refine((value) => {
+      if (value == null || value.trim() === "") return true;
+      const n = parseFloat(value);
+      return !isNaN(n) && n >= 0;
+    }, { message: `${label} cannot be negative` });
+
 export const CreatePurchaseSchema = z
   .object({
     invoiceNumber: z.string().optional().default(""),
@@ -43,9 +53,12 @@ export const CreatePurchaseSchema = z
       .default("CASH"),
     notes: z.string().optional(),
     deliveryDone: z.boolean().optional().default(false),
+    pendingInvoice: z.boolean().optional(),
     paymentStatus: z.enum(["PENDING", "PARTIAL", "PAID"]).optional().default("PENDING"),
     cashAmount: z.string().optional(),
     bankAmount: z.string().optional(),
+    creditUsed: optionalNonNegative("Credit amount"),
+    creditBook: z.enum(["CUSTOMER", "VENDOR"]).optional(),
     bankAccountId: z.string().optional(),
   })
   .refine(
@@ -92,6 +105,8 @@ export const UpdatePurchaseSchema = z.object({
   paymentStatus: z.enum(["PENDING", "PARTIAL", "PAID"]).optional(),
   cashAmount: z.string().optional(),
   bankAmount: z.string().optional(),
+  creditUsed: optionalNonNegative("Credit amount"),
+  creditBook: z.enum(["CUSTOMER", "VENDOR"]).optional(),
   bankAccountId: z.string().optional(),
   fulfillmentKey: z
     .enum([

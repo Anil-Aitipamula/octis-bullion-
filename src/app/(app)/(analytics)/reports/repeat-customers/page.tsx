@@ -1,9 +1,11 @@
 import { ReportsChrome } from "@/frontend/components/reports/reports-chrome";
 import { getRepeatCustomers } from "@/backend/services/operational-report-service";
 import { requireUser } from "@/backend/auth/session";
+import { ensureExchangeSchema } from "@/backend/db/ensure-exchange";
 
 export default async function RepeatCustomers() {
   await requireUser();
+  await ensureExchangeSchema();
   const rows = await getRepeatCustomers();
 
   return (

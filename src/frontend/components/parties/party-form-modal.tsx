@@ -23,6 +23,7 @@ interface PartyFormModalProps {
   record?: Record<string, unknown> | null;
   submitting?: boolean;
   formError?: string | null;
+  zIndexClass?: string;
 }
 
 export function PartyFormModal({
@@ -34,6 +35,7 @@ export function PartyFormModal({
   record = null,
   submitting = false,
   formError = null,
+  zIndexClass = "z-50",
 }: PartyFormModalProps) {
   if (!isOpen) return null;
 
@@ -42,7 +44,7 @@ export function PartyFormModal({
 
   return (
     <div
-      className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
+      className={`modal-backdrop fixed inset-0 ${zIndexClass} flex items-center justify-center p-4`}
       onClick={onClose}
     >
       <div

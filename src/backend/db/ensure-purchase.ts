@@ -1,12 +1,10 @@
+import { QueryTypes } from "sequelize";
 import { sequelize } from "./sequelize";
+import { execAddColumnSafe, runEnsureSchemaOnce } from "./ensure-schema-lock";
 
-/** Run once per process — avoid information_schema round-trips on every /purchases load. */
-let ensurePromise: Promise<void> | null = null;
-
-/** Ensure purchase payment/delivery/MC columns exist. */
-export async function ensurePurchaseSchema() {
-  if (ensurePromise) return ensurePromise;
-  ensurePromise = (async () => {
+/** Ensure purchase payment/delivery/MC columns exist (MySQL + Postgres). */
+export function ensurePurchaseSchema() {
+  return runEnsureSchemaOnce("purchase", async () => {
     const postgres = sequelize.getDialect() === "postgres";
     const columns: Array<{ name: string; mysql: string; postgres: string }> = [
       { name: "paymentDone", mysql: "TINYINT(1) NOT NULL DEFAULT 0", postgres: "boolean NOT NULL DEFAULT false" },
@@ -20,31 +18,23 @@ export async function ensurePurchaseSchema() {
       { name: "denominationId", mysql: "VARCHAR(191) NULL", postgres: "varchar(191)" },
     ];
 
-    for (const column of columns) {
-      if (postgres) {
-        const [rows] = await sequelize.query(
-          `SELECT 1 AS ok FROM information_schema.columns
-           WHERE table_schema = current_schema() AND table_name = 'purchase' AND column_name = :name`,
-          { replacements: { name: column.name } },
-        );
-        if ((rows as unknown[]).length === 0) {
-          await sequelize.query(`ALTER TABLE purchase ADD COLUMN "${column.name}" ${column.postgres}`);
-        }
-        continue;
-      }
+    const existingRows = (await sequelize.query(
+      postgres
+        ? `SELECT column_name AS name FROM information_schema.columns
+           WHERE table_schema = current_schema() AND table_name = 'purchase'`
+        : `SELECT COLUMN_NAME AS name FROM information_schema.columns
+           WHERE table_schema = DATABASE() AND table_name = 'purchase'`,
+      { type: QueryTypes.SELECT },
+    )) as Array<{ name: string }>;
+    const existing = new Set(existingRows.map((r) => r.name.toLowerCase()));
 
-      const [rows] = await sequelize.query(
-        `SELECT 1 AS ok FROM information_schema.columns
-         WHERE table_schema = DATABASE() AND table_name = 'purchase' AND column_name = :name`,
-        { replacements: { name: column.name } },
+    for (const column of columns) {
+      if (existing.has(column.name.toLowerCase())) continue;
+      await execAddColumnSafe(
+        postgres
+          ? `ALTER TABLE purchase ADD COLUMN "${column.name}" ${column.postgres}`
+          : `ALTER TABLE purchase ADD COLUMN ${column.name} ${column.mysql}`,
       );
-      if ((rows as unknown[]).length === 0) {
-        await sequelize.query(`ALTER TABLE purchase ADD COLUMN ${column.name} ${column.mysql}`);
-      }
     }
-  })().catch((err) => {
-    ensurePromise = null;
-    throw err;
   });
-  return ensurePromise;
 }
