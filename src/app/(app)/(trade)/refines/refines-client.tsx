@@ -13,7 +13,7 @@ import {
   cancelRefinePLTransferAction,
 } from "@/backend/actions/refine-actions";
 import { DateFilterBar, useUrlDateRange } from "@/frontend/components/ui/date-filter-bar";
-import { inDateRange } from "@/shared/utils/dates";
+import { inDateRange, shopCalendarDay, shopDayKey } from "@/shared/utils/dates";
 import { MetalPurityField } from "@/frontend/components/ui/metal-purity-field";
 import { findPurityRow, type PurityRow } from "@/shared/purity/match";
 import { formatGrams } from "@/shared/utils/helpers";
@@ -269,7 +269,7 @@ export function RefinesClient({
     setEditingId("");
     setStatus("");
     setVoucherNumber(`RF-${Date.now().toString().slice(-6)}`);
-    setDate(new Date().toISOString().slice(0, 10));
+    setDate(shopCalendarDay(new Date()));
     const mid = metals[0]?.id || "";
     setMetalId(mid);
     setCounterpartyId("");
@@ -306,7 +306,7 @@ export function RefinesClient({
     setEditingId(entry.id);
     setStatus(entry.status || "DRAFT");
     setVoucherNumber(entry.voucherNumber);
-    setDate(entry.date.slice(0, 10));
+    setDate(shopDayKey(entry.date));
     setMetalId(entry.metalId);
     setCounterpartyId(entry.counterpartyId);
     setPartyName(entry.partyName);
@@ -446,7 +446,7 @@ export function RefinesClient({
               const pl = safeDec(entry.inFine)?.minus(safeDec(entry.outFine) || 0) || null;
               return (
                 <tr key={entry.id}>
-                  <td>{entry.date.slice(0, 10)}</td>
+                  <td>{shopDayKey(entry.date)}</td>
                   <td className="font-mono">{entry.voucherNumber}</td>
                   <td>{entry.partyName}</td>
                   <td style={{ color: entry.metalCode === "SILVER" ? "#9CA3AF" : "#C59A58" }}>
@@ -841,7 +841,7 @@ export function RefinesClient({
                   key={transfer.id}
                   className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--gs-border)] px-2 py-1 text-[11px]"
                 >
-                  <span className="font-mono">{transfer.transferDate.slice(0, 10)}</span>
+                  <span className="font-mono">{shopDayKey(transfer.transferDate)}</span>
                   <span>{transfer.destinationAccount}</span>
                   <span className="font-mono">₹{transfer.amount}</span>
                   <span>{transfer.status}</span>
@@ -880,7 +880,7 @@ export function RefinesClient({
                       startTransition(async () => {
                         const result = await createRefinePLTransferAction({
                           refineId: editingId,
-                          transferDate: new Date().toISOString().slice(0, 10),
+                          transferDate: shopCalendarDay(new Date()),
                           amount: transferAmount,
                           destinationAccount,
                           reference,

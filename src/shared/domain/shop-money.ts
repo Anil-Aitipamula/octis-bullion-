@@ -1,4 +1,5 @@
 import Decimal from "decimal.js";
+import { shopDayKey } from "@/shared/utils/dates";
 
 export type ShopPaymentMode = "CASH" | "BANK_TRANSFER" | "UPI" | "RTGS_NEFT" | "OTHER";
 
@@ -18,10 +19,7 @@ export interface ShopMoneyBalances {
 }
 
 function dayKey(value: Date | string): string {
-  if (typeof value === "string") return value.slice(0, 10);
-  const month = String(value.getMonth() + 1).padStart(2, "0");
-  const day = String(value.getDate()).padStart(2, "0");
-  return `${value.getFullYear()}-${month}-${day}`;
+  return shopDayKey(value);
 }
 
 /**
@@ -34,7 +32,7 @@ export function shopMoneyFromPayments(
   closing?: { closingDate: string; physicalBalance: Decimal | string | number } | null
 ): ShopMoneyBalances {
   const opening = new Decimal(closing?.physicalBalance || 0);
-  const closingDate = closing?.closingDate?.slice(0, 10) || null;
+  const closingDate = shopDayKey(closing?.closingDate) || null;
   let cashAfter = new Decimal(0);
   let bank = new Decimal(0);
   const modes = new Map<string, Decimal>();

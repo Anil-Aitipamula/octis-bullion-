@@ -17,6 +17,7 @@ import { ExchangeEntry, ExchangeItem, Metal } from "@/backend/db";
 import { ensureExchangeSchema } from "@/backend/db/ensure-exchange";
 import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
 import { lineMetrics } from "@/shared/assay/line-metrics";
+import { shopCalendarDay, shopDayEnd, shopDayStart } from "@/shared/utils/dates";
 
 export type ExchangeReportLine = {
   id: string;
@@ -55,19 +56,18 @@ export type ExchangeReportResult = {
 };
 
 function dayStart(iso: string) {
-  return new Date(`${iso}T00:00:00`);
+  return shopDayStart(iso);
 }
 
 function dayEnd(iso: string) {
-  return new Date(`${iso}T23:59:59.999`);
+  return shopDayEnd(iso);
 }
 
 function isoDate(value: Date | string) {
-  if (typeof value === "string") return value.slice(0, 10);
-  const y = value.getFullYear();
-  const m = String(value.getMonth() + 1).padStart(2, "0");
-  const d = String(value.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  const parsed = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(parsed.getTime())) return "";
+  return shopCalendarDay(parsed);
 }
 
 type ItemPlain = {

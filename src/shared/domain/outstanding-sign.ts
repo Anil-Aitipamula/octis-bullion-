@@ -1,4 +1,5 @@
 import Decimal from "decimal.js";
+import { shopDayKey } from "@/shared/utils/dates";
 
 /** Existing cash net. Positive means the party owes the shop. */
 export function rawCashNet(input: {
@@ -77,8 +78,7 @@ export function openingInRange(
   const credit = new Decimal(party.openingCredit || 0);
   if (debit.isZero() && credit.isZero()) return { debit, credit };
   if (!filters.dateFrom && !filters.dateTo) return { debit, credit };
-  const raw = party.openingBalanceDate;
-  const date = raw instanceof Date ? raw.toISOString().slice(0, 10) : String(raw || "").slice(0, 10);
+  const date = shopDayKey(party.openingBalanceDate ?? null);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { debit: new Decimal(0), credit: new Decimal(0) };
   if (filters.dateFrom && date < filters.dateFrom) return { debit: new Decimal(0), credit: new Decimal(0) };
   if (filters.dateTo && date > filters.dateTo) return { debit: new Decimal(0), credit: new Decimal(0) };

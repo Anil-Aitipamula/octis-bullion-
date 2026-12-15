@@ -43,7 +43,7 @@ function DateFilterBarInner({
   defaultPeriod?: DatePeriod;
   showLabel?: boolean;
 }) {
-  const { dateFrom, dateTo, period, setPeriod, setFrom, setTo } = useUrlDateRange({
+  const { dateFrom, dateTo, period, setPeriod, pushDates } = useUrlDateRange({
     defaultPeriod,
   });
 
@@ -54,8 +54,7 @@ function DateFilterBarInner({
         onPeriodChange={setPeriod}
         from={dateFrom}
         to={dateTo}
-        onFromChange={setFrom}
-        onToChange={setTo}
+        onRangeChange={(from, to) => pushDates(from, to, "custom")}
       />
       {showLabel && (dateFrom || dateTo) ? (
         <span className="text-[11px] font-medium text-[var(--brown-light)]">

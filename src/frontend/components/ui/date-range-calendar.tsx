@@ -29,12 +29,14 @@ export function DateRangeCalendarPicker({
   to,
   onFromChange,
   onToChange,
+  onRangeChange,
   className,
 }: {
   from?: string;
   to?: string;
   onFromChange?: (value: string) => void;
   onToChange?: (value: string) => void;
+  onRangeChange?: (from: string, to: string) => void;
   className?: string;
 }) {
   const fromDate = parseYmd(from);
@@ -53,6 +55,10 @@ export function DateRangeCalendarPicker({
   }, [open, from, to]);
 
   function applyRange(nextFrom: string, nextTo: string) {
+    if (onRangeChange) {
+      onRangeChange(nextFrom, nextTo);
+      return;
+    }
     onFromChange?.(nextFrom);
     onToChange?.(nextTo);
   }
@@ -81,6 +87,10 @@ export function DateRangeCalendarPicker({
   }
 
   function clearDates() {
+    if (onRangeChange) {
+      onRangeChange("", "");
+      return;
+    }
     onFromChange?.("");
     onToChange?.("");
   }

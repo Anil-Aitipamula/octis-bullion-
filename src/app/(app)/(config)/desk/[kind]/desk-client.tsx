@@ -11,6 +11,7 @@ import {
   updateOperationalRecordAction,
 } from "@/backend/actions/operational-actions";
 import { DateFilterBar } from "@/frontend/components/ui/date-filter-bar";
+import { shopCalendarDay, shopDayKey } from "@/shared/utils/dates";
 
 export interface DeskRow {
   id: string;
@@ -62,7 +63,7 @@ export function DeskClient({
   function payload(form: FormData) {
     return {
       kind,
-      date: String(form.get("date") || new Date().toISOString().slice(0, 10)),
+      date: String(form.get("date") || shopCalendarDay(new Date())),
       partyName: parties.find((party) => party.id === String(form.get("counterpartyId") || ""))?.name || String(form.get("partyName") || ""),
       counterpartyId: String(form.get("counterpartyId") || ""),
       title: String(form.get("title") || ""),
@@ -95,7 +96,7 @@ export function DeskClient({
         if (!result.success) setError(result.error || "Save failed");
         else { setError(""); event.currentTarget.reset(); router.refresh(); }
       }}>
-        <input name="date" type="date" required defaultValue={new Date().toISOString().slice(0, 10)} className={inputClass} />
+        <input name="date" type="date" required defaultValue={shopCalendarDay(new Date())} className={inputClass} />
         <select name="counterpartyId" className={inputClass}><option value="">Party</option>{parties.map((party) => <option key={party.id} value={party.id}>{party.name}</option>)}</select>
         <input name="partyName" placeholder="Name if not in the list" className={inputClass} />
         <input name="title" placeholder="Title or item" className={inputClass} />
@@ -128,7 +129,7 @@ export function DeskClient({
             {rows.map((row) => (
               <tr key={row.id} className="border-t border-[var(--border-primary)]">
                 <td className="p-2 font-mono">{row.recordNumber}</td>
-                <td>{row.date.slice(0, 10)}</td>
+                <td>{shopDayKey(row.date)}</td>
                 <td>{row.partyName || "—"}</td>
                 <td>{row.title || row.detail || "—"}</td>
                 <td className="font-mono">{row.weight || "—"}</td>
@@ -177,7 +178,7 @@ export function DeskClient({
           if (!result.success) setError(result.error || "Update failed");
           else { setEditing(null); router.refresh(); }
         }}>
-          <input name="date" type="date" required defaultValue={row.date.slice(0, 10)} className={inputClass} />
+          <input name="date" type="date" required defaultValue={shopDayKey(row.date)} className={inputClass} />
           <select name="counterpartyId" defaultValue={row.counterpartyId || ""} className={inputClass}><option value="">Party</option>{parties.map((party) => <option key={party.id} value={party.id}>{party.name}</option>)}</select>
           <input name="title" defaultValue={row.title || ""} className={inputClass} />
           <input name="weight" defaultValue={row.weight || ""} className={`${inputClass} font-mono`} />

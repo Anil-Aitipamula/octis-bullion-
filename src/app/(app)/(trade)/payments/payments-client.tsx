@@ -30,7 +30,7 @@ import {
 import { DateFilterBar, useUrlDateRange } from "@/frontend/components/ui/date-filter-bar";
 import { PartyCustomerSelectRow } from "@/frontend/components/parties/party-customer-select-row";
 import { GsKpiCard, GsKpiGrid } from "@/frontend/components/ui/gs-kpi";
-import { inDateRange } from "@/shared/utils/dates";
+import { inDateRange, shopCalendarDay, shopDayKey } from "@/shared/utils/dates";
 import { PaymentVoucherSlipDialog } from "@/frontend/components/payments/payment-voucher-slip-dialog";
 import { invoicePrintSettlement } from "@/shared/print/invoice-voucher-print";
 import Decimal from "decimal.js";
@@ -154,7 +154,7 @@ export function PaymentsClient({
   const [amount, setAmount] = useState("");
   const [paymentMode, setPaymentMode] = useState<"CASH" | "BANK_TRANSFER" | "UPI" | "RTGS_NEFT" | "OTHER">("CASH");
   const [bankAccountId, setBankAccountId] = useState("");
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => shopCalendarDay(new Date()));
   const [referenceNumber, setReferenceNumber] = useState("");
   const [linkedPurchaseId, setLinkedPurchaseId] = useState("");
   const [linkedSaleId, setLinkedSaleId] = useState("");
@@ -531,7 +531,7 @@ export function PaymentsClient({
     setAmount(payment.amount);
     setPaymentMode(payment.paymentMode as typeof paymentMode);
     setBankAccountId(payment.bankAccountId || "");
-    setDate(payment.date.slice(0, 10));
+    setDate(shopDayKey(payment.date) || shopCalendarDay(new Date()));
     setReferenceNumber(payment.referenceNumber || "");
     setLinkedPurchaseId(payment.linkedPurchaseId || "");
     setLinkedSaleId(payment.linkedSaleId || "");
@@ -1356,7 +1356,7 @@ export function PaymentsClient({
                     className="input-gold w-full text-sm"
                   />
                   <p className="text-[11px] text-[var(--brown-light)]">
-                    Changes to the amount, date, party, direction, payment mode, or invoice reverse this voucher and post a replacement.
+                    The same voucher stays posted. Amount, date, party, direction, mode, and invoice update the posting on this number.
                   </p>
                 </div>
               )}

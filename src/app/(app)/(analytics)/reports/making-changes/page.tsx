@@ -4,6 +4,7 @@ import { requireUser } from "@/backend/auth/session";
 import { Metal, Purity } from "@/backend/db";
 import { listSales } from "@/backend/services/sale-service";
 import { findMakingChanges } from "@/shared/utils/making-compare";
+import { shopDayKey } from "@/shared/utils/dates";
 import { MakingChangesView } from "./making-changes-view";
 
 export const metadata = { title: "Making Changes — Bullion Reports" };
@@ -56,7 +57,7 @@ export default async function MakingChangesPage(props: PageProps) {
   const rows = findMakingChanges(history).filter((row) => {
     if (searchParams.metalId && row.metalId !== searchParams.metalId) return false;
     if (searchParams.purityId && row.purityId !== searchParams.purityId) return false;
-    const day = row.date.slice(0, 10);
+    const day = shopDayKey(row.date);
     if (searchParams.dateFrom && day < searchParams.dateFrom) return false;
     if (searchParams.dateTo && day > searchParams.dateTo) return false;
     if (!query) return true;

@@ -45,6 +45,7 @@ import {
   reverseWriteOffsForWhereInTransaction,
 } from "./party-writeoff-service";
 import { resolvePartyCreditBook, type PartyCreditBook } from "@/shared/utils/party-credit-book";
+import { shopDayEnd, shopDayStart } from "@/shared/utils/dates";
 import { writeAudit } from "./audit-service";
 import { ensureOperationalSchema } from "@/backend/db/ensure-operational";
 import { reverseOrderFulfilmentsForSale } from "./order-fulfilment";
@@ -1718,8 +1719,8 @@ export async function listPendingInvoiceSales(filters?: {
 
   if (filters?.dateFrom || filters?.dateTo) {
     where.date = {};
-    if (filters.dateFrom) where.date[Op.gte] = new Date(`${filters.dateFrom}T00:00:00`);
-    if (filters.dateTo) where.date[Op.lte] = new Date(`${filters.dateTo}T23:59:59`);
+    if (filters.dateFrom) where.date[Op.gte] = shopDayStart(filters.dateFrom);
+    if (filters.dateTo) where.date[Op.lte] = shopDayEnd(filters.dateTo);
   }
   if (filters?.search?.trim()) {
     const q = `%${filters.search.trim()}%`;

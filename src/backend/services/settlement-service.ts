@@ -18,6 +18,7 @@ import {
   BankLedger,
 } from "../db";
 import { cancelPostedPaymentsInTransaction, getPartyOutstanding } from "./payment-service";
+import { shopCalendarDay } from "@/shared/utils/dates";
 import { modeRequiresBankAccount } from "./bank-account-service";
 import { ensureSaleItemSchema } from "@/backend/db/ensure-sale-item";
 import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
@@ -77,7 +78,7 @@ export interface PartyDualBalanceResult {
 async function generateSettlementNumber(): Promise<string> {
   const prefix = "SET";
   const now = new Date();
-  const dateStr = now.toISOString().slice(0, 10).replace(/-/g, "");
+  const dateStr = shopCalendarDay(now).replace(/-/g, "");
   const likePattern = `${prefix}-${dateStr}-%`;
 
   const count = await PartySettlement.count({

@@ -8,7 +8,7 @@ import { ensurePurchaseSchema } from "@/backend/db/ensure-purchase";
 import { ensureSaleSchema } from "@/backend/db/ensure-sale";
 import { ensureExchangeSchema } from "@/backend/db/ensure-exchange";
 import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
-import { businessToday } from "@/shared/utils/dates";
+import { shopCalendarDay, shopDayEnd, shopDayStart } from "@/shared/utils/dates";
 import { formatCurrency, formatGrams } from "@/shared/utils/helpers";
 
 export const metadata = { title: "Daybook — Bullion Reports" };
@@ -26,11 +26,11 @@ export default async function DaybookPage({
     ensurePartyCreditSchema(),
   ]);
   const query = await searchParams;
-  const today = businessToday();
+  const today = shopCalendarDay(new Date());
   const dateFrom = query.dateFrom || query.date || today;
   const dateTo = query.dateTo || query.date || today;
-  const start = new Date(`${dateFrom}T00:00:00`);
-  const end = new Date(`${dateTo}T23:59:59.999`);
+  const start = shopDayStart(dateFrom);
+  const end = shopDayEnd(dateTo);
   const { Op } = await import("sequelize");
   const range = { [Op.gte]: start, [Op.lte]: end };
   const [purchases, sales, payments, exchanges] = await Promise.all([

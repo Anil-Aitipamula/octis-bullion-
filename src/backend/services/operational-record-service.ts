@@ -7,6 +7,7 @@ import { createSale } from "./sale-service";
 import type { Role } from "@/backend/db/types";
 import { UnauthorizedError } from "./stock-service";
 import { nextEventOrder } from "@/shared/domain/event-order";
+import { shopCalendarDay, shopDayEnd, shopDayStart } from "@/shared/utils/dates";
 
 export const DESK_KINDS = {
   order: "Customer order",
@@ -104,8 +105,8 @@ export async function listOperationalRecords(kind: string, filters: RecordFilter
   if (filters.status) where.status = filters.status;
   if (filters.dateFrom || filters.dateTo) {
     where.date = {
-      ...(filters.dateFrom ? { [Op.gte]: new Date(`${filters.dateFrom}T00:00:00`) } : {}),
-      ...(filters.dateTo ? { [Op.lte]: new Date(`${filters.dateTo}T23:59:59`) } : {}),
+      ...(filters.dateFrom ? { [Op.gte]: shopDayStart(filters.dateFrom) } : {}),
+      ...(filters.dateTo ? { [Op.lte]: shopDayEnd(filters.dateTo) } : {}),
     };
   }
   if (filters.q?.trim()) {
@@ -294,7 +295,7 @@ export async function fulfilOrder(actorId: string, orderId: string, saleId: stri
 
 export function recordsToCsv(rows: OperationalRecord[]) {
   const header = ["Number", "Date", "Party", "Title", "Status", "Weight", "Fulfilled", "Amount", "Linked sale"];
-  const body = rows.map((row) => [row.recordNumber, new Date(row.date).toISOString().slice(0, 10), row.partyName || "", row.title || "", row.status, row.weight || "", row.fulfilledWeight || "", row.amount || "", row.linkedSaleId || ""].map((cell) => `"${String(cell).replace(/"/g, "\"\"")}"`).join(","));
+  const body = rows.map((row) => [row.recordNumber, shopCalendarDay(new Date(row.date)), row.partyName || "", row.title || "", row.status, row.weight || "", row.fulfilledWeight || "", row.amount || "", row.linkedSaleId || ""].map((cell) => `"${String(cell).replace(/"/g, "\"\"")}"`).join(","));
   return [header.join(","), ...body].join("\n");
 }
 

@@ -10,6 +10,7 @@ import {
 } from "@/backend/db";
 import { writeAudit } from "./audit-service";
 import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
+import { shopDayEnd, shopDayStart } from "@/shared/utils/dates";
 import type { Role } from "@/backend/db/types";
 
 export interface CashDrawerSummary {
@@ -39,8 +40,8 @@ export interface RecordCashClosingServiceInput {
  */
 export async function getCashSummaryForDate(dateStr: string): Promise<CashDrawerSummary> {
   await ensurePartyCreditSchema();
-  const startOfDay = new Date(`${dateStr}T00:00:00.000Z`);
-  const endOfDay = new Date(`${dateStr}T23:59:59.999Z`);
+  const startOfDay = shopDayStart(dateStr);
+  const endOfDay = shopDayEnd(dateStr);
 
   // Find most recent previous cash closing to default opening balance
   const previousClosing = await CashClosing.findOne({

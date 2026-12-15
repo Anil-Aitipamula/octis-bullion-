@@ -12,6 +12,7 @@ import {
   runTransaction,
 } from "@/backend/db";
 import { writeAudit } from "./audit-service";
+import { shopCalendarDay } from "@/shared/utils/dates";
 import type { Role } from "@/backend/db/types";
 
 export interface CreateRateBlockServiceInput {
@@ -74,7 +75,7 @@ export async function ensureRateBlockSchema() {
 async function generateBlockNumber(): Promise<string> {
   const prefix = "RB";
   const now = new Date();
-  const dateStr = now.toISOString().slice(0, 10).replace(/-/g, "");
+  const dateStr = shopCalendarDay(now).replace(/-/g, "");
   const likePattern = `${prefix}-${dateStr}-%`;
 
   const count = await RateBlock.count({
@@ -346,7 +347,7 @@ export async function recordPurchaseDelivery(actorId: string, blockId: string, w
     const next = fulfilled.plus(quantity);
     block.fulfilledWeightGrams = next.toFixed(4);
     block.status = next.equals(block.blockedWeightGrams) ? "FULFILLED" : "ACTIVE";
-    const line = `${new Date().toISOString().slice(0, 10)} ${quantity.toFixed(4)}`;
+    const line = `${shopCalendarDay(new Date())} ${quantity.toFixed(4)}`;
     block.deliveryLog = block.deliveryLog ? `${block.deliveryLog}\n${line}` : line;
     await block.save({ transaction: t });
     await writeAudit(t, {

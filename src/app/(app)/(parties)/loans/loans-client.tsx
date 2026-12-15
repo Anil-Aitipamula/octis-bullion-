@@ -4,7 +4,7 @@ import { Fragment, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createLoanAction, updateLoanStageAction } from "@/backend/actions/loan-actions";
 import { DateFilterBar, useUrlDateRange } from "@/frontend/components/ui/date-filter-bar";
-import { inDateRange } from "@/shared/utils/dates";
+import { inDateRange, shopDayKey } from "@/shared/utils/dates";
 
 export interface LoanRow {
   id: string;
@@ -87,7 +87,7 @@ export function LoansClient({ parties, rows }: { parties: Array<{ id: string; na
             {visible.map((row) => (
               <Fragment key={row.id}><tr className="border-t border-[var(--border-primary)]">
                 <td className="p-2 font-mono">{row.loanNumber}</td>
-                <td>{row.date.slice(0, 10)}</td>
+                <td>{shopDayKey(row.date)}</td>
                 <td>{row.partyName}</td>
                 <td>{row.pawnNumber || "—"}</td>
                 <td>{row.itemDescription || "—"}</td>

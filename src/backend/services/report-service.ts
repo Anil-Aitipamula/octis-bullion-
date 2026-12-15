@@ -42,6 +42,7 @@ import { ensurePurchaseSchema } from "@/backend/db/ensure-purchase";
 import { ensureExchangeSchema } from "@/backend/db/ensure-exchange";
 import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
 import { metalLinesFromSale } from "./sale-service";
+import { shopDayEnd, shopDayStart } from "@/shared/utils/dates";
 
 // ---------------------------------------------------------------------------
 // Types & Interfaces
@@ -63,10 +64,9 @@ export interface DateRange {
 }
 
 /**
- * Robust date boundary parser.
- * Given YYYY-MM-DD strings, produces UTC start-of-day (00:00:00.000)
- * and UTC end-of-day (23:59:59.999) to ensure transactions occurring
- * at any time on the boundary dates are accurately included.
+ * Shop-day bounds for a YYYY-MM-DD range.
+ * Start is 00:00 IST and end is 23:59:59.999 IST, so an evening voucher
+ * stays on the calendar day the register shows.
  */
 export function parseDateRange(
   dateFrom?: string | null,
@@ -76,18 +76,12 @@ export function parseDateRange(
 
   const range: DateRange = {};
 
-  if (dateFrom && dateFrom.trim()) {
-    const parts = dateFrom.trim().split("-").map(Number);
-    if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1]) && !isNaN(parts[2])) {
-      range.gte = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2], 0, 0, 0, 0));
-    }
+  if (dateFrom && /^\d{4}-\d{2}-\d{2}$/.test(dateFrom.trim())) {
+    range.gte = shopDayStart(dateFrom.trim());
   }
 
-  if (dateTo && dateTo.trim()) {
-    const parts = dateTo.trim().split("-").map(Number);
-    if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1]) && !isNaN(parts[2])) {
-      range.lte = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2], 23, 59, 59, 999));
-    }
+  if (dateTo && /^\d{4}-\d{2}-\d{2}$/.test(dateTo.trim())) {
+    range.lte = shopDayEnd(dateTo.trim());
   }
 
   return Object.keys(range).length > 0 ? range : undefined;

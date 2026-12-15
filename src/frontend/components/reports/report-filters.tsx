@@ -41,7 +41,7 @@ function ReportFiltersInner({
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { dateFrom, dateTo, period, setPeriod, setFrom, setTo } = useUrlDateRange();
+  const { dateFrom, dateTo, period, setPeriod, pushDates } = useUrlDateRange();
 
   const [metalId, setMetalId] = useState(searchParams.get("metalId") ?? "");
   const [purityId, setPurityId] = useState(searchParams.get("purityId") ?? "");
@@ -91,8 +91,7 @@ function ReportFiltersInner({
             onPeriodChange={setPeriod}
             from={dateFrom}
             to={dateTo}
-            onFromChange={setFrom}
-            onToChange={setTo}
+            onRangeChange={(from, to) => pushDates(from, to, "custom")}
           />
           {(dateFrom || dateTo) && (
             <span className="text-[11px] font-medium text-[var(--brown-light)]">

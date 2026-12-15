@@ -15,8 +15,8 @@ import { listPendingInvoiceExchanges } from "@/backend/services/exchange-service
 import {
   getPurchaseRegisterReport,
   getSalesRegisterReport,
-  parseDateRange,
 } from "@/backend/services/report-service";
+import { shopCalendarDay, shopDayEnd, shopDayStart } from "@/shared/utils/dates";
 import { listPendingInvoiceSales } from "@/backend/services/sale-service";
 import { ensureExchangeSchema } from "@/backend/db/ensure-exchange";
 import { ensurePaymentSchema } from "@/backend/db/ensure-payment";
@@ -134,34 +134,23 @@ function cleanDate(value?: string | null): string | null {
 }
 
 function monthToDate(now = new Date()): { dateFrom: string; dateTo: string } {
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return {
-    dateFrom: `${now.getFullYear()}-${month}-01`,
-    dateTo: `${now.getFullYear()}-${month}-${day}`,
-  };
+  const today = shopCalendarDay(now);
+  return { dateFrom: `${today.slice(0, 8)}01`, dateTo: today };
 }
 
 function rangeWhere(field: "date" | "createdAt", dateFrom: string | null, dateTo: string | null) {
-  const range = parseDateRange(dateFrom, dateTo);
-  if (!range) return {};
+  if (!dateFrom && !dateTo) return {};
   return {
     [field]: {
-      ...(range.gte ? { [Op.gte]: range.gte } : {}),
-      ...(range.lte ? { [Op.lte]: range.lte } : {}),
+      ...(dateFrom ? { [Op.gte]: shopDayStart(dateFrom) } : {}),
+      ...(dateTo ? { [Op.lte]: shopDayEnd(dateTo) } : {}),
     },
   };
 }
 
-/** Same UTC day bounds as the Payments list. */
+/** Shop-day bounds, same window as the Payments register. */
 function paymentDateWhere(dateFrom: string | null, dateTo: string | null) {
-  if (!dateFrom && !dateTo) return {};
-  return {
-    date: {
-      ...(dateFrom ? { [Op.gte]: new Date(`${dateFrom}T00:00:00.000Z`) } : {}),
-      ...(dateTo ? { [Op.lte]: new Date(`${dateTo}T23:59:59.999Z`) } : {}),
-    },
-  };
+  return rangeWhere("date", dateFrom, dateTo);
 }
 
 function isoDate(value: Date | string | null | undefined): string {

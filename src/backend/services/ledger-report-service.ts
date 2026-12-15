@@ -13,6 +13,7 @@ import {
 import { BANK_LEDGER_UNASSIGNED } from "@/shared/domain/ledger-constants";
 import { ensurePaymentSchema } from "@/backend/db/ensure-payment";
 import { getCashLedgerOpening } from "./ledger-opening-service";
+import { shopCalendarDay, shopDayEnd, shopDayStart } from "@/shared/utils/dates";
 
 export { BANK_LEDGER_UNASSIGNED };
 
@@ -59,19 +60,17 @@ export type MetalLedgerRow = {
 };
 
 function dayStart(iso: string) {
-  return new Date(`${iso}T00:00:00`);
+  return shopDayStart(iso);
 }
 
 function dayEnd(iso: string) {
-  return new Date(`${iso}T23:59:59.999`);
+  return shopDayEnd(iso);
 }
 
 function isoDate(value: Date | string) {
-  if (typeof value === "string") return value.slice(0, 10);
-  const y = value.getFullYear();
-  const m = String(value.getMonth() + 1).padStart(2, "0");
-  const d = String(value.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  const parsed = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(parsed.getTime()) ? "" : shopCalendarDay(parsed);
 }
 
 function money(value: Decimal) {
@@ -168,7 +167,7 @@ export async function getCashLedgerReport(filters: LedgerDateFilter = {}) {
   const ledger: MoneyLedgerRow[] = [];
   let balance = opening;
   const openingDate =
-    filters.dateFrom || cashOpening.asOfDate || new Date().toISOString().slice(0, 10);
+    filters.dateFrom || cashOpening.asOfDate || shopCalendarDay(new Date());
 
   ledger.push({
     id: "opening-cash",
@@ -482,7 +481,7 @@ export async function getBankLedgerReport(filters: BankLedgerFilter = {}) {
   let totalIn = new Decimal(0);
   let totalOut = new Decimal(0);
   const openingDate =
-    filters.dateFrom || new Date().toISOString().slice(0, 10);
+    filters.dateFrom || shopCalendarDay(new Date());
 
   ledger.push({
     id: "opening-bank",

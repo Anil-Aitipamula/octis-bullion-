@@ -6,6 +6,7 @@ import {
 } from "@/backend/services/cash-closing-service";
 import { requireUser } from "@/backend/auth/session";
 import { CashClosingClient } from "./cash-closing-client";
+import { shopCalendarDay, shopDayKey } from "@/shared/utils/dates";
 
 export const metadata = {
   title: "Cashier Counter Closing & Reconciliation — Bullion",
@@ -13,7 +14,7 @@ export const metadata = {
 
 export default async function CashClosingPage() {
   const user = await requireUser();
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = shopCalendarDay(new Date());
 
   const [todaySummary, recentClosings] = await Promise.all([
     getCashSummaryForDate(todayStr),
@@ -34,7 +35,7 @@ export default async function CashClosingPage() {
 
   const serializedClosings = recentClosings.map((c: any) => ({
     id: c.id,
-    closingDate: c.closingDate ? new Date(c.closingDate).toISOString().slice(0, 10) : "",
+    closingDate: c.closingDate ? shopDayKey(new Date(c.closingDate)) : "",
     shift: c.shift,
     openingBalance: c.openingBalance.toString(),
     totalCashReceived: c.totalCashReceived.toString(),

@@ -4,6 +4,7 @@ import { requireUser } from "@/backend/auth/session";
 import { CashClosing } from "@/backend/db";
 import { getShopMoneyBalances } from "@/backend/services/shop-money-service";
 import { formatCurrency } from "@/shared/utils/helpers";
+import { shopDayKey } from "@/shared/utils/dates";
 
 export const metadata = { title: "Cash O/A — Bullion" };
 
@@ -24,7 +25,7 @@ export default async function CashOpeningPage() {
           <tbody>
             {closings.map((row) => (
               <tr key={row.id} className="border-t border-[var(--border-primary)]">
-                <td className="p-2">{new Date(row.closingDate).toISOString().slice(0, 10)}</td>
+                <td className="p-2">{shopDayKey(row.closingDate)}</td>
                 <td className="font-mono">{formatCurrency(String(row.openingBalance))}</td>
                 <td className="font-mono">{formatCurrency(String(row.expectedBalance))}</td>
                 <td className="font-mono">{formatCurrency(String(row.physicalBalance))}</td>

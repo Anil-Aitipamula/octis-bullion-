@@ -30,6 +30,7 @@ import { writeAudit } from "./audit-service";
 import { assertMetalActive, assertPurityActive } from "./master-service";
 import { assertSufficientStock, UnauthorizedError } from "./stock-service";
 import { lineMetrics, poolTotalsFromItems } from "@/shared/assay/line-metrics";
+import { shopDayEnd, shopDayStart } from "@/shared/utils/dates";
 import { findPurityRow, type PurityRow } from "@/shared/purity/match";
 import type { Role } from "@/backend/db/types";
 
@@ -254,8 +255,8 @@ export async function listRefines(filters?: { dateFrom?: string; dateTo?: string
   if (filters?.dateFrom || filters?.dateTo) {
     and.push({
       date: {
-        ...(filters.dateFrom ? { [Op.gte]: new Date(`${filters.dateFrom}T00:00:00`) } : {}),
-        ...(filters.dateTo ? { [Op.lte]: new Date(`${filters.dateTo}T23:59:59`) } : {}),
+        ...(filters.dateFrom ? { [Op.gte]: shopDayStart(filters.dateFrom) } : {}),
+        ...(filters.dateTo ? { [Op.lte]: shopDayEnd(filters.dateTo) } : {}),
       },
     });
   }

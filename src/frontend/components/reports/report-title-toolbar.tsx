@@ -60,7 +60,7 @@ export function ReportTitleToolbar({
 }
 
 function ToolbarDates() {
-  const { dateFrom, dateTo, setFrom, setTo } = useUrlDateRange();
+  const { dateFrom, dateTo, pushDates } = useUrlDateRange();
   return (
     <div className="flex shrink-0 items-center gap-2">
       <span className="hidden whitespace-nowrap text-xs font-medium text-[var(--brown-light)] sm:inline">
@@ -69,8 +69,7 @@ function ToolbarDates() {
       <DateRangeCalendarPicker
         from={dateFrom}
         to={dateTo}
-        onFromChange={setFrom}
-        onToChange={setTo}
+        onRangeChange={(from, to) => pushDates(from, to, "custom")}
       />
     </div>
   );

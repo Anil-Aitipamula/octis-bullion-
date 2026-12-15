@@ -14,6 +14,7 @@ import { ensureSaleItemSchema } from "@/backend/db/ensure-sale-item";
 import { ensurePaymentSchema } from "@/backend/db/ensure-payment";
 import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
 import { cashDebitCredit, openingInRange, singleSignFromRawNet } from "@/shared/domain/outstanding-sign";
+import { shopDayEnd, shopDayStart } from "@/shared/utils/dates";
 
 export { rawCashNet, singleSignFromRawNet, sumOutstanding, cashDebitCredit, openingInRange } from "@/shared/domain/outstanding-sign";
 
@@ -384,8 +385,8 @@ export function buildOutstandingRows(source: OutstandingSources): OutstandingRow
 function dateBounds(filters: OutstandingFilters): { date?: { [key: symbol]: Date } } {
   if (!filters.dateFrom && !filters.dateTo) return {};
   const date: { [key: symbol]: Date } = {};
-  if (filters.dateFrom) date[Op.gte] = new Date(`${filters.dateFrom}T00:00:00`);
-  if (filters.dateTo) date[Op.lte] = new Date(`${filters.dateTo}T23:59:59.999`);
+  if (filters.dateFrom) date[Op.gte] = shopDayStart(filters.dateFrom);
+  if (filters.dateTo) date[Op.lte] = shopDayEnd(filters.dateTo);
   return { date };
 }
 

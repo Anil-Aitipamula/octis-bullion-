@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { postStockClosingAdjustmentAction, recordStockClosingAction } from "@/backend/actions/stock-closing-actions";
 import { DateFilterBar, useUrlDateRange } from "@/frontend/components/ui/date-filter-bar";
-import { inDateRange } from "@/shared/utils/dates";
+import { inDateRange, shopDayKey } from "@/shared/utils/dates";
 
 export function StockClosingClient({
   metals,
@@ -59,7 +59,7 @@ export function StockClosingClient({
           <tbody>
             {visible.map((row) => (
               <tr key={row.id} className="border-t border-[var(--border-primary)]">
-                <td className="p-2">{row.closingDate.slice(0, 10)}</td>
+                <td className="p-2">{shopDayKey(row.closingDate)}</td>
                 <td className="font-mono">{row.expectedWeight}</td>
                 <td className="font-mono">{row.physicalWeight}</td>
                 <td className="font-mono">{row.differenceWeight}</td>

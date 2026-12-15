@@ -31,7 +31,7 @@ import {
 } from "@/backend/actions/exchange-actions";
 import { GsKpiCard, GsKpiGrid } from "@/frontend/components/ui/gs-kpi";
 import { DateFilterBar, useUrlDateRange } from "@/frontend/components/ui/date-filter-bar";
-import { inDateRange } from "@/shared/utils/dates";
+import { inDateRange, shopCalendarDay, shopDayKey } from "@/shared/utils/dates";
 import { useRouter } from "next/navigation";
 import { TxnDatePicker } from "@/frontend/components/ui/txn-date-picker";
 import { defaultPurityId, type PurityRow } from "@/shared/purity/match";
@@ -564,7 +564,7 @@ export function ExchangesClient({
   ]);
 
   function resetForm() {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = shopCalendarDay(new Date());
     setEditingId("");
     setStatus("");
     setVoucherNumber("");
@@ -649,7 +649,7 @@ export function ExchangesClient({
     setEditingId(entry.id);
     setStatus(entry.status);
     setVoucherNumber(entry.voucherNumber);
-    setDate(entry.date.slice(0, 10));
+    setDate(shopDayKey(entry.date));
     setMetalId(entry.metalId);
     setPurityId(entry.purityId);
     setCounterpartyId(entry.counterpartyId);

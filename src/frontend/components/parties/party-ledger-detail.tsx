@@ -7,6 +7,7 @@ import { setLedgerOpeningAction } from "@/backend/actions/payment-actions";
 import { createPartyWriteOffAction } from "@/backend/actions/writeoff-actions";
 import type { PartyWriteOffBook } from "@/backend/db/models/PartyWriteOff";
 import { formatCurrency, formatDate, formatGrams } from "@/shared/utils/helpers";
+import { shopDayKey } from "@/shared/utils/dates";
 
 type LedgerLine = {
   id: string;
@@ -82,7 +83,7 @@ export function PartyLedgerDetail({
   );
   const [openingSide, setOpeningSide] = useState<"debit" | "credit">(defaultSide);
   const [asOfDate, setAsOfDate] = useState(
-    String(party.openingBalanceDate || "").slice(0, 10),
+    shopDayKey(party.openingBalanceDate || ""),
   );
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -473,7 +474,7 @@ export function PartyLedgerDetail({
                     <td className="px-3 py-2 font-mono whitespace-nowrap">
                       {line.type === "OPENING" && String(line.date).startsWith("1970")
                         ? "—"
-                        : formatDate(String(line.date).slice(0, 10))}
+                        : formatDate(line.date)}
                     </td>
                     <td className="px-3 py-2">
                       {line.type === "OPENING" ? (

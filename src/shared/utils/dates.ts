@@ -5,6 +5,34 @@ export function businessToday(date = new Date()): string {
   return format(date, "yyyy-MM-dd");
 }
 
+/** India shop calendar day, stable on a UTC server and in the browser. */
+export function shopCalendarDay(value: Date): string {
+  const shifted = new Date(value.getTime() + (5 * 60 + 30) * 60 * 1000);
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(shifted.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+/** Inclusive start of a shop calendar day (IST). */
+export function shopDayStart(ymd: string): Date {
+  return new Date(`${ymd}T00:00:00+05:30`);
+}
+
+/** Inclusive end of a shop calendar day (IST). */
+export function shopDayEnd(ymd: string): Date {
+  return new Date(`${ymd}T23:59:59.999+05:30`);
+}
+
+/** Shop calendar day for a date-only string or a timestamp. */
+export function shopDayKey(date: string | Date | null | undefined): string {
+  if (date == null || date === "") return "";
+  if (typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date)) return date;
+  const parsed = typeof date === "string" ? new Date(date) : date;
+  if (Number.isNaN(parsed.getTime())) return "";
+  return shopCalendarDay(parsed);
+}
+
 export function toYmd(date: Date): string {
   return format(date, "yyyy-MM-dd");
 }
@@ -39,10 +67,8 @@ export function inDateRange(
 ): boolean {
   if (!dateFrom && !dateTo) return true;
   if (date == null || date === "") return false;
-  const day =
-    typeof date === "string"
-      ? date.slice(0, 10)
-      : toYmd(date);
+  const day = shopDayKey(date);
+  if (!day) return false;
   if (dateFrom && day < dateFrom) return false;
   if (dateTo && day > dateTo) return false;
   return true;

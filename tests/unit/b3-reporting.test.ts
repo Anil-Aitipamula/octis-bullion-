@@ -771,18 +771,18 @@ describe("B3 Reporting & Business Intelligence Layer", () => {
   // MANDATORY SECTION 18: Date Filter Boundary Tests
   // =========================================================================
   describe("MANDATORY SECTION 18: Date Filter Boundaries", () => {
-    it("parseDateRange handles start and end of day inclusively at 23:59:59.999Z", () => {
+    it("parseDateRange handles start and end of the India shop day", () => {
       const range = parseDateRange("2026-09-01", "2026-09-30");
       expect(range).toBeDefined();
-      expect(range!.gte?.toISOString()).toBe("2026-09-01T00:00:00.000Z");
-      expect(range!.lte?.toISOString()).toBe("2026-09-30T23:59:59.999Z");
+      expect(range!.gte?.toISOString()).toBe("2026-08-31T18:30:00.000Z");
+      expect(range!.lte?.toISOString()).toBe("2026-09-30T18:29:59.999Z");
     });
 
     it("includes transactions occurring late on the boundary end date", () => {
       const range = parseDateRange("2026-09-01", "2026-09-30");
-      const lateTransactionDate = new Date("2026-09-30T23:45:00.000Z");
-      const earlyTransactionDate = new Date("2026-09-01T00:15:00.000Z");
-      const outsideTransactionDate = new Date("2026-10-01T00:00:00.000Z");
+      const lateTransactionDate = new Date("2026-09-30T23:45:00+05:30");
+      const earlyTransactionDate = new Date("2026-09-01T00:15:00+05:30");
+      const outsideTransactionDate = new Date("2026-10-01T00:00:00+05:30");
 
       expect(lateTransactionDate <= range!.lte!).toBe(true);
       expect(earlyTransactionDate >= range!.gte!).toBe(true);
@@ -792,11 +792,11 @@ describe("B3 Reporting & Business Intelligence Layer", () => {
     it("handles single-day date range correctly", () => {
       const range = parseDateRange("2026-09-15", "2026-09-15");
       expect(range).toBeDefined();
-      expect(range!.gte?.toISOString()).toBe("2026-09-15T00:00:00.000Z");
-      expect(range!.lte?.toISOString()).toBe("2026-09-15T23:59:59.999Z");
+      expect(range!.gte?.toISOString()).toBe("2026-09-14T18:30:00.000Z");
+      expect(range!.lte?.toISOString()).toBe("2026-09-15T18:29:59.999Z");
 
-      const morning = new Date("2026-09-15T08:30:00.000Z");
-      const evening = new Date("2026-09-15T22:30:00.000Z");
+      const morning = new Date("2026-09-15T08:30:00+05:30");
+      const evening = new Date("2026-09-15T22:30:00+05:30");
       expect(morning >= range!.gte! && morning <= range!.lte!).toBe(true);
       expect(evening >= range!.gte! && evening <= range!.lte!).toBe(true);
     });

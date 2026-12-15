@@ -1,18 +1,10 @@
 import { VOUCHER_SEQUENCE_START } from "@/shared/voucher/prefixes";
+import { shopCalendarDay, shopDayKey } from "@/shared/utils/dates";
 
 /** YY from a txn date (Gold Shop). */
 export function voucherYear(txnDate?: string | Date | null): string {
-  const raw =
-    typeof txnDate === "string"
-      ? txnDate.slice(0, 10)
-      : txnDate instanceof Date
-        ? txnDate.toISOString().slice(0, 10)
-        : new Date().toISOString().slice(0, 10);
-  const d = new Date(`${raw}T12:00:00`);
-  if (Number.isNaN(d.getTime())) {
-    return new Date().toISOString().slice(2, 4);
-  }
-  return String(d.getFullYear()).slice(-2);
+  const raw = shopDayKey(txnDate ?? null) || shopCalendarDay(new Date());
+  return raw.slice(2, 4);
 }
 
 export function voucherHead(prefix: string, yy: string) {

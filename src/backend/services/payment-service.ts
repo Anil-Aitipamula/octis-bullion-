@@ -31,6 +31,7 @@ import {
   VOUCHER_KIND,
   type VoucherKind,
 } from "@/shared/domain/shop-expense";
+import { shopCalendarDay, shopDayEnd, shopDayKey, shopDayStart } from "@/shared/utils/dates";
 import { ensurePaymentSchema } from "@/backend/db/ensure-payment";
 import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
 import {
@@ -702,7 +703,7 @@ export async function editPayment(
       input.type !== original.type ||
       (input.counterpartyId || null) !== original.counterpartyId ||
       !amount.eq(original.amount) ||
-      date.toISOString().slice(0, 10) !== original.date.toISOString().slice(0, 10) ||
+      shopCalendarDay(date) !== shopCalendarDay(new Date(original.date)) ||
       input.paymentMode !== original.paymentMode ||
       (input.bankAccountId || null) !== original.bankAccountId ||
       (input.linkedPurchaseId || null) !== original.linkedPurchaseId ||
@@ -1121,8 +1122,8 @@ export async function getPaymentsList(filters: PaymentFilterInput = {}) {
 
   if (filters.dateFrom || filters.dateTo) {
     where.date = {};
-    if (filters.dateFrom) where.date[Op.gte] = new Date(`${filters.dateFrom}T00:00:00.000Z`);
-    if (filters.dateTo) where.date[Op.lte] = new Date(`${filters.dateTo}T23:59:59.999Z`);
+    if (filters.dateFrom) where.date[Op.gte] = shopDayStart(filters.dateFrom);
+    if (filters.dateTo) where.date[Op.lte] = shopDayEnd(filters.dateTo);
   }
 
   if (filters.search && filters.search.trim()) {
@@ -1402,9 +1403,8 @@ export async function getPartyOutstanding(counterpartyId: string): Promise<Party
   const recentTransactions: PartyOutstandingSummary["recentTransactions"] = [];
 
   if (!openingDebit.isZero() || !openingCredit.isZero()) {
-    const openingDate = counterparty.openingBalanceDate
-      ? new Date(`${String(counterparty.openingBalanceDate).slice(0, 10)}T00:00:00`)
-      : new Date(0);
+    const openingKey = shopDayKey(counterparty.openingBalanceDate);
+    const openingDate = openingKey ? shopDayStart(openingKey) : new Date(0);
     recentTransactions.push({
       id: `opening-${counterparty.id}`,
       date: openingDate,

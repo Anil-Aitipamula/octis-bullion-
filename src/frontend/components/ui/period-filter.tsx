@@ -19,6 +19,7 @@ export function PeriodFilter({
   to,
   onFromChange,
   onToChange,
+  onRangeChange,
   rangeLoading = false,
   className,
 }: {
@@ -28,6 +29,7 @@ export function PeriodFilter({
   to?: string;
   onFromChange?: (value: string) => void;
   onToChange?: (value: string) => void;
+  onRangeChange?: (from: string, to: string) => void;
   rangeLoading?: boolean;
   className?: string;
 }) {
@@ -40,6 +42,7 @@ export function PeriodFilter({
             to={to}
             onFromChange={onFromChange}
             onToChange={onToChange}
+            onRangeChange={onRangeChange}
           />
           {rangeLoading && (
             <Loader2 size={12} className="shrink-0 animate-spin text-[var(--gs-primary)]" />
@@ -73,12 +76,14 @@ export function DateRangeFilter({
   to,
   onFromChange,
   onToChange,
+  onRangeChange,
   className,
 }: {
   from?: string;
   to?: string;
   onFromChange?: (value: string) => void;
   onToChange?: (value: string) => void;
+  onRangeChange?: (from: string, to: string) => void;
   className?: string;
 }) {
   return (
@@ -88,6 +93,7 @@ export function DateRangeFilter({
         to={to}
         onFromChange={onFromChange}
         onToChange={onToChange}
+        onRangeChange={onRangeChange}
       />
     </div>
   );
