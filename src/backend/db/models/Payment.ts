@@ -24,6 +24,8 @@ export interface PaymentAttributes {
   referenceNumber?: string | null;
   linkedPurchaseId?: string | null;
   linkedSaleId?: string | null;
+  writeOffAmount?: number | string | null;
+  excessWriteOffAmount?: number | string | null;
   cashDenominations?: CashDenominationBreakdown | null;
   /** PARTY | SHOP_EXPENSE | CAPITAL_IN | CAPITAL_OUT */
   voucherKind?: string | null;
@@ -54,6 +56,8 @@ export type PaymentCreationAttributes = Optional<
   | "bankAccountId"
   | "linkedPurchaseId"
   | "linkedSaleId"
+  | "writeOffAmount"
+  | "excessWriteOffAmount"
   | "cashDenominations"
   | "voucherKind"
   | "expenseCategory"
@@ -84,6 +88,8 @@ export class Payment extends Model<PaymentAttributes, PaymentCreationAttributes>
   declare referenceNumber: string | null;
   declare linkedPurchaseId: string | null;
   declare linkedSaleId: string | null;
+  declare writeOffAmount: number | string;
+  declare excessWriteOffAmount: number | string;
   declare cashDenominations: CashDenominationBreakdown | null;
   declare status: "POSTED" | "CANCELLED";
   declare chequeStatus: "RECEIVED" | "PENDING_CLEARANCE" | "CLEARED" | "BOUNCED" | null;
@@ -181,6 +187,18 @@ Payment.init(
         model: "sale",
         key: "id",
       },
+    },
+    writeOffAmount: {
+      type: DataTypes.DECIMAL(16, 2),
+      allowNull: false,
+      defaultValue: 0,
+      field: "write_off_amount",
+    },
+    excessWriteOffAmount: {
+      type: DataTypes.DECIMAL(16, 2),
+      allowNull: false,
+      defaultValue: 0,
+      field: "excess_write_off_amount",
     },
     cashDenominations: {
       type: DataTypes.JSON,

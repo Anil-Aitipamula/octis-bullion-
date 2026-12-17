@@ -428,9 +428,10 @@ export interface CurrentStockReportResult {
 }
 
 export async function getCurrentStockReport(
-  filters: { metalId?: string | null; purityId?: string | null; search?: string | null } = {}
+  filters: Pick<BaseReportFilters, "dateFrom" | "dateTo" | "metalId" | "purityId" | "search"> = {}
 ): Promise<CurrentStockReportResult> {
-  const detailed = await getDetailedStockPositions();
+  const range = parseDateRange(filters.dateFrom, filters.dateTo);
+  const detailed = await getDetailedStockPositions(range ? { start: range.gte, end: range.lte } : undefined);
 
   let totalGold = new Decimal(0);
   let totalSilver = new Decimal(0);

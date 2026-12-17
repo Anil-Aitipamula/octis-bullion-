@@ -54,6 +54,8 @@ export async function getCurrentStockReportAction(rawFilters: unknown) {
     await requireUser();
     const filters = ReportFilterSchema.parse(rawFilters ?? {});
     const result = await getCurrentStockReport({
+      dateFrom: filters.dateFrom,
+      dateTo: filters.dateTo,
       metalId: filters.metalId,
       purityId: filters.purityId,
       search: filters.search,

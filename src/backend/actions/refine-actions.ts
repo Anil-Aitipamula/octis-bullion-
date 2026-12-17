@@ -23,6 +23,7 @@ import { serializeForClient } from "@/shared/utils/serialize";
 
 function revalidateRefinePaths() {
   revalidatePath("/refines");
+  revalidatePath("/dashboard");
   revalidatePath("/transactions");
   revalidatePath("/reports/metal-ledger");
   revalidatePath("/reports/stock");
@@ -84,7 +85,7 @@ export async function postRefineAction(formData: unknown) {
 
 export async function cancelRefineAction(formData: unknown) {
   try {
-    const user = await requireAdmin();
+    const user = await requireUser();
     const parsed = CancelRefineSchema.parse(formData);
     const saved = await cancelRefine(user.id, user.role, parsed.refineId, parsed.reason);
     revalidateRefinePaths();

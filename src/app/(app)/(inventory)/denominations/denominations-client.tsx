@@ -74,6 +74,7 @@ interface MetalItem {
     id: string;
     label: string;
     fineness: string;
+    isActive?: boolean;
   }[];
 }
 
@@ -179,7 +180,7 @@ export function DenominationsClient({
     const next = calcMetal?.purities || [];
     setCalcPurities(next);
     setCalcPurityId((prev) =>
-      next.some((p) => p.id === prev) ? prev : defaultPurityId(next, calcMetal?.code),
+      next.some((p) => p.id === prev && p.isActive !== false) ? prev : defaultPurityId(next, calcMetal?.code),
     );
   }, [calcMetalId, calcMetal]);
 
@@ -189,7 +190,7 @@ export function DenominationsClient({
     const next = rbMetal?.purities || [];
     setRbPurities(next);
     setRbPurityId((prev) =>
-      next.some((p) => p.id === prev) ? prev : defaultPurityId(next, rbMetal?.code),
+      next.some((p) => p.id === prev && p.isActive !== false) ? prev : defaultPurityId(next, rbMetal?.code),
     );
   }, [rbMetalId, rbMetal]);
 
@@ -211,7 +212,10 @@ export function DenominationsClient({
 
   // Fetch Rate Board data
   const fetchRateBoard = useCallback(async () => {
-    if (!rbMetalId || !rbPurityId || !rbRate || parseFloat(rbRate) <= 0) return;
+    if (!rbMetalId || !rbPurityId || !rbRate || parseFloat(rbRate) <= 0) {
+      setRateBoardItems([]);
+      return;
+    }
     setRbLoading(true);
     const res = await getDenominationRateBoardAction(rbMetalId, rbPurityId, rbRate);
     setRbLoading(false);
@@ -264,7 +268,7 @@ export function DenominationsClient({
     setAddPurities(next);
     setAddForm((prev) => ({
       ...prev,
-      purityId: next.some((p) => p.id === prev.purityId)
+      purityId: next.some((p) => p.id === prev.purityId && p.isActive !== false)
         ? prev.purityId
         : defaultPurityId(next, addMetal?.code),
     }));

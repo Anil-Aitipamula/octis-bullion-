@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   businessToday,
   datesForPeriod,
+  resolveDateRange,
   type DatePeriod,
 } from "@/shared/utils/dates";
 
@@ -26,13 +27,20 @@ export function useUrlDateRange(options?: { defaultPeriod?: DatePeriod }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
-  const dateFrom = searchParams.get("dateFrom") ?? "";
-  const dateTo = searchParams.get("dateTo") ?? "";
   const periodParam = searchParams.get("period") as DatePeriod | null;
+  const legacyDate = options?.defaultPeriod === "today" && !periodParam &&
+    !searchParams.has("dateFrom") && !searchParams.has("dateTo")
+    ? searchParams.get("date")
+    : null;
+  const { from: dateFrom, to: dateTo } = resolveDateRange({
+    dateFrom: searchParams.get("dateFrom") || legacyDate,
+    dateTo: searchParams.get("dateTo") || legacyDate,
+    period: periodParam,
+  }, options?.defaultPeriod);
   const period: DatePeriod =
     periodParam === "today" || periodParam === "month" || periodParam === "custom"
       ? periodParam
-      : options?.defaultPeriod ?? inferPeriod(dateFrom, dateTo);
+      : inferPeriod(dateFrom, dateTo);
 
   const pushDates = useCallback(
     (from: string, to: string, nextPeriod?: DatePeriod) => {
@@ -41,9 +49,7 @@ export function useUrlDateRange(options?: { defaultPeriod?: DatePeriod }) {
       else params.delete("dateFrom");
       if (to) params.set("dateTo", to);
       else params.delete("dateTo");
-      const p = nextPeriod ?? inferPeriod(from, to);
-      if (p) params.set("period", p);
-      else params.delete("period");
+      params.set("period", nextPeriod ?? inferPeriod(from, to));
       const query = params.toString();
       router.push(query ? `${pathname}?${query}` : pathname);
     },

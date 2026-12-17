@@ -152,4 +152,43 @@ describe("cash/bank settlement with store & vendor credit", () => {
       }),
     ).toThrow(/cannot exceed remaining unpaid balance/i);
   });
+
+  it("writes off overpayment excess via writeOffAmount (full or partial) without crediting store credit", () => {
+    const exactWaive = validateCashBankSettlement({
+      invoiceTotal: "1000.00",
+      cashAmount: "1001.00",
+      writeOffAmount: "1.00",
+    });
+    expect(exactWaive.writeOff.toFixed(2)).toBe("0.00");
+    expect(exactWaive.excessWaived.toFixed(2)).toBe("1.00");
+    expect(exactWaive.excessCredit.toFixed(2)).toBe("0.00");
+    expect(exactWaive.appliedWriteOff.toFixed(2)).toBe("1.00");
+    expect(exactWaive.paymentStatus).toBe("PAID");
+    expect(exactWaive.statusLabel).toBe("Paid (Write-off)");
+
+    const partialWaive = validateCashBankSettlement({
+      invoiceTotal: "1000.00",
+      cashAmount: "1050.00",
+      writeOffAmount: "20.00",
+    });
+    expect(partialWaive.excessWaived.toFixed(2)).toBe("20.00");
+    expect(partialWaive.excessCredit.toFixed(2)).toBe("30.00");
+    expect(partialWaive.statusLabel).toBe("Paid + Credit");
+
+    expect(() =>
+      validateCashBankSettlement({
+        invoiceTotal: "1000.00",
+        cashAmount: "1001.00",
+        writeOffAmount: "5.00",
+      }),
+    ).toThrow(/cannot exceed overpayment excess/i);
+
+    expect(() =>
+      validateCashBankSettlement({
+        invoiceTotal: "1000.00",
+        cashAmount: "1000.00",
+        writeOffAmount: "1.00",
+      }),
+    ).toThrow(/no unpaid balance or overpayment excess/i);
+  });
 });

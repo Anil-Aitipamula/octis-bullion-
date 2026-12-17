@@ -1,4 +1,5 @@
 import Decimal from "decimal.js";
+import type { Transaction } from "sequelize";
 import {
   MetalDenomination,
   Metal,
@@ -6,6 +7,8 @@ import {
   runTransaction,
 } from "@/backend/db";
 import { writeAudit } from "./audit-service";
+import { syncSavedItemNames } from "./item-name-service";
+import { assertMetalActive, assertPurityActive } from "./master-service";
 import type { Role } from "@/backend/db/types";
 
 export interface CreateDenominationServiceInput {
@@ -111,8 +114,31 @@ export async function listDenominations(filters?: {
   return MetalDenomination.findAll({
     where,
     order: [["weightGrams", "DESC"]],
-    include: denominationInclude,
+    include: filters?.isActive === true
+      ? denominationInclude.map((relation) => ({
+          ...relation,
+          where: { isActive: true },
+          required: true,
+        }))
+      : denominationInclude,
   });
+}
+
+/** Validate a newly selected catalogue item before attaching it to a transaction. */
+export async function assertDenominationAvailable(
+  transaction: Transaction,
+  id: string | null | undefined,
+  metalId: string,
+  purityId: string,
+) {
+  if (!id) return;
+  const item = await MetalDenomination.findOne({
+    where: { id, metalId, purityId, isActive: true },
+    attributes: ["id"],
+    transaction,
+    lock: transaction.LOCK.UPDATE,
+  });
+  if (!item) throw new Error("Select an available coin or bar for this metal and purity.");
 }
 
 /**
@@ -126,19 +152,18 @@ export async function createDenomination(
   const weight = new Decimal(input.weightGrams);
   const premium = input.premiumAmount ? new Decimal(input.premiumAmount) : new Decimal(0);
 
-  return runTransaction(async (t) => {
-    const denom = await MetalDenomination.create(
-      {
-        metalId: input.metalId,
-        purityId: input.purityId,
-        type: input.type,
-        name: input.name.trim(),
-        weightGrams: weight.toFixed(4),
-        premiumAmount: premium.toFixed(2),
-        isActive: input.isActive ?? true,
-      },
-      { transaction: t }
-    );
+  const created = await runTransaction(async (t) => {
+    await assertMetalActive(t, input.metalId);
+    await assertPurityActive(t, input.purityId, input.metalId);
+    const denom = await MetalDenomination.create({
+      metalId: input.metalId,
+      purityId: input.purityId,
+      type: input.type,
+      name: input.name.trim(),
+      weightGrams: weight.toFixed(4),
+      premiumAmount: premium.toFixed(2),
+      isActive: input.isActive ?? true,
+    }, { transaction: t });
 
     await writeAudit(t, {
       action: "CREATE",
@@ -162,6 +187,8 @@ export async function createDenomination(
     });
     return withRelations ?? denom;
   });
+  await syncSavedItemNames([created.name], actorId);
+  return created;
 }
 
 /**
@@ -172,14 +199,20 @@ export async function updateDenomination(
   _actorRole: Role,
   input: UpdateDenominationServiceInput
 ): Promise<MetalDenomination> {
-  return runTransaction(async (t) => {
+  const updated = await runTransaction(async (t) => {
     const denom = await MetalDenomination.findByPk(input.id, { transaction: t });
     if (!denom) throw new Error("Denomination not found");
 
     const prevState = { ...denom.toJSON() };
 
-    if (input.metalId !== undefined) denom.metalId = input.metalId;
-    if (input.purityId !== undefined) denom.purityId = input.purityId;
+    const metalId = input.metalId ?? denom.metalId;
+    const purityId = input.purityId ?? denom.purityId;
+    if (metalId !== denom.metalId || purityId !== denom.purityId || (input.isActive && !denom.isActive)) {
+      await assertMetalActive(t, metalId);
+      await assertPurityActive(t, purityId, metalId);
+    }
+    denom.metalId = metalId;
+    denom.purityId = purityId;
     if (input.type !== undefined) denom.type = input.type;
     if (input.name !== undefined) denom.name = input.name.trim();
     if (input.weightGrams !== undefined) {
@@ -212,6 +245,8 @@ export async function updateDenomination(
     });
     return withRelations ?? denom;
   });
+  await syncSavedItemNames([updated.name], actorId);
+  return updated;
 }
 
 /**
@@ -277,14 +312,7 @@ export async function calculateDenominationBreakdown(
   }
 
   // Get active denominations for this metal & purity, sorted largest weight first
-  const denoms = await MetalDenomination.findAll({
-    where: {
-      metalId,
-      purityId,
-      isActive: true,
-    },
-    order: [["weightGrams", "DESC"]],
-  });
+  const denoms = await listDenominations({ metalId, purityId, isActive: true });
 
   let remaining = new Decimal(targetWeightDec);
   const items: BreakdownResultItem[] = [];
@@ -358,14 +386,7 @@ export async function getDenominationRateBoard(
     throw new Error("Rate per gram must be greater than zero");
   }
 
-  const denoms = await MetalDenomination.findAll({
-    where: {
-      metalId,
-      purityId,
-      isActive: true,
-    },
-    order: [["weightGrams", "ASC"]],
-  });
+  const denoms = (await listDenominations({ metalId, purityId, isActive: true })).reverse();
 
   const items: DenominationRateBoardItem[] = denoms.map((d) => {
     const weight = new Decimal(d.weightGrams);

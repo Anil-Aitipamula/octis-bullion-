@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { createSaleDraftAction } from "@/backend/actions/sale-actions";
 import { MetalPurityField } from "@/frontend/components/ui/metal-purity-field";
+import { ItemNameField } from "@/frontend/components/ui/item-name-field";
+import type { ItemNameOption } from "@/shared/utils/item-name";
 import {
   PartyCustomerSelectRow,
   type PartyOption,
@@ -13,6 +15,7 @@ export function CounterForm({
   customers,
   parties,
   metals,
+  initialItemNames = [],
 }: {
   customers: PartyOption[];
   parties: PartyOption[];
@@ -22,10 +25,13 @@ export function CounterForm({
     code?: string;
     purities: Array<{ id: string; label: string; fineness?: string | number }>;
   }>;
+  initialItemNames?: ItemNameOption[];
 }) {
   const [selectedPartyId, setSelectedPartyId] = useState("");
   const [selectedParty, setSelectedParty] = useState<PartyOption | undefined>(undefined);
   const [walkInName, setWalkInName] = useState("");
+  const [itemNames, setItemNames] = useState<ItemNameOption[]>(initialItemNames);
+  const [itemName, setItemName] = useState("");
   const [metalId, setMetalId] = useState(metals[0]?.id || "");
   const selectedMetal = metals.find((metal) => metal.id === metalId) || metals[0];
   const [purities, setPurities] = useState<PurityRow[]>(
@@ -101,9 +107,13 @@ export function CounterForm({
       )}
 
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <input
+        <ItemNameField
           name="item"
-          placeholder="Item"
+          options={itemNames}
+          value={itemName}
+          onChange={setItemName}
+          onOptionsChange={setItemNames}
+          placeholder="Select item..."
           className="rounded-lg border border-[var(--border-primary)] bg-[var(--bg-input)] px-2 py-2 text-xs"
         />
         <select

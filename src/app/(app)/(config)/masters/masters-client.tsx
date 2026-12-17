@@ -23,6 +23,7 @@ import {
 } from "@/backend/actions/master-actions";
 import { ensureStandardPuritiesAction } from "@/backend/actions/purity-actions";
 import { SettingsModalFrame } from "@/frontend/components/ui/settings-modal-frame";
+import { defaultPurityValue } from "@/shared/purity/match";
 import {
   GOLD_PURITY_OPTIONS,
   finenessFraction,
@@ -585,13 +586,14 @@ function AddPurityModal({
   const [metalId, setMetalId] = useState(metals[0]?.id || "");
   const selectedMetal = metals.find((m) => m.id === metalId) || metals[0];
   const silver = isSilverMetalCode(selectedMetal?.code);
-  const [preset, setPreset] = useState(silver ? "92.5" : "22K");
-  const [label, setLabel] = useState(silver ? "92.5" : "22K");
+  const defaultValue = defaultPurityValue(selectedMetal?.code);
+  const [preset, setPreset] = useState(defaultValue);
+  const [label, setLabel] = useState(defaultValue);
   const [fineness, setFineness] = useState(
-    silver ? silverFinenessFraction("92.5") : finenessFraction("22K"),
+    silver ? silverFinenessFraction(defaultValue) : finenessFraction(defaultValue),
   );
   const [displayInfo, setDisplayInfo] = useState(
-    silver ? "92.5" : goldPurityLabel("22K"),
+    silver ? defaultValue : goldPurityLabel(defaultValue),
   );
   const [sortOrder, setSortOrder] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -613,8 +615,7 @@ function AddPurityModal({
   const handleMetalChange = (id: string) => {
     setMetalId(id);
     const m = metals.find((x) => x.id === id);
-    const next = isSilverMetalCode(m?.code) ? "92.5" : "22K";
-    applyPreset(next, m?.code);
+    applyPreset(defaultPurityValue(m?.code), m?.code);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {

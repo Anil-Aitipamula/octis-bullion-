@@ -8,6 +8,8 @@ export interface PurchaseAttributes {
   counterpartyId?: string | null;
   supplierName: string;
   supplierContact?: string | null;
+  bookedForCounterpartyId?: string | null;
+  bookedForName?: string | null;
   metalId: string;
   purityId: string;
   itemCode?: string | null;
@@ -51,6 +53,7 @@ export interface PurchaseAttributes {
   metal?: import("./Metal").MetalAttributes;
   purity?: import("./Purity").PurityAttributes;
   counterparty?: import("./Counterparty").CounterpartyAttributes | null;
+  bookedForCounterparty?: import("./Counterparty").CounterpartyAttributes | null;
   createdBy?: import("./User").UserAttributes;
   fixedBy?: import("./User").UserAttributes | null;
 }
@@ -60,6 +63,8 @@ export type PurchaseCreationAttributes = Optional<
   | "id"
   | "counterpartyId"
   | "supplierContact"
+  | "bookedForCounterpartyId"
+  | "bookedForName"
   | "paymentMode"
   | "makingCharge"
   | "wastage"
@@ -96,6 +101,8 @@ export class Purchase extends Model<PurchaseAttributes, PurchaseCreationAttribut
   declare counterpartyId: string | null;
   declare supplierName: string;
   declare supplierContact: string | null;
+  declare bookedForCounterpartyId: string | null;
+  declare bookedForName: string | null;
   declare metalId: string;
   declare purityId: string;
   declare itemCode: string | null;
@@ -157,6 +164,14 @@ Purchase.init(
     },
     supplierContact: {
       type: DataTypes.STRING(100),
+      allowNull: true,
+    },
+    bookedForCounterpartyId: {
+      type: DataTypes.STRING(191),
+      allowNull: true,
+    },
+    bookedForName: {
+      type: DataTypes.STRING(191),
       allowNull: true,
     },
     metalId: {
@@ -301,6 +316,7 @@ Purchase.init(
       { fields: ["pendingInvoice"] },
       { fields: ["rateStatus"] },
       { fields: ["counterpartyId"] },
+      { fields: ["bookedForCounterpartyId"] },
     ],
   }
 );

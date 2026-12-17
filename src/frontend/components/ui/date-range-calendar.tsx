@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { addMonths, format, isBefore, isSameDay, subMonths } from "date-fns";
+import { useState } from "react";
+import { addMonths, format, subMonths } from "date-fns";
 import { Calendar, X } from "lucide-react";
 import {
   DropdownMenu,
@@ -18,8 +18,10 @@ export function formatDateRangeLabel(from?: string, to?: string) {
   if (fromDate && toDate) {
     return from === to
       ? format(fromDate, "dd MMM yyyy")
-      : `${format(fromDate, "dd MMM")} – ${format(toDate, "dd MMM yyyy")}`;
+      : `${format(fromDate, fromDate.getFullYear() === toDate.getFullYear() ? "dd MMM" : "dd MMM yyyy")} – ${format(toDate, "dd MMM yyyy")}`;
   }
+  if (fromDate) return `From ${format(fromDate, "dd MMM yyyy")}`;
+  if (toDate) return `Through ${format(toDate, "dd MMM yyyy")}`;
   return "All dates";
 }
 
@@ -46,13 +48,11 @@ export function DateRangeCalendarPicker({
   const [month, setMonth] = useState(() => fromDate || toDate || new Date());
   const [rangeAnchor, setRangeAnchor] = useState<Date | null>(null);
 
-  useEffect(() => {
-    if (!open) {
-      setRangeAnchor(null);
-      return;
-    }
-    setMonth(parseYmd(from) || parseYmd(to) || new Date());
-  }, [open, from, to]);
+  function changeOpen(next: boolean) {
+    setRangeAnchor(null);
+    if (next) setMonth(fromDate || toDate || parseYmd(businessToday())!);
+    setOpen(next);
+  }
 
   function applyRange(nextFrom: string, nextTo: string) {
     if (onRangeChange) {
@@ -67,48 +67,34 @@ export function DateRangeCalendarPicker({
     const dayStr = toYmd(day);
 
     if (!rangeAnchor) {
-      applyRange(dayStr, dayStr);
       setRangeAnchor(day);
       return;
     }
 
-    if (isSameDay(day, rangeAnchor)) {
-      applyRange(dayStr, dayStr);
-      return;
-    }
-
     const anchorStr = toYmd(rangeAnchor);
-    if (isBefore(day, rangeAnchor)) {
-      applyRange(dayStr, anchorStr);
-    } else {
-      applyRange(anchorStr, dayStr);
-    }
-    setRangeAnchor(null);
+    const [first, last] = [anchorStr, dayStr].sort();
+    applyRange(first, last);
+    changeOpen(false);
   }
 
   function clearDates() {
-    if (onRangeChange) {
-      onRangeChange("", "");
-      return;
-    }
-    onFromChange?.("");
-    onToChange?.("");
+    applyRange("", "");
+    changeOpen(false);
   }
 
   function applyLastSixMonths() {
     const today = parseYmd(businessToday())!;
     applyRange(toYmd(subMonths(today, 6)), toYmd(today));
-    setRangeAnchor(null);
-    setOpen(false);
+    changeOpen(false);
   }
 
   const rangeLabel =
-    fromDate && toDate
+    rangeAnchor ? "Choose the end date. Select the same day for one day." : hasFilter
       ? formatDateRangeLabel(from, to)
-      : "Click a date · click another for a range";
+      : "Choose the start and end dates";
 
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
+    <DropdownMenu open={open} onOpenChange={changeOpen}>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
@@ -127,12 +113,12 @@ export function DateRangeCalendarPicker({
       <DropdownMenuContent
         align="end"
         className="w-auto p-3"
-        onCloseAutoFocus={(e) => e.preventDefault()}
       >
         <MonthGrid
           month={month}
-          rangeFrom={fromDate}
-          rangeTo={toDate}
+          selected={rangeAnchor}
+          rangeFrom={rangeAnchor ? null : fromDate}
+          rangeTo={rangeAnchor ? null : toDate}
           onSelectDay={selectDay}
           onPrevMonth={() => setMonth((m) => subMonths(m, 1))}
           onNextMonth={() => setMonth((m) => addMonths(m, 1))}
@@ -150,7 +136,7 @@ export function DateRangeCalendarPicker({
           >
             6 months
           </button>
-          {hasFilter && (
+          {(hasFilter || rangeAnchor) && (
             <button
               type="button"
               className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-[var(--brown)] hover:bg-[var(--cream)]"

@@ -2,11 +2,19 @@ import { ReportsChrome } from "@/frontend/components/reports/reports-chrome";
 import { getRepeatCustomers } from "@/backend/services/operational-report-service";
 import { requireUser } from "@/backend/auth/session";
 import { ensureExchangeSchema } from "@/backend/db/ensure-exchange";
+import { DateFilterBar } from "@/frontend/components/ui/date-filter-bar";
+import { resolveDateRange } from "@/shared/utils/dates";
+import { formatDate } from "@/shared/utils/helpers";
 
-export default async function RepeatCustomers() {
+export default async function RepeatCustomers({
+  searchParams,
+}: {
+  searchParams: Promise<{ dateFrom?: string; dateTo?: string; period?: string }>;
+}) {
   await requireUser();
   await ensureExchangeSchema();
-  const rows = await getRepeatCustomers();
+  const { from, to } = resolveDateRange(await searchParams);
+  const rows = await getRepeatCustomers(from, to);
 
   return (
     <ReportsChrome
@@ -14,10 +22,11 @@ export default async function RepeatCustomers() {
       subtitle="Posted purchase, sale and exchange activity only"
     >
       <div className="card overflow-hidden rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)]">
-        <div className="border-b border-[var(--gs-border)] px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--gs-border)] px-4 py-3">
           <h3 className="text-base font-semibold tracking-tight text-[var(--text-primary)]">
             Repeat Customers
           </h3>
+          <DateFilterBar />
         </div>
         <div className="overflow-x-auto">
           <table className="table-gold w-full text-left text-xs">
@@ -40,7 +49,7 @@ export default async function RepeatCustomers() {
                     className="py-10 text-center text-sm font-medium"
                     style={{ color: "#c9a96e" }}
                   >
-                    Adjust date range and filters, then click Generate Report.
+                    No posted activity for the selected dates.
                   </td>
                 </tr>
               ) : (
@@ -48,10 +57,10 @@ export default async function RepeatCustomers() {
                   <tr key={i}>
                     <td className="font-semibold">{r.party}</td>
                     <td className="whitespace-nowrap font-mono">
-                      {r.first.toLocaleDateString()}
+                      {formatDate(r.first)}
                     </td>
                     <td className="whitespace-nowrap font-mono">
-                      {r.last.toLocaleDateString()}
+                      {formatDate(r.last)}
                     </td>
                     <td className="text-right font-mono">{r.purchases}</td>
                     <td className="text-right font-mono">{r.sales}</td>

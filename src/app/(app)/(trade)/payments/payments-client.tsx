@@ -10,10 +10,9 @@ import {
   Search,
   Printer,
   Pencil,
-  RotateCcw,
+  Trash2,
   CheckCircle2,
   AlertCircle,
-  Eye,
   X,
   Loader2,
   Building,
@@ -29,9 +28,22 @@ import {
 } from "@/backend/actions/payment-actions";
 import { DateFilterBar, useUrlDateRange } from "@/frontend/components/ui/date-filter-bar";
 import { PartyCustomerSelectRow } from "@/frontend/components/parties/party-customer-select-row";
+import {
+  FilterField,
+  FilterRangeField,
+  TableFiltersDrawer,
+  TableFilterToggleButton,
+} from "@/frontend/components/ui/table-filters-panel";
+import {
+  collectDistinctLabels,
+  countActiveFilterValues,
+  matchesNumberRange,
+  matchesTextFilter,
+} from "@/shared/utils/table-filters";
 import { GsKpiCard, GsKpiGrid } from "@/frontend/components/ui/gs-kpi";
 import { inDateRange, shopCalendarDay, shopDayKey } from "@/shared/utils/dates";
 import { PaymentVoucherSlipDialog } from "@/frontend/components/payments/payment-voucher-slip-dialog";
+import { RecordAction, RecordDetailsDialog } from "@/frontend/components/ui/record-dialogs";
 import { invoicePrintSettlement } from "@/shared/print/invoice-voucher-print";
 import Decimal from "decimal.js";
 import {
@@ -66,6 +78,8 @@ interface PaymentItem {
   referenceNumber: string | null;
   linkedPurchaseId: string | null;
   linkedSaleId: string | null;
+  writeOffAmount?: string | null;
+  excessWriteOffAmount?: string | null;
   cashDenominations: any;
   voucherKind?: VoucherKind | null;
   expenseCategory?: string | null;
@@ -92,6 +106,11 @@ interface PaymentsClientProps {
     totalAmount: string;
     weightGrams?: string;
     amountPaid?: string;
+    creditUsed?: string;
+    excessCredit?: string;
+    excessWaived?: string;
+    writeOffAmount?: string;
+    paymentStatus?: string;
   }>;
   sales: Array<{
     id: string;
@@ -101,6 +120,11 @@ interface PaymentsClientProps {
     totalAmount: string;
     weightGrams?: string;
     amountPaid?: string;
+    creditUsed?: string;
+    excessCredit?: string;
+    excessWaived?: string;
+    writeOffAmount?: string;
+    paymentStatus?: string;
   }>;
   currentUser: {
     id: string;
@@ -133,6 +157,14 @@ export function PaymentsClient({
   const [typeTab, setTypeTab] = useState<"ALL" | "PAYMENT_RECEIVED" | "PAYMENT_MADE">("ALL");
   const [statusTab, setStatusTab] = useState<"ALL" | "POSTED" | "CANCELLED">("ALL");
   const [modeFilter, setModeFilter] = useState("ALL");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [voucherKindFilter, setVoucherKindFilter] = useState("ALL");
+  const [partyFilter, setPartyFilter] = useState("ALL");
+  const [bankFilter, setBankFilter] = useState("ALL");
+  const [invoiceLinkFilter, setInvoiceLinkFilter] = useState("ALL");
+  const [referenceFilter, setReferenceFilter] = useState("");
+  const [amountMin, setAmountMin] = useState("");
+  const [amountMax, setAmountMax] = useState("");
   const { dateFrom, dateTo } = useUrlDateRange();
   const [partyPosition, setPartyPosition] = useState<{
     phone: string | null;
@@ -158,6 +190,7 @@ export function PaymentsClient({
   const [referenceNumber, setReferenceNumber] = useState("");
   const [linkedPurchaseId, setLinkedPurchaseId] = useState("");
   const [linkedSaleId, setLinkedSaleId] = useState("");
+  const [writeOffAmount, setWriteOffAmount] = useState("");
   const [notes, setNotes] = useState("");
   useEffect(() => {
     if (!prefill) return;
@@ -184,9 +217,11 @@ export function PaymentsClient({
 
   // Slip & Ledger Modals
   const [selectedSlip, setSelectedSlip] = useState<PaymentItem | null>(null);
+  const [viewPayment, setViewPayment] = useState<PaymentItem | null>(null);
   const [autoPrintSlip, setAutoPrintSlip] = useState(false);
   const [cancelModalItem, setCancelModalItem] = useState<PaymentItem | null>(null);
   const [cancelReason, setCancelReason] = useState("");
+  const [cancelError, setCancelError] = useState<string | null>(null);
   const [partyLedger, setPartyLedger] = useState<any | null>(null);
   const [loadingLedger, setLoadingLedger] = useState(false);
 
@@ -236,6 +271,32 @@ export function PaymentsClient({
   const amountNum = parseFloat(amount) || 0;
   const cashDiff = amountNum - calculatedCashTotal;
 
+  const partyOptions = collectDistinctLabels(payments, (p) => p.partyName);
+  const activeAdvancedFilterCount = countActiveFilterValues([
+    { value: modeFilter, defaultValue: "ALL" },
+    { value: voucherKindFilter, defaultValue: "ALL" },
+    { value: partyFilter, defaultValue: "ALL" },
+    { value: bankFilter, defaultValue: "ALL" },
+    { value: invoiceLinkFilter, defaultValue: "ALL" },
+    { value: referenceFilter, defaultValue: "" },
+    { value: amountMin, defaultValue: "" },
+    { value: amountMax, defaultValue: "" },
+  ]);
+
+  const resetAllFilters = () => {
+    setSearch("");
+    setTypeTab("ALL");
+    setStatusTab("ALL");
+    setModeFilter("ALL");
+    setVoucherKindFilter("ALL");
+    setPartyFilter("ALL");
+    setBankFilter("ALL");
+    setInvoiceLinkFilter("ALL");
+    setReferenceFilter("");
+    setAmountMin("");
+    setAmountMax("");
+  };
+
   const supersededByEdit = (p: PaymentItem) =>
     p.status === "CANCELLED" && String(p.cancelReason || "").startsWith("Replaced by ");
 
@@ -245,27 +306,54 @@ export function PaymentsClient({
     if (typeTab !== "ALL" && p.type !== typeTab) return false;
     if (statusTab !== "ALL" && p.status !== statusTab) return false;
     if (modeFilter !== "ALL" && p.paymentMode !== modeFilter) return false;
+    if (voucherKindFilter !== "ALL" && (p.voucherKind || VOUCHER_KIND.PARTY) !== voucherKindFilter) {
+      return false;
+    }
+    if (partyFilter !== "ALL" && p.partyName !== partyFilter) return false;
+    if (bankFilter === "NONE" && p.bankAccountId) return false;
+    if (bankFilter !== "ALL" && bankFilter !== "NONE" && p.bankAccountId !== bankFilter) {
+      return false;
+    }
+    if (invoiceLinkFilter === "SALE" && !p.linkedSaleId) return false;
+    if (invoiceLinkFilter === "PURCHASE" && !p.linkedPurchaseId) return false;
+    if (invoiceLinkFilter === "LINKED" && !p.linkedSaleId && !p.linkedPurchaseId) return false;
+    if (invoiceLinkFilter === "ON_ACCOUNT" && (p.linkedSaleId || p.linkedPurchaseId)) return false;
+    if (
+      referenceFilter.trim() &&
+      !matchesTextFilter(
+        [p.referenceNumber, p.purchase?.invoiceNumber, p.sale?.invoiceNumber, p.notes]
+          .filter(Boolean)
+          .join(" "),
+        referenceFilter,
+      )
+    ) {
+      return false;
+    }
+    if (!matchesNumberRange(p.amount, amountMin, amountMax)) return false;
     if (!inDateRange(p.date, dateFrom, dateTo)) return false;
     if (search.trim()) {
       const q = search.toLowerCase();
       const matchNumber = p.paymentNumber.toLowerCase().includes(q);
       const matchParty = p.partyName.toLowerCase().includes(q);
       const matchRef = (p.referenceNumber || "").toLowerCase().includes(q);
-      if (!matchNumber && !matchParty && !matchRef) return false;
+      const matchInv =
+        (p.purchase?.invoiceNumber || "").toLowerCase().includes(q) ||
+        (p.sale?.invoiceNumber || "").toLowerCase().includes(q);
+      if (!matchNumber && !matchParty && !matchRef && !matchInv) return false;
     }
     return true;
   });
 
   // KPI Calculations
-  const totalReceived = payments
+  const totalReceived = filtered
     .filter((p) => p.type === "PAYMENT_RECEIVED" && p.status === "POSTED")
-    .reduce((acc, p) => acc + parseFloat(p.amount), 0);
+    .reduce((acc, p) => acc.plus(p.amount), new Decimal(0));
 
-  const totalPaid = payments
+  const totalPaid = filtered
     .filter((p) => p.type === "PAYMENT_MADE" && p.status === "POSTED")
-    .reduce((acc, p) => acc + parseFloat(p.amount), 0);
+    .reduce((acc, p) => acc.plus(p.amount), new Decimal(0));
 
-  const netCashFlow = totalReceived - totalPaid;
+  const netCashFlow = totalReceived.minus(totalPaid);
 
   // Receive / Pay: any customer or party. Capital toolbar still needs Owner/Partner.
   const availableCounterparties = counterparties.filter((c) => {
@@ -288,9 +376,104 @@ export function PaymentsClient({
     (c) => c.type === "SUPPLIER" || c.type === "BOTH",
   );
 
-  // Linked invoice choices
+  // Linked invoice choices + bill-wise write-off preview
   const availablePurchases = purchases.filter((p) => p.counterpartyId === counterpartyId);
   const availableSales = sales.filter((s) => s.counterpartyId === counterpartyId);
+  const activeLinkedInvoice =
+    voucherKind === VOUCHER_KIND.PARTY
+      ? formType === "PAYMENT_RECEIVED"
+        ? sales.find((s) => s.id === linkedSaleId) || null
+        : purchases.find((p) => p.id === linkedPurchaseId) || null
+      : null;
+
+  const billSummary = (() => {
+    if (!activeLinkedInvoice) return null;
+    const total = new Decimal(activeLinkedInvoice.totalAmount || 0).toDecimalPlaces(2);
+    const sameInvoiceEdit = Boolean(
+      editingPayment &&
+        ((formType === "PAYMENT_RECEIVED" && editingPayment.linkedSaleId === activeLinkedInvoice.id) ||
+          (formType === "PAYMENT_MADE" && editingPayment.linkedPurchaseId === activeLinkedInvoice.id)),
+    );
+    const isSale = formType === "PAYMENT_RECEIVED";
+    const otherPaymentsSum = payments
+      .filter((row) =>
+        row.status === "POSTED" &&
+        row.id !== editingPayment?.id &&
+        (isSale ? row.linkedSaleId === activeLinkedInvoice.id : row.linkedPurchaseId === activeLinkedInvoice.id),
+      )
+      .reduce((sum, row) => sum.plus(row.amount || 0), new Decimal(0));
+    const editingWo = sameInvoiceEdit
+      ? new Decimal(editingPayment?.writeOffAmount || 0)
+      : new Decimal(0);
+    const editingExcessWo = sameInvoiceEdit
+      ? new Decimal(editingPayment?.excessWriteOffAmount || 0)
+      : new Decimal(0);
+    const otherWriteOff = Decimal.max(
+      0,
+      new Decimal(activeLinkedInvoice.writeOffAmount || 0).minus(editingWo),
+    );
+    const otherWaivedExcess = Decimal.max(
+      0,
+      new Decimal(activeLinkedInvoice.excessWaived || 0).minus(editingExcessWo),
+    );
+    const creditUsed = new Decimal(activeLinkedInvoice.creditUsed || 0);
+    const priorExcessCredit = new Decimal(activeLinkedInvoice.excessCredit || 0);
+    const priorAppliedCash = Decimal.max(
+      0,
+      otherPaymentsSum.minus(priorExcessCredit).minus(otherWaivedExcess),
+    );
+    const rawAlreadySettled = Decimal.min(
+      total,
+      priorAppliedCash.plus(creditUsed).plus(otherWriteOff),
+    ).toDecimalPlaces(2);
+    const remainingBefore = Decimal.max(0, total.minus(rawAlreadySettled)).toDecimalPlaces(2);
+    let enteredDec = new Decimal(0);
+    try {
+      enteredDec = amount.trim() ? new Decimal(amount).toDecimalPlaces(2) : new Decimal(0);
+      if (!enteredDec.isFinite() || enteredDec.lt(0)) enteredDec = new Decimal(0);
+    } catch {
+      enteredDec = new Decimal(0);
+    }
+    const shortfall = Decimal.max(0, remainingBefore.minus(enteredDec)).toDecimalPlaces(2);
+    const rawExcessRaw = Decimal.max(0, enteredDec.minus(remainingBefore)).toDecimalPlaces(2);
+    const rawExcessAmt = rawExcessRaw.gt(0.009) ? rawExcessRaw : new Decimal(0);
+    let parsedWo = new Decimal(0);
+    try {
+      parsedWo = writeOffAmount.trim()
+        ? new Decimal(writeOffAmount).toDecimalPlaces(2)
+        : new Decimal(0);
+      if (!parsedWo.isFinite() || parsedWo.lt(0)) parsedWo = new Decimal(0);
+    } catch {
+      parsedWo = new Decimal(0);
+    }
+    const isShortfall = shortfall.gt(0);
+    const isExcess = !isShortfall && rawExcessAmt.gt(0);
+    const maxWriteOff = isShortfall ? shortfall : rawExcessAmt;
+    const appliedWo = isShortfall ? Decimal.min(parsedWo, shortfall).toDecimalPlaces(2) : new Decimal(0);
+    const appliedExcessWo = isExcess
+      ? Decimal.min(parsedWo, rawExcessAmt).toDecimalPlaces(2)
+      : new Decimal(0);
+    const appliedTotalWo = appliedWo.plus(appliedExcessWo).toDecimalPlaces(2);
+    const excessCredit = Decimal.max(0, rawExcessAmt.minus(appliedExcessWo)).toDecimalPlaces(2);
+    const remainingAfter = Decimal.max(0, shortfall.minus(appliedWo)).toDecimalPlaces(2);
+    return {
+      invoiceNumber: activeLinkedInvoice.invoiceNumber,
+      total,
+      alreadySettled: rawAlreadySettled,
+      remainingBefore,
+      enteredDec,
+      shortfall,
+      rawExcessAmt,
+      maxWriteOff,
+      isExcess,
+      excessCredit,
+      appliedWo,
+      appliedExcessWo,
+      appliedTotalWo,
+      parsedWo,
+      remainingAfter,
+    };
+  })();
 
   // Handle Create Payment
   const handleCreate = (e: React.FormEvent) => {
@@ -332,6 +515,32 @@ export function PaymentsClient({
       setCreateError("Select the bank account used for this payment.");
       return;
     }
+    if (billSummary && billSummary.parsedWo.gt(0.009)) {
+      if (billSummary.shortfall.gt(0)) {
+        if (billSummary.parsedWo.gt(billSummary.shortfall.plus(0.009))) {
+          setCreateError(
+            `Write-off (₹${billSummary.parsedWo.toFixed(2)}) cannot exceed the remaining unpaid balance (₹${billSummary.shortfall.toFixed(2)}).`,
+          );
+          return;
+        }
+      } else if (billSummary.rawExcessAmt.gt(0)) {
+        if (billSummary.parsedWo.gt(billSummary.rawExcessAmt.plus(0.009))) {
+          setCreateError(
+            `Write-off (₹${billSummary.parsedWo.toFixed(2)}) cannot exceed the overpayment excess (₹${billSummary.rawExcessAmt.toFixed(2)}).`,
+          );
+          return;
+        }
+      } else {
+        setCreateError(
+          `Write-off cannot be applied because ${billSummary.invoiceNumber} has no remaining balance or overpayment excess.`,
+        );
+        return;
+      }
+    }
+    const requestedWriteOff =
+      billSummary && billSummary.maxWriteOff.gt(0) && billSummary.parsedWo.gt(0)
+        ? Decimal.min(billSummary.parsedWo, billSummary.maxWriteOff).toDecimalPlaces(2)
+        : new Decimal(0);
 
     startTransition(async () => {
       const payload: any = {
@@ -344,6 +553,10 @@ export function PaymentsClient({
         referenceNumber: referenceNumber.trim() || null,
         linkedPurchaseId: isPartyVoucher ? linkedPurchaseId || null : null,
         linkedSaleId: isPartyVoucher ? linkedSaleId || null : null,
+        writeOffAmount:
+          isPartyVoucher && activeLinkedInvoice && requestedWriteOff.gt(0)
+            ? requestedWriteOff.toFixed(2)
+            : null,
         notes: notes.trim() || null,
         voucherKind,
         expenseCategory: isExpense ? expenseCategory : null,
@@ -365,6 +578,12 @@ export function PaymentsClient({
           if (!result.success) {
             setCreateError(result.error || "Failed to save the voucher.");
             return;
+          }
+          const updatedRow = (result as { data?: PaymentItem | null }).data;
+          if (updatedRow) {
+            setPayments((current) =>
+              current.map((row) => (row.id === updatedRow.id ? updatedRow : row)),
+            );
           }
           setSuccessMsg(result.replaced
             ? `Voucher corrected. Replacement ${result.paymentNumber} posted.`
@@ -396,10 +615,14 @@ export function PaymentsClient({
         );
         const created = res.data as unknown as PaymentItem;
         const thisPaid = new Decimal(created.amount || amountNum || 0);
+        const thisWriteOff = new Decimal(
+          created.writeOffAmount ||
+            (billSummary?.shortfall.gt(0) && requestedWriteOff.gt(0) ? requestedWriteOff : 0),
+        );
         const printSettlement = invoiceTotal
           ? invoicePrintSettlement({
               invoiceTotal,
-              amountPaid: priorPaid.plus(thisPaid).toFixed(2),
+              amountPaid: priorPaid.plus(thisPaid).plus(thisWriteOff).toFixed(2),
             })
           : null;
         const slip: PaymentItem & {
@@ -442,7 +665,7 @@ export function PaymentsClient({
   // Handle Cancel / Reversal
   const handleCancelPayment = () => {
     if (!cancelModalItem || !cancelReason.trim()) return;
-    setErrorMsg(null);
+    setCancelError(null);
 
     startTransition(async () => {
       const res = await cancelPaymentAction({
@@ -451,15 +674,17 @@ export function PaymentsClient({
       });
 
       if (res.success && res.data) {
-        setPayments(
-          payments.map((p) => (p.id === cancelModalItem.id ? (res.data as any) : p))
-        );
+        setPayments((current) => current.map((p) =>
+          p.id === cancelModalItem.id
+            ? { ...p, status: "CANCELLED", cancelReason: cancelReason.trim(), cancelledAt: res.data.cancelledAt ? new Date(res.data.cancelledAt).toISOString() : null }
+            : p,
+        ));
         setSuccessMsg(`Payment ${cancelModalItem.paymentNumber} reversed successfully!`);
         setCancelModalItem(null);
         setCancelReason("");
         router.refresh();
       } else {
-        setErrorMsg(res.error || "Failed to reverse payment");
+        setCancelError(res.error || "Failed to reverse payment");
       }
     });
   };
@@ -493,6 +718,7 @@ export function PaymentsClient({
     setReferenceNumber("");
     setLinkedPurchaseId("");
     setLinkedSaleId("");
+    setWriteOffAmount("");
     setNotes("");
     setVoucherKind(VOUCHER_KIND.PARTY);
     setExpenseCategory("utilities");
@@ -505,6 +731,7 @@ export function PaymentsClient({
     setCounterpartyId("");
     setLinkedPurchaseId("");
     setLinkedSaleId("");
+    setWriteOffAmount("");
     setPartyPosition(null);
     if (kind === VOUCHER_KIND.SHOP_EXPENSE) {
       setFormType("PAYMENT_MADE");
@@ -535,6 +762,13 @@ export function PaymentsClient({
     setReferenceNumber(payment.referenceNumber || "");
     setLinkedPurchaseId(payment.linkedPurchaseId || "");
     setLinkedSaleId(payment.linkedSaleId || "");
+    setWriteOffAmount(
+      payment.writeOffAmount && Number(payment.writeOffAmount) > 0
+        ? String(payment.writeOffAmount)
+        : payment.excessWriteOffAmount && Number(payment.excessWriteOffAmount) > 0
+          ? String(payment.excessWriteOffAmount)
+          : "",
+    );
     setNotes(payment.notes || "");
     setExpenseCategory(payment.expenseCategory || "utilities");
     setExpenseSubcategory(payment.expenseSubcategory || "");
@@ -643,28 +877,28 @@ export function PaymentsClient({
       <GsKpiGrid cols={4}>
         <GsKpiCard
           label="Total received"
-          value={formatCurrency(totalReceived)}
+          value={formatCurrency(totalReceived.toFixed(2))}
           sub="Customer collections"
           icon={ArrowDownLeft}
           tone="success"
         />
         <GsKpiCard
           label="Total paid"
-          value={formatCurrency(totalPaid)}
+          value={formatCurrency(totalPaid.toFixed(2))}
           sub="Supplier disbursals"
           icon={ArrowUpRight}
           tone="gold"
         />
         <GsKpiCard
           label="Receipts minus payments"
-          value={formatCurrency(netCashFlow)}
+          value={formatCurrency(netCashFlow.toFixed(2))}
           sub="All modes. Not a cash drawer or bank balance."
           icon={Wallet}
-          tone={netCashFlow >= 0 ? "success" : "alert"}
+          tone={netCashFlow.gte(0) ? "success" : "alert"}
         />
         <GsKpiCard
           label="Total transactions"
-          value={payments.length}
+          value={filtered.length}
           sub={`${payments.filter((p) => p.status === "POSTED").length} posted · ${payments.filter((p) => p.status === "CANCELLED" && !supersededByEdit(p)).length} reversed`}
           icon={History}
           tone="warm"
@@ -728,13 +962,98 @@ export function PaymentsClient({
           <Search className="pointer-events-none absolute left-2.5 top-1/2 z-10 h-3.5 w-3.5 -translate-y-1/2 text-[var(--brown-light)]" />
           <input
             type="text"
+            placeholder="Search voucher, party, ref..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="input-gold !w-full h-9 text-xs"
             style={{ paddingLeft: "2rem" }}
           />
         </div>
+        <TableFilterToggleButton
+          open={filtersOpen}
+          activeCount={activeAdvancedFilterCount}
+          onToggle={() => setFiltersOpen((v) => !v)}
+          onReset={resetAllFilters}
+        />
       </div>
+
+      <TableFiltersDrawer
+        open={filtersOpen}
+        activeCount={activeAdvancedFilterCount}
+        onReset={resetAllFilters}
+      >
+        <FilterField label="Category">
+          <select
+            value={voucherKindFilter}
+            onChange={(e) => setVoucherKindFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All categories</option>
+            <option value={VOUCHER_KIND.PARTY}>Party receipt / pay</option>
+            <option value={VOUCHER_KIND.SHOP_EXPENSE}>Shop expense</option>
+            <option value={VOUCHER_KIND.CAPITAL_IN}>Capital in</option>
+            <option value={VOUCHER_KIND.CAPITAL_OUT}>Drawing</option>
+          </select>
+        </FilterField>
+        <FilterField label="Counterparty">
+          <select
+            value={partyFilter}
+            onChange={(e) => setPartyFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All counterparties</option>
+            {partyOptions.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </FilterField>
+        <FilterField label="Bank account">
+          <select
+            value={bankFilter}
+            onChange={(e) => setBankFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All accounts</option>
+            <option value="NONE">Cash / No bank</option>
+            {bankAccounts.map((acc) => (
+              <option key={acc.id} value={acc.id}>
+                {acc.accountName} · {acc.bankName}
+              </option>
+            ))}
+          </select>
+        </FilterField>
+        <FilterField label="Linked invoice">
+          <select
+            value={invoiceLinkFilter}
+            onChange={(e) => setInvoiceLinkFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All bills & on-account</option>
+            <option value="LINKED">Any linked invoice</option>
+            <option value="SALE">Sale invoice</option>
+            <option value="PURCHASE">Purchase invoice</option>
+            <option value="ON_ACCOUNT">On account</option>
+          </select>
+        </FilterField>
+        <FilterField label="Ref / Invoice / Notes">
+          <input
+            type="text"
+            value={referenceFilter}
+            onChange={(e) => setReferenceFilter(e.target.value)}
+            placeholder="UTR, SALE-..., notes"
+            className="input-gold h-8 w-full px-2 text-xs"
+          />
+        </FilterField>
+        <FilterRangeField
+          label="Amount range (₹)"
+          minValue={amountMin}
+          maxValue={amountMax}
+          onMinChange={setAmountMin}
+          onMaxChange={setAmountMax}
+        />
+      </TableFiltersDrawer>
 
       <div className="overflow-hidden rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)]">
         <div className="flex items-center justify-between border-b border-[var(--gs-border)] px-4 py-3">
@@ -801,7 +1120,7 @@ export function PaymentsClient({
                             title="View Party Ledger & Outstanding"
                             className="cursor-pointer text-[var(--brown-light)] transition hover:text-[var(--gs-primary)]"
                           >
-                            <Eye className="h-3.5 w-3.5" />
+                            <History className="h-3.5 w-3.5" />
                           </button>
                         )}
                       </div>
@@ -847,6 +1166,16 @@ export function PaymentsClient({
                       >
                         {formatCurrency(p.amount)}
                       </div>
+                      {Number(p.writeOffAmount || 0) > 0 && (
+                        <div className="font-mono text-[10px] font-semibold text-amber-800">
+                          Write-off {formatCurrency(p.writeOffAmount!)}
+                        </div>
+                      )}
+                      {Number(p.excessWriteOffAmount || 0) > 0 && (
+                        <div className="font-mono text-[10px] font-semibold text-amber-800">
+                          Excess write-off {formatCurrency(p.excessWriteOffAmount!)}
+                        </div>
+                      )}
                     </td>
                     <td className="px-3 py-2.5">
                       {p.status === "POSTED" ? (
@@ -894,17 +1223,20 @@ export function PaymentsClient({
                             <Pencil className="h-3.5 w-3.5" />
                           </button>
                         )}
+                        <RecordAction action="view" label={`View payment ${p.paymentNumber}`} onClick={() => setViewPayment(p)} />
                         {p.status === "POSTED" && currentUser.role === "ADMIN" && (
                           <button
                             type="button"
                             onClick={() => {
                               setCancelModalItem(p);
                               setCancelReason("");
+                              setCancelError(null);
                             }}
-                            title="Reverse Payment (Admin)"
+                            title="Delete and reverse payment"
+                            aria-label={`Delete and reverse payment ${p.paymentNumber}`}
                             className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-500/10 transition cursor-pointer"
                           >
-                            <RotateCcw className="h-3.5 w-3.5" />
+                            <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         )}
                       </div>
@@ -916,6 +1248,37 @@ export function PaymentsClient({
           </table>
         </div>
       </div>
+
+      {viewPayment && (
+        <RecordDetailsDialog
+          title={`Payment ${viewPayment.paymentNumber}`}
+          onClose={() => setViewPayment(null)}
+          fields={[
+            ["Date", shopDayKey(viewPayment.date)],
+            ["Direction", viewPayment.type === "PAYMENT_RECEIVED" ? "Received" : "Paid"],
+            ["Voucher type", (viewPayment.voucherKind || "PARTY").replaceAll("_", " ")],
+            ["Party", viewPayment.partyName],
+            ["Contact", viewPayment.counterparty?.phone],
+            ["Amount", formatCurrency(viewPayment.amount)],
+            ["Bill write-off", Number(viewPayment.writeOffAmount || 0) > 0 ? formatCurrency(viewPayment.writeOffAmount!) : null],
+            ["Excess write-off", Number(viewPayment.excessWriteOffAmount || 0) > 0 ? formatCurrency(viewPayment.excessWriteOffAmount!) : null],
+            ["Mode", viewPayment.paymentMode.replaceAll("_", " ")],
+            ["Bank account", viewPayment.bankAccount && [viewPayment.bankAccount.accountName, viewPayment.bankAccount.bankName, viewPayment.bankAccount.accountReference].filter(Boolean).join(" · ")],
+            ["Reference", viewPayment.referenceNumber],
+            ["Linked invoice", viewPayment.purchase?.invoiceNumber || viewPayment.sale?.invoiceNumber],
+            ["Expense category", viewPayment.expenseCategory],
+            ["Expense subcategory", viewPayment.expenseSubcategory],
+            ["Cash denominations", viewPayment.cashDenominations && typeof viewPayment.cashDenominations === "object"
+              ? Object.entries(viewPayment.cashDenominations).filter(([, count]) => Number(count) > 0).map(([note, count]) => note === "coins" ? `Coins ₹${count}` : `₹${note} × ${count}`).join(", ")
+              : viewPayment.cashDenominations],
+            ["Notes", viewPayment.notes],
+            ["Recorded by", viewPayment.createdBy?.name],
+            ["Status", viewPayment.status],
+            ["Reversed on", shopDayKey(viewPayment.cancelledAt)],
+            ["Reversal reason", viewPayment.cancelReason],
+          ]}
+        />
+      )}
 
       {/* ==================== CREATE PAYMENT MODAL ==================== */}
       {showCreateModal && (
@@ -975,6 +1338,7 @@ export function PaymentsClient({
                     setCounterpartyId("");
                     setLinkedPurchaseId("");
                     setLinkedSaleId("");
+                    setWriteOffAmount("");
                     setPartyPosition(null);
                   }}
                   className={`py-2 rounded-lg transition cursor-pointer ${
@@ -992,6 +1356,7 @@ export function PaymentsClient({
                     setCounterpartyId("");
                     setLinkedPurchaseId("");
                     setLinkedSaleId("");
+                    setWriteOffAmount("");
                     setPartyPosition(null);
                   }}
                   className={`py-2 rounded-lg transition cursor-pointer ${
@@ -1072,6 +1437,7 @@ export function PaymentsClient({
                     setCounterpartyId(id);
                     setLinkedPurchaseId("");
                     setLinkedSaleId("");
+                    setWriteOffAmount("");
                   }}
                   required
                   returnTo="/payments"
@@ -1295,7 +1661,10 @@ export function PaymentsClient({
                 ) : formType === "PAYMENT_RECEIVED" ? (
                   <select
                     value={linkedSaleId}
-                    onChange={(e) => setLinkedSaleId(e.target.value)}
+                    onChange={(e) => {
+                      setLinkedSaleId(e.target.value);
+                      setWriteOffAmount("");
+                    }}
                     className="input-gold w-full text-sm"
                   >
                     <option value="">-- None / On Account --</option>
@@ -1303,16 +1672,25 @@ export function PaymentsClient({
                       !availableSales.some((sale) => sale.id === linkedSaleId) && (
                         <option value={linkedSaleId}>{editingPayment.sale.invoiceNumber}</option>
                       )}
-                    {availableSales.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.invoiceNumber} (₹{parseFloat(s.totalAmount).toLocaleString("en-IN")})
-                      </option>
-                    ))}
+                    {availableSales.map((s) => {
+                      const due = Decimal.max(
+                        0,
+                        new Decimal(s.totalAmount || 0).minus(s.amountPaid || 0),
+                      ).toFixed(2);
+                      return (
+                        <option key={s.id} value={s.id}>
+                          {s.invoiceNumber} · Total {formatCurrency(s.totalAmount)} · Due {formatCurrency(due)}
+                        </option>
+                      );
+                    })}
                   </select>
                 ) : (
                   <select
                     value={linkedPurchaseId}
-                    onChange={(e) => setLinkedPurchaseId(e.target.value)}
+                    onChange={(e) => {
+                      setLinkedPurchaseId(e.target.value);
+                      setWriteOffAmount("");
+                    }}
                     className="input-gold w-full text-sm"
                   >
                     <option value="">-- None / On Account --</option>
@@ -1320,14 +1698,129 @@ export function PaymentsClient({
                       !availablePurchases.some((purchase) => purchase.id === linkedPurchaseId) && (
                         <option value={linkedPurchaseId}>{editingPayment.purchase.invoiceNumber}</option>
                       )}
-                    {availablePurchases.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.invoiceNumber} (₹{parseFloat(p.totalAmount).toLocaleString("en-IN")})
-                      </option>
-                    ))}
+                    {availablePurchases.map((p) => {
+                      const due = Decimal.max(
+                        0,
+                        new Decimal(p.totalAmount || 0).minus(p.amountPaid || 0),
+                      ).toFixed(2);
+                      return (
+                        <option key={p.id} value={p.id}>
+                          {p.invoiceNumber} · Total {formatCurrency(p.totalAmount)} · Due {formatCurrency(due)}
+                        </option>
+                      );
+                    })}
                   </select>
                 )}
               </div>
+
+              {billSummary && (
+                <div className="space-y-2 rounded-xl border border-[var(--gs-border)] bg-[var(--cream)]/65 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="font-bold text-[var(--brown)]">
+                      Bill {billSummary.invoiceNumber} · Total {formatCurrency(billSummary.total.toFixed(2))}
+                    </span>
+                    <span className="font-mono text-[var(--brown-light)]">
+                      Prior settled: {formatCurrency(billSummary.alreadySettled.toFixed(2))} · Due before voucher: {formatCurrency(billSummary.remainingBefore.toFixed(2))}
+                    </span>
+                  </div>
+
+                  {(billSummary.shortfall.gt(0) ||
+                    billSummary.rawExcessAmt.gt(0) ||
+                    billSummary.parsedWo.gt(0)) && (
+                    <div className="space-y-1.5 rounded-lg border border-[#e8c990] bg-[#fdf8f0] p-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="block text-[11px] font-bold text-[var(--brown)]">
+                            {billSummary.isExcess
+                              ? `Write-off excess (avoid ${formType === "PAYMENT_RECEIVED" ? "Store Credit" : "Vendor Credit"})`
+                              : `Bill-wise Write-off (close remaining ${formatCurrency(billSummary.shortfall.toFixed(2))})`}
+                          </span>
+                          <span className="block text-[10px] text-[var(--text-muted)]">
+                            {billSummary.isExcess
+                              ? `Leave 0 to credit ₹${billSummary.rawExcessAmt.toFixed(2)} to ${formType === "PAYMENT_RECEIVED" ? "Store Credit" : "Vendor Credit"}; enter up to ₹${billSummary.rawExcessAmt.toFixed(2)} to write it off instead.`
+                              : `Closes this bill without keeping ₹${billSummary.shortfall.toFixed(2)} in party balance or credit.`}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] font-semibold text-[var(--brown)]">₹</span>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            disabled={billSummary.maxWriteOff.lte(0)}
+                            value={writeOffAmount}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              if (raw === "" || raw === ".") {
+                                setWriteOffAmount(raw);
+                                return;
+                              }
+                              try {
+                                const val = new Decimal(raw);
+                                if (!val.isFinite() || val.lt(0)) return;
+                                setWriteOffAmount(
+                                  val.gt(billSummary.maxWriteOff)
+                                    ? billSummary.maxWriteOff.toFixed(2)
+                                    : raw,
+                                );
+                              } catch {
+                                /* ignore partial numeric */
+                              }
+                            }}
+                            placeholder="0.00"
+                            className="input-gold h-7 w-24 text-right font-mono text-xs"
+                          />
+                          {((billSummary.isExcess && billSummary.excessCredit.gt(0)) ||
+                            (!billSummary.isExcess && billSummary.remainingAfter.gt(0))) && (
+                            <button
+                              type="button"
+                              onClick={() => setWriteOffAmount(billSummary.maxWriteOff.toFixed(2))}
+                              className="rounded border border-[#d6b372] bg-white px-2 py-1 text-[10px] font-bold text-[#8b4513] hover:bg-[#f7ebd4] cursor-pointer"
+                            >
+                              Write off {formatCurrency(billSummary.maxWriteOff.toFixed(2))}
+                            </button>
+                          )}
+                          {billSummary.appliedTotalWo.gt(0) && (
+                            <button
+                              type="button"
+                              onClick={() => setWriteOffAmount("")}
+                              className="rounded border border-[var(--gs-border)] px-1.5 py-1 text-[10px] font-semibold text-[var(--brown)] hover:bg-white cursor-pointer"
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      {!billSummary.isExcess && (
+                        <div className="flex items-center justify-between text-[11px] font-semibold">
+                          <span className="text-[var(--brown-light)]">
+                            Remaining on bill after voucher
+                          </span>
+                          <span className={`font-mono ${billSummary.remainingAfter.lte(0) ? "text-emerald-700" : "text-amber-800"}`}>
+                            {billSummary.remainingAfter.lte(0)
+                              ? "₹0.00 · Bill Closed"
+                              : formatCurrency(billSummary.remainingAfter.toFixed(2))}
+                          </span>
+                        </div>
+                      )}
+                      {billSummary.appliedExcessWo.gt(0) && (
+                        <div className="flex items-center justify-between rounded bg-amber-100/70 px-2 py-1 text-[11px] font-bold text-amber-900">
+                          <span>Excess written off (not credited)</span>
+                          <span className="font-mono">{formatCurrency(billSummary.appliedExcessWo.toFixed(2))}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {billSummary.excessCredit.gt(0) && (
+                    <div className="flex items-center justify-between rounded-lg bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800">
+                      <span>
+                        Overpayment → {formType === "PAYMENT_RECEIVED" ? "Store Credit" : "Vendor Credit"}
+                      </span>
+                      <span className="font-mono">+{formatCurrency(billSummary.excessCredit.toFixed(2))}</span>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Notes */}
               <div className="space-y-1">
@@ -1546,16 +2039,13 @@ export function PaymentsClient({
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fadeIn">
           <div className="w-full max-w-md space-y-4 rounded-2xl border border-red-500/30 bg-[var(--bg-card)] p-6">
             <div className="flex items-center gap-2 text-red-600">
-              <RotateCcw className="h-5 w-5" />
-              <h3 className="text-base font-bold text-[var(--brown)]">Reverse Payment Transaction</h3>
+              <Trash2 className="h-5 w-5" />
+              <h3 className="text-base font-bold text-[var(--brown)]">Delete and reverse payment</h3>
             </div>
 
             <p className="text-xs leading-relaxed text-[var(--brown-light)]">
-              <strong className="text-[var(--brown)]">Non-Destructive Audit Rule:</strong> Reversing payment{" "}
-              <strong className="font-mono text-[var(--brown)]">{cancelModalItem.paymentNumber}</strong> (₹
-              {parseFloat(cancelModalItem.amount).toLocaleString("en-IN")}) will restore the
-              party&apos;s outstanding balance. The record will remain permanently preserved as{" "}
-              <strong className="text-red-600">CANCELLED</strong>.
+              Deleting <strong>{cancelModalItem.paymentNumber}</strong> ({formatCurrency(cancelModalItem.amount)})
+              reverses its ledger effects and records the cancellation in the audit trail.
             </p>
 
             <div className="space-y-1.5">
@@ -1571,6 +2061,7 @@ export function PaymentsClient({
               />
             </div>
 
+            {cancelError && <p role="alert" className="text-xs text-red-600">{cancelError}</p>}
             <div className="flex items-center justify-end gap-3 border-t border-[var(--gs-border)] pt-2">
               <button
                 type="button"
@@ -1586,7 +2077,7 @@ export function PaymentsClient({
                 className="px-4 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 {isPending && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>Confirm Reversal</span>
+                <span>Delete and reverse</span>
               </button>
             </div>
           </div>

@@ -1,7 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { inDateRange, shopCalendarDay, shopDayEnd, shopDayKey, shopDayStart } from "../../src/shared/utils/dates";
+import { businessToday, datesForPeriod, inDateRange, resolveDateRange, shopCalendarDay, shopDayEnd, shopDayKey, shopDayStart } from "../../src/shared/utils/dates";
 
 describe("shop date range", () => {
+  it("uses the shop day and its month when UTC is in the previous month", () => {
+    const today = businessToday(new Date("2026-11-30T19:00:00Z"));
+    expect(today).toBe("2026-12-01");
+    expect(datesForPeriod("month", today)).toEqual({ from: "2026-12-01", to: "2026-12-01" });
+  });
+
+  it("honours an explicit clear even when the register defaults to today", () => {
+    expect(resolveDateRange({}, "today")).toEqual(datesForPeriod("today"));
+    expect(resolveDateRange({ period: "custom" }, "today")).toEqual({ from: "", to: "" });
+    expect(resolveDateRange({ dateTo: "2026-12-15" }, "today")).toEqual({ from: "", to: "2026-12-15" });
+  });
+
+  it("supports ranges picked backwards across months", () => {
+    const { from, to } = resolveDateRange({ dateFrom: "2026-12-03", dateTo: "2026-11-29" });
+    expect([from, to]).toEqual(["2026-11-29", "2026-12-03"]);
+    expect(inDateRange("2026-12-03T18:29:59.999Z", from, to)).toBe(true);
+    expect(inDateRange("2026-12-03T18:30:00.000Z", from, to)).toBe(false);
+  });
   it("keeps an India evening timestamp on that shop day", () => {
     const evening = new Date("2026-12-15T18:30:00+05:30");
     expect(evening.toISOString().slice(0, 10)).toBe("2026-12-15");

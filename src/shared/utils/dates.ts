@@ -1,8 +1,8 @@
 import { format, startOfMonth } from "date-fns";
 
-/** Local calendar day as YYYY-MM-DD (shop today). */
+/** Shop today as YYYY-MM-DD, regardless of the browser or server timezone. */
 export function businessToday(date = new Date()): string {
-  return format(date, "yyyy-MM-dd");
+  return shopCalendarDay(date);
 }
 
 /** India shop calendar day, stable on a UTC server and in the browser. */
@@ -55,8 +55,21 @@ export type DatePeriod = "today" | "month" | "custom";
 
 export function datesForPeriod(period: DatePeriod, today = businessToday()): { from: string; to: string } {
   if (period === "today") return { from: today, to: today };
-  if (period === "month") return { from: startOfMonthYmd(), to: today };
+  if (period === "month") return { from: `${today.slice(0, 7)}-01`, to: today };
   return { from: "", to: "" };
+}
+
+export function resolveDateRange(
+  query: { dateFrom?: string | null; dateTo?: string | null; period?: string | null },
+  defaultPeriod: DatePeriod = "custom",
+): { from: string; to: string } {
+  const from = query.dateFrom || "";
+  const to = query.dateTo || "";
+  if (from || to) return from && to && from > to ? { from: to, to: from } : { from, to };
+  if (query.period === "today" || query.period === "month" || query.period === "custom") {
+    return datesForPeriod(query.period);
+  }
+  return datesForPeriod(defaultPeriod);
 }
 
 /** Inclusive YYYY-MM-DD range check for list rows. */

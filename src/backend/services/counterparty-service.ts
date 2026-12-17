@@ -28,6 +28,32 @@ import {
   legacyTypesFromTradeType,
   parseJsonArray,
 } from "@/shared/party/party-types";
+
+/** Resolve optional Booked For customer/party (pure tracking — no ledger or stock effect). */
+export async function resolveBookedForTracking(
+  transaction: Transaction,
+  bookedForCounterpartyId?: string | null,
+  bookedForName?: string | null,
+): Promise<{ bookedForCounterpartyId: string | null; bookedForName: string | null }> {
+  const id = bookedForCounterpartyId?.trim() || null;
+  if (!id) {
+    return {
+      bookedForCounterpartyId: null,
+      bookedForName: bookedForName?.trim() || null,
+    };
+  }
+  const row = await Counterparty.findByPk(id, {
+    attributes: ["id", "name"],
+    transaction,
+  });
+  if (!row) {
+    throw new Error("Selected Booked For customer/party was not found.");
+  }
+  return {
+    bookedForCounterpartyId: row.id,
+    bookedForName: bookedForName?.trim() || row.name,
+  };
+}
 import type {
   CreateCustomerInput,
   CreatePartyInput,

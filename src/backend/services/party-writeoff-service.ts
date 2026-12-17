@@ -1,10 +1,13 @@
 import Decimal from "decimal.js";
-import type { Transaction, WhereOptions } from "sequelize";
+import type { Transaction } from "sequelize";
 import { AuditLog, Counterparty, PartyWriteOff, runTransaction } from "@/backend/db";
 import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
 import type { PartyWriteOffBook } from "@/backend/db/models/PartyWriteOff";
 import type { Role } from "@/backend/db/types";
-import { VOUCHER_PREFIX, VOUCHER_SEQUENCE_START } from "@/shared/voucher/prefixes";
+import {
+  createDocWriteOffInTransaction,
+  reverseWriteOffsForWhereInTransaction,
+} from "./writeoff-helpers";
 import {
   addOverpaymentCreditInTransaction,
   deductPartyCreditOnPayoutInTransaction,
@@ -12,23 +15,7 @@ import {
 import { getPartyOutstanding } from "./payment-service";
 
 export type { PartyWriteOffBook };
-
-async function nextWriteOffNumber(date: Date, t: Transaction): Promise<string> {
-  const yy = String(date.getFullYear()).slice(-2);
-  const prefix = `${VOUCHER_PREFIX.WRITE_OFF}-${yy}-`;
-  const rows = await PartyWriteOff.findAll({
-    attributes: ["writeOffNumber"],
-    transaction: t,
-  });
-  let max = VOUCHER_SEQUENCE_START - 1;
-  for (const row of rows) {
-    const num = String(row.writeOffNumber || "");
-    if (!num.startsWith(prefix)) continue;
-    const seq = parseInt(num.slice(prefix.length), 10);
-    if (Number.isFinite(seq) && seq > max) max = seq;
-  }
-  return `${prefix}${String(max + 1).padStart(4, "0")}`;
-}
+export { reverseWriteOffsForWhereInTransaction };
 
 export async function createPartyWriteOffInTransaction(
   t: Transaction,
@@ -41,33 +28,15 @@ export async function createPartyWriteOffInTransaction(
     saleId?: string | null;
     purchaseId?: string | null;
     exchangeId?: string | null;
+    paymentId?: string | null;
     reason?: string | null;
     reference?: string | null;
   },
 ): Promise<PartyWriteOff> {
   const amt = new Decimal(opts.amount || 0).toDecimalPlaces(2);
   if (amt.lte(0)) throw new Error("Write-off amount must be greater than zero.");
-
-  const date = opts.date || new Date();
-  const writeOffNumber = await nextWriteOffNumber(date, t);
   const reasonText = opts.reason?.trim() || "Write-off";
-
-  const writeOff = await PartyWriteOff.create(
-    {
-      writeOffNumber,
-      counterpartyId: opts.counterpartyId,
-      book: opts.book,
-      amount: amt.toFixed(2),
-      date,
-      saleId: opts.saleId || null,
-      purchaseId: opts.purchaseId || null,
-      exchangeId: opts.exchangeId || null,
-      reason: reasonText,
-      status: "POSTED",
-      createdById: opts.actorId,
-    },
-    { transaction: t },
-  );
+  const writeOff = await createDocWriteOffInTransaction(t, opts);
 
   if (opts.book === "STORE_CREDIT" || opts.book === "VENDOR_CREDIT") {
     await deductPartyCreditOnPayoutInTransaction(t, {
@@ -80,21 +49,10 @@ export async function createPartyWriteOffInTransaction(
       purchaseId: opts.purchaseId || null,
       exchangeId: opts.exchangeId || null,
       entryType: "ADJUSTMENT",
-      reference: opts.reference || writeOffNumber,
-      description: `Write-off (${writeOffNumber}): ${reasonText}`,
+      reference: opts.reference || writeOff.writeOffNumber,
+      description: `Write-off (${writeOff.writeOffNumber}): ${reasonText}`,
     });
   }
-
-  await AuditLog.create(
-    {
-      entityType: "PARTY_WRITE_OFF",
-      entityId: writeOff.id,
-      action: "CREATE",
-      actorId: opts.actorId,
-      nextState: writeOff.toJSON(),
-    },
-    { transaction: t },
-  );
 
   return writeOff;
 }
@@ -160,27 +118,6 @@ export async function createPartyWriteOff(
     });
     return created.get({ plain: true });
   });
-}
-
-export async function reverseWriteOffsForWhereInTransaction(
-  t: Transaction,
-  where: WhereOptions,
-  actorId: string,
-  reason: string,
-) {
-  await ensurePartyCreditSchema();
-  const rows = await PartyWriteOff.findAll({
-    where: { ...where, status: "POSTED" },
-    transaction: t,
-    lock: t.LOCK.UPDATE,
-  });
-  for (const row of rows) {
-    row.status = "CANCELLED";
-    row.cancelledAt = new Date();
-    row.cancelledById = actorId;
-    row.cancelReason = reason;
-    await row.save({ transaction: t });
-  }
 }
 
 export async function cancelPartyWriteOff(

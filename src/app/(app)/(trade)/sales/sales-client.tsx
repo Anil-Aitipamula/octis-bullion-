@@ -11,8 +11,8 @@ import {
   Clock,
   XCircle,
   Pencil,
+  Eye,
   Send,
-  Ban,
   Trash2,
   Loader2,
   AlertTriangle,
@@ -37,6 +37,8 @@ import {
 } from "@/backend/actions/sale-actions";
 import { getPartyDualBalanceAction } from "@/backend/actions/settlement-actions";
 import { BillStatusSelect } from "@/frontend/components/trade/bill-status-select";
+import { ItemNameField } from "@/frontend/components/ui/item-name-field";
+import type { ItemNameOption } from "@/shared/utils/item-name";
 import { DRAFT_DELETION_PREFIX } from "@/shared/utils/draft-deletion";
 import { getPaymentsListAction } from "@/backend/actions/payment-actions";
 import { fulfillRateBlockAction } from "@/backend/actions/rate-block-actions";
@@ -63,13 +65,28 @@ import {
   type PartySelectionSide,
 } from "@/shared/utils/party-credit-book";
 import { GsKpiCard, GsKpiGrid } from "@/frontend/components/ui/gs-kpi";
-import { PartyCustomerSelectRow } from "@/frontend/components/parties/party-customer-select-row";
+import {
+  PartyCustomerSelectRow,
+  UnifiedPartySelect,
+} from "@/frontend/components/parties/party-customer-select-row";
+import {
+  FilterField,
+  FilterRangeField,
+  TableFiltersDrawer,
+  TableFilterToggleButton,
+} from "@/frontend/components/ui/table-filters-panel";
+import {
+  collectDistinctLabels,
+  countActiveFilterValues,
+  matchesNumberRange,
+  matchesTextFilter,
+} from "@/shared/utils/table-filters";
 import { CashBankSettlementFields } from "@/frontend/components/trade/cash-bank-settlement-fields";
 import { BillBreakupPanel, GstFields } from "@/frontend/components/trade/bill-breakup-panel";
 import { InvoicePrintDialog } from "@/frontend/components/invoices/invoice-print-dialog";
 import { mapSaleToTaxInvoice, type TaxInvoiceBillData } from "@/shared/print/tax-invoice";
 import { DateFilterBar, useUrlDateRange } from "@/frontend/components/ui/date-filter-bar";
-import { inDateRange } from "@/shared/utils/dates";
+import { inDateRange, shopDayKey } from "@/shared/utils/dates";
 import { MetalPurityField } from "@/frontend/components/ui/metal-purity-field";
 import { defaultPurityId, type PurityRow } from "@/shared/purity/match";
 import { useSuggestedVoucher } from "@/frontend/hooks/use-suggested-voucher";
@@ -111,7 +128,6 @@ interface SaleLineView {
 }
 
 interface DraftLine {
-  itemCode: string;
   itemName: string;
   denominationId: string;
   metalId: string;
@@ -139,6 +155,8 @@ interface SaleRow {
   buyerName: string;
   buyerContact?: string | null;
   counterpartyId?: string | null;
+  bookedForCounterpartyId?: string | null;
+  bookedForName?: string | null;
   metalId: string;
   purityId: string;
   weightGrams: string;
@@ -167,6 +185,7 @@ interface SaleRow {
   metal: { id: string; name: string; code: string };
   purity: { id: string; label: string; fineness: string };
   counterparty?: { id: string; name: string; phone?: string | null } | null;
+  bookedForCounterparty?: { id: string; name: string; phone?: string | null } | null;
   createdBy: { id: string; name: string; email: string };
   fixedBy?: { id: string; name: string; email: string } | null;
   items?: SaleLineView[];
@@ -198,6 +217,7 @@ interface SalesClientProps {
   bankAccounts: Array<{ id: string; accountName: string; bankName: string; accountReference?: string }>;
   bookings: SaleBookingRow[];
   denominations: DenominationOption[];
+  initialItemNames: ItemNameOption[];
   userRole: "ADMIN" | "STAFF";
 }
 
@@ -209,6 +229,7 @@ export function SalesClient({
   bankAccounts,
   bookings,
   denominations,
+  initialItemNames,
   userRole,
 }: SalesClientProps) {
   const [sales, setSales] = useState(initialSales);
@@ -216,6 +237,23 @@ export function SalesClient({
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [metalFilter, setMetalFilter] = useState<string>("ALL");
   const [rateStatusFilter, setRateStatusFilter] = useState("ALL");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [buyerFilter, setBuyerFilter] = useState("ALL");
+  const [bookedForFilter, setBookedForFilter] = useState("ALL");
+  const [purityFilter, setPurityFilter] = useState("ALL");
+  const [itemFilter, setItemFilter] = useState("ALL");
+  const [paymentModeFilter, setPaymentModeFilter] = useState("ALL");
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState("ALL");
+  const [deliveryFilter, setDeliveryFilter] = useState("ALL");
+  const [billFilter, setBillFilter] = useState("ALL");
+  const [weightMin, setWeightMin] = useState("");
+  const [weightMax, setWeightMax] = useState("");
+  const [rateMin, setRateMin] = useState("");
+  const [rateMax, setRateMax] = useState("");
+  const [makingMin, setMakingMin] = useState("");
+  const [makingMax, setMakingMax] = useState("");
+  const [totalMin, setTotalMin] = useState("");
+  const [totalMax, setTotalMax] = useState("");
   const [isPending, startTransition] = useTransition();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -228,6 +266,11 @@ export function SalesClient({
   // Modals
   const [showNewModal, setShowNewModal] = useState(false);
   const [selectedSale, setSelectedSale] = useState<SaleRow | null>(null);
+  const [viewRecord, setViewRecord] = useState(false);
+  function openRecord(record: SaleRow, readOnly = false) {
+    setViewRecord(readOnly);
+    setSelectedSale(record);
+  }
   const [cancellingSale, setCancellingSale] = useState<SaleRow | null>(null);
   const [fixingSale, setFixingSale] = useState<SaleRow | null>(null);
   const [cancelReason, setCancelReason] = useState("");
@@ -245,6 +288,10 @@ export function SalesClient({
   useEffect(() => {
     setSales(initialSales);
   }, [initialSales]);
+  const [itemNames, setItemNames] = useState<ItemNameOption[]>(initialItemNames);
+  useEffect(() => {
+    setItemNames(initialItemNames);
+  }, [initialItemNames]);
 
   const isAdmin = userRole === "ADMIN";
 
@@ -295,7 +342,6 @@ export function SalesClient({
           },
           items: (sale.items || []).map((item) => ({
             itemName: item.itemName,
-            itemCode: item.itemCode,
             metalName: item.metal?.name || sale.metal?.name,
             metalCode: item.metal?.code || sale.metal?.code,
             purityLabel: item.purity?.label || sale.purity?.label,
@@ -317,10 +363,79 @@ export function SalesClient({
 
   const { dateFrom, dateTo } = useUrlDateRange();
 
+  const buyerOptions = collectDistinctLabels(sales, (s) => s.counterparty?.name || s.buyerName);
+  const bookedForOptions = collectDistinctLabels(
+    sales,
+    (s) => s.bookedForCounterparty?.name || s.bookedForName,
+  );
+  const purityOptions = collectDistinctLabels(sales, (s) => {
+    const lineLabels = (s.items || [])
+      .filter((item) => metalFilter === "ALL" || item.metalId === metalFilter)
+      .map((item) => item.purity?.label);
+    const headerMatch = metalFilter === "ALL" || s.metalId === metalFilter ? [s.purity?.label] : [];
+    return [...headerMatch, ...lineLabels];
+  });
+  const itemOptions = collectDistinctLabels(sales, (s) =>
+    (s.items || []).map((item) => item.itemName),
+  );
+
+  const activeAdvancedFilterCount = countActiveFilterValues([
+    { value: statusFilter, defaultValue: "ALL" },
+    { value: rateStatusFilter, defaultValue: "ALL" },
+    { value: metalFilter, defaultValue: "ALL" },
+    { value: buyerFilter, defaultValue: "ALL" },
+    { value: bookedForFilter, defaultValue: "ALL" },
+    { value: purityFilter, defaultValue: "ALL" },
+    { value: itemFilter, defaultValue: "ALL" },
+    { value: paymentModeFilter, defaultValue: "ALL" },
+    { value: paymentStatusFilter, defaultValue: "ALL" },
+    { value: deliveryFilter, defaultValue: "ALL" },
+    { value: billFilter, defaultValue: "ALL" },
+    { value: weightMin, defaultValue: "" },
+    { value: weightMax, defaultValue: "" },
+    { value: rateMin, defaultValue: "" },
+    { value: rateMax, defaultValue: "" },
+    { value: makingMin, defaultValue: "" },
+    { value: makingMax, defaultValue: "" },
+    { value: totalMin, defaultValue: "" },
+    { value: totalMax, defaultValue: "" },
+  ]);
+
+  const resetAllFilters = () => {
+    setSearch("");
+    setStatusFilter("ALL");
+    setRateStatusFilter("ALL");
+    setMetalFilter("ALL");
+    setBuyerFilter("ALL");
+    setBookedForFilter("ALL");
+    setPurityFilter("ALL");
+    setItemFilter("ALL");
+    setPaymentModeFilter("ALL");
+    setPaymentStatusFilter("ALL");
+    setDeliveryFilter("ALL");
+    setBillFilter("ALL");
+    setWeightMin("");
+    setWeightMax("");
+    setRateMin("");
+    setRateMax("");
+    setMakingMin("");
+    setMakingMax("");
+    setTotalMin("");
+    setTotalMax("");
+  };
+
   const filtered = sales.filter((s) => {
+    const customerLabel = s.counterparty?.name || s.buyerName || "";
+    const bookedForLabel = s.bookedForCounterparty?.name || s.bookedForName || "";
+    const itemLabels = (s.items || []).map((item) => item.itemName || "").filter(Boolean);
     const matchesSearch =
-      s.invoiceNumber.toLowerCase().includes(search.toLowerCase()) ||
-      s.buyerName.toLowerCase().includes(search.toLowerCase());
+      !search.trim() ||
+      matchesTextFilter(
+        [s.invoiceNumber, customerLabel, s.buyerName, bookedForLabel, ...itemLabels, s.notes]
+          .filter(Boolean)
+          .join(" "),
+        search,
+      );
 
     const deletedDraft = s.status === "CANCELLED" && s.cancelReason?.startsWith(DRAFT_DELETION_PREFIX);
     const matchesStatus = statusFilter === "ALL" ? !deletedDraft : s.status === statusFilter;
@@ -330,8 +445,59 @@ export function SalesClient({
     const matchesDate = inDateRange(s.date, dateFrom, dateTo);
     const matchesRateStatus =
       rateStatusFilter === "ALL" || (s.rateStatus ?? "FIXED") === rateStatusFilter;
+    const matchesBuyer = buyerFilter === "ALL" || customerLabel === buyerFilter;
+    const matchesBookedFor =
+      bookedForFilter === "ALL"
+        ? true
+        : bookedForFilter === "__NONE__"
+          ? !bookedForLabel
+          : bookedForLabel === bookedForFilter;
+    const matchesPurity =
+      purityFilter === "ALL" ||
+      s.purity?.label === purityFilter ||
+      (s.items || []).some((item) => item.purity?.label === purityFilter);
+    const matchesItem = itemFilter === "ALL" || itemLabels.includes(itemFilter);
+    const matchesMode = paymentModeFilter === "ALL" || s.paymentMode === paymentModeFilter;
+    const resolvedPaymentStatus =
+      s.paymentStatus ||
+      paymentStatusFromAmounts(
+        s.totalAmount,
+        s.amountPaid || (s.paymentDone ? s.totalAmount : "0"),
+      );
+    const matchesPaymentStatus =
+      paymentStatusFilter === "ALL" ||
+      (s.status !== "CANCELLED" && resolvedPaymentStatus === paymentStatusFilter);
+    const matchesDelivery =
+      deliveryFilter === "ALL" ||
+      (s.status !== "CANCELLED" && deliveryStatusFromFlag(!!s.deliveryDone) === deliveryFilter);
+    const matchesBill =
+      billFilter === "ALL" ||
+      (s.status !== "CANCELLED" &&
+        (billFilter === "PENDING" ? Boolean(s.pendingInvoice) : !s.pendingInvoice));
+    const matchesWeight = matchesNumberRange(s.weightGrams, weightMin, weightMax);
+    const matchesRate = matchesNumberRange(s.ratePerGram, rateMin, rateMax);
+    const matchesMaking = matchesNumberRange(s.makingCharge || 0, makingMin, makingMax);
+    const matchesTotal = matchesNumberRange(s.totalAmount, totalMin, totalMax);
 
-    return matchesSearch && matchesStatus && matchesMetal && matchesDate && matchesRateStatus;
+    return (
+      matchesSearch &&
+      matchesStatus &&
+      matchesMetal &&
+      matchesDate &&
+      matchesRateStatus &&
+      matchesBuyer &&
+      matchesBookedFor &&
+      matchesPurity &&
+      matchesItem &&
+      matchesMode &&
+      matchesPaymentStatus &&
+      matchesDelivery &&
+      matchesBill &&
+      matchesWeight &&
+      matchesRate &&
+      matchesMaking &&
+      matchesTotal
+    );
   });
 
   const summary = summarizePurchases(filtered);
@@ -480,7 +646,10 @@ export function SalesClient({
         </select>
         <select
           value={metalFilter}
-          onChange={(e) => setMetalFilter(e.target.value)}
+          onChange={(e) => {
+            setMetalFilter(e.target.value);
+            setPurityFilter("ALL");
+          }}
           className="input-gold !w-auto h-9 shrink-0 px-2.5 text-xs"
         >
           <option value="ALL">All metals</option>
@@ -490,7 +659,153 @@ export function SalesClient({
             </option>
           ))}
         </select>
+        <TableFilterToggleButton
+          open={filtersOpen}
+          activeCount={activeAdvancedFilterCount}
+          onToggle={() => setFiltersOpen((v) => !v)}
+          onReset={resetAllFilters}
+        />
       </div>
+
+      <TableFiltersDrawer
+        open={filtersOpen}
+        activeCount={activeAdvancedFilterCount}
+        onReset={resetAllFilters}
+      >
+        <FilterField label="Customer / Party">
+          <select
+            value={buyerFilter}
+            onChange={(e) => setBuyerFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All customers</option>
+            {buyerOptions.map((b) => (
+              <option key={b} value={b}>
+                {b}
+              </option>
+            ))}
+          </select>
+        </FilterField>
+        <FilterField label="Booked For">
+          <select
+            value={bookedForFilter}
+            onChange={(e) => setBookedForFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All booked for</option>
+            <option value="__NONE__">Unassigned (—)</option>
+            {bookedForOptions.map((b) => (
+              <option key={b} value={b}>
+                {b}
+              </option>
+            ))}
+          </select>
+        </FilterField>
+        <FilterField label="Purity">
+          <select
+            value={purityFilter}
+            onChange={(e) => setPurityFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All purities</option>
+            {purityOptions.map((pLabel) => (
+              <option key={pLabel} value={pLabel}>
+                {pLabel}
+              </option>
+            ))}
+          </select>
+        </FilterField>
+        <FilterField label="Item Name">
+          <select
+            value={itemFilter}
+            onChange={(e) => setItemFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All items</option>
+            {itemOptions.map((it) => (
+              <option key={it} value={it}>
+                {it}
+              </option>
+            ))}
+          </select>
+        </FilterField>
+        <FilterField label="Mode">
+          <select
+            value={paymentModeFilter}
+            onChange={(e) => setPaymentModeFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All modes</option>
+            <option value="CASH">Cash</option>
+            <option value="BANK_TRANSFER">Bank Transfer</option>
+            <option value="UPI">UPI</option>
+            <option value="CARD">Card</option>
+            <option value="OTHER">Other</option>
+          </select>
+        </FilterField>
+        <FilterField label="Payment status">
+          <select
+            value={paymentStatusFilter}
+            onChange={(e) => setPaymentStatusFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All payments</option>
+            <option value="PAID">Paid</option>
+            <option value="PARTIAL">Partial</option>
+            <option value="PENDING">Pending</option>
+          </select>
+        </FilterField>
+        <FilterField label="Delivery">
+          <select
+            value={deliveryFilter}
+            onChange={(e) => setDeliveryFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All delivery</option>
+            <option value="DELIVERED">Delivered</option>
+            <option value="PENDING">Pending</option>
+          </select>
+        </FilterField>
+        <FilterField label="Bill">
+          <select
+            value={billFilter}
+            onChange={(e) => setBillFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All bills</option>
+            <option value="RECEIVED">Issued</option>
+            <option value="PENDING">Pending</option>
+          </select>
+        </FilterField>
+        <FilterRangeField
+          label="Weight (g)"
+          minValue={weightMin}
+          maxValue={weightMax}
+          onMinChange={setWeightMin}
+          onMaxChange={setWeightMax}
+        />
+        <FilterRangeField
+          label="Rate / g (₹)"
+          minValue={rateMin}
+          maxValue={rateMax}
+          onMinChange={setRateMin}
+          onMaxChange={setRateMax}
+        />
+        <FilterRangeField
+          label="Making (₹)"
+          minValue={makingMin}
+          maxValue={makingMax}
+          onMinChange={setMakingMin}
+          onMaxChange={setMakingMax}
+        />
+        <FilterRangeField
+          label="Total (₹)"
+          minValue={totalMin}
+          maxValue={totalMax}
+          onMinChange={setTotalMin}
+          onMaxChange={setTotalMax}
+        />
+      </TableFiltersDrawer>
 
       <div className="overflow-hidden rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)]">
         <div className="flex items-center justify-between border-b border-[var(--gs-border)] px-4 py-3">
@@ -506,6 +821,7 @@ export function SalesClient({
                 <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Date</th>
                 <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Invoice</th>
                 <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Customer</th>
+                <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Booked For</th>
                 <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Metal</th>
                 <th className="whitespace-nowrap px-2 py-1.5 text-right font-semibold">Wt</th>
                 <th className="whitespace-nowrap px-2 py-1.5 text-right font-semibold">Rate/g</th>
@@ -522,7 +838,7 @@ export function SalesClient({
             <tbody>
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={14} className="p-8 text-center text-xs text-[var(--text-muted)]">
+                  <td colSpan={15} className="p-8 text-center text-xs text-[var(--text-muted)]">
                     No sale transactions found. Add a sale to get started.
                   </td>
                 </tr>
@@ -530,7 +846,7 @@ export function SalesClient({
                 filtered.map((s) => (
                   <tr
                     key={s.id}
-                    onClick={() => s.status !== "CANCELLED" && setSelectedSale(s)}
+                    onClick={() => s.status !== "CANCELLED" && openRecord(s)}
                     className={`border-t border-[var(--gs-border)] transition-colors ${
                       s.status === "CANCELLED"
                         ? "bg-red-500/5 opacity-60"
@@ -561,6 +877,18 @@ export function SalesClient({
                         <div className="truncate text-[10px] font-normal text-[var(--text-muted)]">
                           {s.buyerContact || s.counterparty?.phone}
                         </div>
+                      )}
+                    </td>
+                    <td
+                      className="max-w-[7.5rem] truncate px-2 py-2 text-[var(--text-secondary)]"
+                      title={s.bookedForCounterparty?.name || s.bookedForName || ""}
+                    >
+                      {s.bookedForCounterparty?.name || s.bookedForName ? (
+                        <span className="font-medium text-[var(--brown)]">
+                          {s.bookedForCounterparty?.name || s.bookedForName}
+                        </span>
+                      ) : (
+                        <span className="text-[var(--text-muted)]">—</span>
                       )}
                     </td>
                     <td className="whitespace-nowrap px-2 py-2">
@@ -737,13 +1065,24 @@ export function SalesClient({
                             <Printer className="h-3.5 w-3.5" />
                           </button>
                         )}
+                        {s.status !== "CANCELLED" && (
+                          <button
+                            type="button"
+                            onClick={() => openRecord(s)}
+                            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--brown)] hover:bg-[var(--cream-dark)]"
+                            title="Edit sale"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() => setSelectedSale(s)}
+                          onClick={() => openRecord(s, true)}
                           className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--brown)] hover:bg-[var(--cream-dark)]"
-                          title="Edit sale"
+                          title="View sale"
+                          aria-label={`View sale ${s.invoiceNumber}`}
                         >
-                          <Pencil className="h-3.5 w-3.5" />
+                          <Eye className="h-3.5 w-3.5" />
                         </button>
                         {isBankPurchase(s.paymentMode) && s.status !== "CANCELLED" && (
                           <button
@@ -811,9 +1150,10 @@ export function SalesClient({
                               setCancellingSale(s);
                             }}
                             className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-red-500/30 bg-red-500/10 text-red-500 hover:bg-red-500/20"
-                            title="Cancel sale"
+                            title="Delete and reverse sale"
+                            aria-label="Delete and reverse sale"
                           >
-                            <Ban className="h-3 w-3" />
+                            <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         )}
                       </div>
@@ -835,6 +1175,8 @@ export function SalesClient({
           parties={parties}
           bankAccounts={bankAccounts}
           denominations={denominations}
+          itemNames={itemNames}
+          onItemNamesChange={setItemNames}
           sales={sales}
           bookings={bookings}
           prefillRateBlock={
@@ -869,10 +1211,13 @@ export function SalesClient({
       {selectedSale && (
         <EditSaleModal
           sale={selectedSale}
+          readOnly={viewRecord}
           metals={metals}
           buyers={buyers}
           parties={parties}
           bankAccounts={bankAccounts}
+          itemNames={itemNames}
+          onItemNamesChange={setItemNames}
           isAdmin={isAdmin}
           onClose={() => setSelectedSale(null)}
           onError={(msg) => setErrorMsg(msg)}
@@ -901,19 +1246,19 @@ export function SalesClient({
             className="w-full max-w-md bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl p-6 shadow-2xl space-y-4"
           >
             <h3 id="sale-cancel-title" className="text-base font-bold text-red-500 flex items-center gap-2">
-              {deletingDraft ? <Trash2 className="h-4 w-4" /> : <Ban className="h-4 w-4" />}
-              <span>{deletingDraft ? "Delete draft" : "Cancel Sale"} {cancellingSale.invoiceNumber}</span>
+              <Trash2 className="h-4 w-4" />
+              <span>{deletingDraft ? "Delete draft" : "Delete and reverse sale"} {cancellingSale.invoiceNumber}</span>
             </h3>
             <p className="text-xs text-[var(--text-secondary)]">
               {deletingDraft
                 ? isAdmin
                   ? "The draft will move to Cancelled history. Any linked payments or credit will be reversed."
                   : "The draft will move to Cancelled history. An admin must delete drafts with linked payments or credit."
-                : `This action will return ${formatGrams(cancellingSale.weightGrams)} of stock in the ledger.`}
+                : `This action will return ${formatGrams(cancellingSale.weightGrams)} of stock in the ledger and reverse linked financial postings.`}
             </p>
             <div className="space-y-1">
               <label htmlFor="sale-cancel-reason" className="block text-xs font-semibold text-[var(--text-secondary)]">
-                {deletingDraft ? "Reason for deletion" : "Reason for cancellation"}
+                {deletingDraft ? "Reason for deletion" : "Reason for reversal"}
               </label>
               <textarea
                 id="sale-cancel-reason"
@@ -958,7 +1303,7 @@ export function SalesClient({
                 className="px-4 py-2 text-xs rounded-xl bg-red-600 text-white font-semibold hover:bg-red-700 disabled:opacity-50 flex items-center gap-2"
               >
                 {isPending && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                {deletingDraft ? "Delete Draft" : "Confirm Cancellation"}
+                {deletingDraft ? "Delete Draft" : "Delete and reverse"}
               </button>
             </div>
           </div>
@@ -996,6 +1341,8 @@ function NewSaleModal({
   parties,
   bankAccounts,
   denominations,
+  itemNames,
+  onItemNamesChange,
   sales,
   bookings,
   prefillRateBlock,
@@ -1008,6 +1355,8 @@ function NewSaleModal({
   parties: SalesClientProps["parties"];
   bankAccounts: SalesClientProps["bankAccounts"];
   denominations: DenominationOption[];
+  itemNames: ItemNameOption[];
+  onItemNamesChange: (next: ItemNameOption[]) => void;
   sales: SaleRow[];
   bookings: SaleBookingRow[];
   prefillRateBlock?: {
@@ -1037,6 +1386,8 @@ function NewSaleModal({
   const [selectedPartySide, setSelectedPartySide] = useState<PartySelectionSide>("");
   const [buyerName, setBuyerName] = useState(prefillBuyer?.name || "");
   const [buyerContact, setBuyerContact] = useState(prefillBuyer?.phone || "");
+  const [bookedForCounterpartyId, setBookedForCounterpartyId] = useState("");
+  const [bookedForName, setBookedForName] = useState("");
 
   // Metal & purity (Gold Shop lists: gold 24/22/18K… · silver 999/92.5 · Custom)
   const [metalId, setMetalId] = useState(metals[0]?.id || "");
@@ -1062,7 +1413,6 @@ function NewSaleModal({
 
   // Weight & rate
   const [rateType, setRateType] = useState<"FIXED" | "UNFIXED">("FIXED");
-  const [itemCode, setItemCode] = useState("");
   const [itemName, setItemName] = useState("");
   const [denominationId, setDenominationId] = useState("");
   const [weightGrams, setWeightGrams] = useState("");
@@ -1099,7 +1449,6 @@ function NewSaleModal({
     const purity = metal?.purities.find((entry) => entry.isActive);
     if (!metal || !purity) return [];
     return [{
-      itemCode: metal.code,
       itemName: `${metal.name} ${purity.label}`.trim(),
       denominationId: "",
       metalId: metal.id,
@@ -1194,7 +1543,7 @@ function NewSaleModal({
     };
   }, [selectedBuyerId]);
 
-  // When metal changes, reset purity to Gold Shop default (22K / 92.5)
+  // Reset purity to the selected metal's default.
   const handleMetalChange = (newMetalId: string) => {
     setMetalId(newMetalId);
     const m = metals.find((x) => x.id === newMetalId);
@@ -1242,7 +1591,6 @@ function NewSaleModal({
   const selectedPurity = metalPurities.find((p) => p.id === purityId);
 
   const editorLine = (): DraftLine => ({
-    itemCode: itemCode.trim() || selectedMetal?.code || "",
     itemName: itemName.trim() || `${selectedMetal?.name || ""} ${selectedPurity?.label || ""}`.trim(),
     denominationId,
     metalId,
@@ -1274,7 +1622,6 @@ function NewSaleModal({
     setPurityId(denom.purityId);
     setWeightGrams(String(denom.weightGrams));
     setItemName(denom.name);
-    setItemCode(`${denom.type === "COIN" ? "COIN" : "BAR"}-${denom.weightGrams}g`);
     if (parseFloat(denom.premiumAmount) > 0) {
       setMakingCharge(String(denom.premiumAmount));
     }
@@ -1327,7 +1674,6 @@ function NewSaleModal({
   const partyBookings = bookings.filter((booking) => selectedBuyerId && booking.counterpartyId === selectedBuyerId);
 
   const resetEditor = () => {
-    setItemCode("");
     setItemName("");
     setDenominationId("");
     setWeightGrams("");
@@ -1454,6 +1800,8 @@ function NewSaleModal({
       buyerName: buyerName.trim(),
       buyerContact: buyerContact.trim() || undefined,
       counterpartyId: selectedBuyerId || undefined,
+      bookedForCounterpartyId: bookedForCounterpartyId || null,
+      bookedForName: bookedForName.trim() || null,
       rateType,
       paymentMode: settlement.paymentMode,
       notes: notes.trim() || undefined,
@@ -1464,11 +1812,13 @@ function NewSaleModal({
       bankAmount: postImmediately && settlement.bank.gt(0) ? settlement.bank.toFixed(2) : undefined,
       creditUsed: postImmediately && settlement.creditUsed.gt(0) ? settlement.creditUsed.toFixed(2) : undefined,
       creditBook: postImmediately ? activeCreditBook : undefined,
-      writeOffAmount: postImmediately && settlement.writeOff.gt(0) ? settlement.writeOff.toFixed(2) : undefined,
+      writeOffAmount:
+        postImmediately && settlement.appliedWriteOff.gt(0)
+          ? settlement.appliedWriteOff.toFixed(2)
+          : undefined,
       waiveExcess: postImmediately ? waiveExcess : undefined,
       bankAccountId: postImmediately && bankAccountId ? bankAccountId : undefined,
       items: source.map((line) => ({
-        itemCode: line.itemCode || undefined,
         itemName: line.itemName || undefined,
         denominationId: line.denominationId || undefined,
         metalId: line.metalId,
@@ -1533,7 +1883,6 @@ function NewSaleModal({
             const purity = metal?.purities.find((p) => p.id === line.purityId);
             return {
               itemName: line.itemName,
-              itemCode: line.itemCode,
               metalName: metal?.name,
               metalCode: metal?.code,
               purityLabel: purity?.label,
@@ -1626,6 +1975,22 @@ function NewSaleModal({
                   value={selectedBuyerId}
                   onChange={handleBuyerSelect}
                   required
+                  returnTo="/sales"
+                  fieldClassName={field}
+                  labelClassName={lbl}
+                  labelStyle={lblColor}
+                />
+
+                <UnifiedPartySelect
+                  customers={buyers}
+                  parties={parties}
+                  value={bookedForCounterpartyId}
+                  onChange={(id, row) => {
+                    setBookedForCounterpartyId(id);
+                    setBookedForName(id ? row?.name || allParties.find((x) => x.id === id)?.name || "" : "");
+                  }}
+                  label="Book for (Optional)"
+                  placeholder="Search customer or party to book for..."
                   returnTo="/sales"
                   fieldClassName={field}
                   labelClassName={lbl}
@@ -1825,25 +2190,15 @@ function NewSaleModal({
                   onAmountChange={setGstAmount}
                 />
                 <div className="space-y-2.5 border-t border-[var(--gs-border)] pt-3">
-                  <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.8fr)] gap-3">
-                    <div className="min-w-0">
-                      <label className={lbl} style={lblColor}>Item code</label>
-                      <input
-                        type="text"
-                        value={itemCode}
-                        onChange={(e) => setItemCode(e.target.value)}
-                        className={field}
-                      />
-                    </div>
-                    <div className="min-w-0">
-                      <label className={lbl} style={lblColor}>Item name</label>
-                      <input
-                        type="text"
-                        value={itemName}
-                        onChange={(e) => setItemName(e.target.value)}
-                        className={field}
-                      />
-                    </div>
+                  <div className="min-w-0">
+                    <label className={lbl} style={lblColor}>Item name</label>
+                    <ItemNameField
+                      options={itemNames}
+                      value={itemName}
+                      onChange={setItemName}
+                      onOptionsChange={onItemNamesChange}
+                      className={field}
+                    />
                   </div>
                   <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                     <div className="min-w-0">
@@ -1914,11 +2269,6 @@ function NewSaleModal({
                                 <div className="font-semibold text-[var(--text-primary)]">
                                   {line.itemName || "—"}
                                 </div>
-                                {line.itemCode ? (
-                                  <div className="font-mono text-[10px] text-[var(--text-muted)]">
-                                    {line.itemCode}
-                                  </div>
-                                ) : null}
                               </td>
                               <td className="py-1.5 pr-2">{metal?.name} · {purity?.label}{line.origin ? ` · ${line.origin}` : ""}</td>
                               <td className="py-1.5 pr-2 font-mono">{purity ? Number(purity.fineness).toFixed(4) : "—"}</td>
@@ -1936,7 +2286,6 @@ function NewSaleModal({
                                   setMetalId(line.metalId);
                                   const chosen = metals.find((entry) => entry.id === line.metalId);
                                   setPurityId(line.purityId || chosen?.purities.find((entry) => entry.isActive)?.id || "");
-                                  setItemCode(line.itemCode);
                                   setItemName(line.itemName);
                                   setDenominationId(line.denominationId || "");
                                   setWeightGrams(line.weightGrams);
@@ -2240,7 +2589,10 @@ function EditSaleModal({
   buyers,
   parties,
   bankAccounts,
+  itemNames,
+  onItemNamesChange,
   isAdmin,
+  readOnly,
   onClose,
   onError,
   onSaved,
@@ -2251,7 +2603,10 @@ function EditSaleModal({
   buyers: SalesClientProps["buyers"];
   parties: SalesClientProps["parties"];
   bankAccounts: SalesClientProps["bankAccounts"];
+  itemNames: ItemNameOption[];
+  onItemNamesChange: (next: ItemNameOption[]) => void;
   isAdmin: boolean;
+  readOnly: boolean;
   onClose: () => void;
   onError: (msg: string) => void;
   onSaved: (updated: SaleRow) => void;
@@ -2259,28 +2614,37 @@ function EditSaleModal({
 }) {
   const isDraft = sale.status === "DRAFT";
   const rateLocked = sale.rateStatus === "FIXED";
-  const locked = sale.status === "CANCELLED";
+  const locked = readOnly || sale.status === "CANCELLED";
   const multiItem = (sale.items?.length || 0) > 1;
   /** Draft: any staff. Posted single-line: admin (stock reverse→repost). */
   const canEditMetal = !locked && !multiItem && (isDraft || isAdmin);
   const allParties = [...buyers, ...parties];
 
   const [invoiceNumber, setInvoiceNumber] = useState(sale.invoiceNumber);
-  const [date, setDate] = useState(() => new Date(sale.date).toISOString().split("T")[0]);
+  const [date, setDate] = useState(() => shopDayKey(sale.date));
   const [selectedBuyerId, setSelectedBuyerId] = useState(sale.counterpartyId || "");
   const [selectedPartySide, setSelectedPartySide] = useState<PartySelectionSide>("");
   const [buyerName, setBuyerName] = useState(sale.buyerName);
   const [buyerContact, setBuyerContact] = useState(sale.buyerContact || "");
+  const [bookedForCounterpartyId, setBookedForCounterpartyId] = useState(
+    sale.bookedForCounterpartyId || "",
+  );
+  const [bookedForName, setBookedForName] = useState(
+    sale.bookedForCounterparty?.name || sale.bookedForName || "",
+  );
   const [metalId, setMetalId] = useState(sale.metalId);
   const selectedMetal = metals.find((m) => m.id === metalId) || metals[0];
   const [metalPurities, setMetalPurities] = useState<PurityRow[]>(
-    () => selectedMetal?.purities.filter((p) => p.isActive) || [],
+    () => selectedMetal?.purities || [],
   );
   const [purityId, setPurityId] = useState(sale.purityId);
+  const [itemName, setItemName] = useState(sale.items?.[0]?.itemName || "");
   const [weightGrams, setWeightGrams] = useState(sale.weightGrams);
   const [ratePerGram, setRatePerGram] = useState(sale.ratePerGram);
   const [makingCharge, setMakingCharge] = useState(sale.makingCharge || "");
   const [wastage, setWastage] = useState(sale.items?.[0]?.wastage || "");
+  const [otherCharges, setOtherCharges] = useState(sale.items?.[0]?.otherCharges || "");
+  const [discountAmount, setDiscountAmount] = useState(sale.items?.[0]?.discountAmount || "");
   const [gstPct, setGstPct] = useState(sale.items?.[0]?.gstPct || "");
   const [gstAmount, setGstAmount] = useState(sale.items?.[0]?.gstAmount || "");
   const [notes, setNotes] = useState(sale.notes || "");
@@ -2332,16 +2696,14 @@ function EditSaleModal({
     ratePerGram,
     makingCharge,
     wastage,
-    otherCharges: sale.items?.[0]?.otherCharges,
-    discountAmount: sale.items?.[0]?.discountAmount,
+    otherCharges,
+    discountAmount,
     gstPct,
     gstAmount: gstAmount.trim() === "" ? undefined : gstAmount,
   });
   const previewTotal = multiItem
     ? sale.totalAmount
-    : lineBilling.lineTotal.gt(0) || parseFloat(makingCharge || "0") > 0
-      ? lineBilling.lineTotal.toFixed(2)
-      : sale.totalAmount;
+    : lineBilling.lineTotal.toFixed(2);
 
   const handleBuyerSelect = (
     id: string,
@@ -2409,7 +2771,7 @@ function EditSaleModal({
     const hasSettlement =
       settlement.amountPaid.gt(0) ||
       settlement.creditUsed.gt(0) ||
-      settlement.writeOff.gt(0);
+      settlement.appliedWriteOff.gt(0);
     if (hasSettlement && !selectedBuyerId) {
       showModalError("Select a party or customer before recording a payment");
       return;
@@ -2434,12 +2796,17 @@ function EditSaleModal({
       buyerName: buyerName.trim(),
       buyerContact: buyerContact.trim() || null,
       counterpartyId: selectedBuyerId || null,
+      bookedForCounterpartyId: bookedForCounterpartyId || null,
+      bookedForName: bookedForName.trim() || null,
       metalId: canEditMetal && metalId !== sale.metalId ? metalId : undefined,
       purityId: canEditMetal && purityId !== sale.purityId ? purityId : undefined,
+      itemName: !multiItem ? itemName.trim() || null : undefined,
       weightGrams: canEditMetal && weightGrams !== sale.weightGrams ? weightGrams : undefined,
       ratePerGram: !rateLocked && isDraft && !multiItem ? ratePerGram : undefined,
       makingCharge: !multiItem ? makingCharge.trim() || null : undefined,
       wastage: !multiItem ? wastage.trim() || null : undefined,
+      otherCharges: sale.items?.length === 1 ? otherCharges.trim() || null : undefined,
+      discountAmount: sale.items?.length === 1 ? discountAmount.trim() || null : undefined,
       gstPct: !multiItem ? gstPct.trim() || null : undefined,
       gstAmount: !multiItem
         ? gstAmount.trim() || (lineBilling.gstAmount.gt(0) ? lineBilling.gstAmount.toFixed(2) : null)
@@ -2456,7 +2823,7 @@ function EditSaleModal({
               bankAmount: settlement.bank.gt(0) ? settlement.bank.toFixed(2) : undefined,
               creditUsed: settlement.creditUsed.gt(0) ? settlement.creditUsed.toFixed(2) : undefined,
               creditBook: activeCreditBook,
-              writeOffAmount: settlement.writeOff.gt(0) ? settlement.writeOff.toFixed(2) : undefined,
+              writeOffAmount: settlement.appliedWriteOff.gt(0) ? settlement.appliedWriteOff.toFixed(2) : undefined,
               waiveExcess,
               bankAccountId: bankAccountId || undefined,
             }
@@ -2480,41 +2847,64 @@ function EditSaleModal({
     onSaved({
       ...sale,
       ...data,
+      bookedForCounterpartyId: data.bookedForCounterpartyId ?? (bookedForCounterpartyId || null),
+      bookedForName: data.bookedForName ?? (bookedForName.trim() || null),
+      bookedForCounterparty:
+        data.bookedForCounterparty ??
+        (bookedForCounterpartyId
+          ? {
+              id: bookedForCounterpartyId,
+              name: bookedForName.trim() || sale.bookedForCounterparty?.name || "",
+              phone: null,
+            }
+          : null),
       metal,
       purity: { ...purity, fineness: String(purity.fineness) },
       paymentDone: data.paymentDone ?? sale.paymentDone,
       deliveryDone: data.deliveryDone ?? sale.deliveryDone,
-      makingCharge: data.makingCharge ?? makingCharge,
-      paymentStatus: settlement.paymentStatus,
+      makingCharge: data.makingCharge !== undefined ? data.makingCharge : makingCharge.trim() || null,
+      paymentStatus: data.paymentStatus ?? settlement.paymentStatus,
       paymentMode: data.paymentMode ?? sale.paymentMode,
-      amountPaid: settlement.alreadyPaid
-        .plus(settlement.creditUsed)
-        .plus(settlement.appliedToInvoice)
-        .plus(settlement.writeOff)
-        .toFixed(2),
-      creditUsed: new Decimal(sale.creditUsed || 0).plus(settlement.creditUsed).toFixed(2),
-      excessCredit: new Decimal(sale.excessCredit || 0).plus(settlement.excessCredit).toFixed(2),
-      writeOffAmount: new Decimal(sale.writeOffAmount || 0).plus(settlement.writeOff).toFixed(2),
-      buyerName: buyerName.trim() || sale.buyerName,
-      buyerContact: buyerContact.trim() || sale.buyerContact,
-      items: sale.items?.map((item, idx) =>
-        idx === 0 && !multiItem
-          ? {
-              ...item,
-              metalId: data.metalId ?? item.metalId,
-              purityId: data.purityId ?? item.purityId,
-              metal,
-              purity: { ...purity, fineness: String(purity.fineness) },
-              weightGrams: String(data.weightGrams ?? item.weightGrams),
-              ratePerGram: String(data.ratePerGram ?? item.ratePerGram),
-              makingCharge: data.makingCharge ?? null,
-              wastage: lineBilling.wastage.gt(0) ? lineBilling.wastage.toFixed(2) : null,
-              gstPct: lineBilling.gstPct.gt(0) ? lineBilling.gstPct.toFixed(2) : null,
-              gstAmount: lineBilling.gstAmount.gt(0) ? lineBilling.gstAmount.toFixed(2) : null,
-              totalAmount: String(data.totalAmount ?? previewTotal),
-            }
-          : item,
-      ),
+      amountPaid:
+        data.amountPaid ??
+        settlement.alreadyPaid
+          .plus(settlement.creditUsed)
+          .plus(settlement.appliedToInvoice)
+          .plus(settlement.writeOff)
+          .toFixed(2),
+      creditUsed:
+        data.creditUsed ??
+        new Decimal(sale.creditUsed || 0).plus(settlement.creditUsed).toFixed(2),
+      excessCredit:
+        data.excessCredit ??
+        new Decimal(sale.excessCredit || 0).plus(settlement.excessCredit).toFixed(2),
+      writeOffAmount:
+        data.writeOffAmount ??
+        new Decimal(sale.writeOffAmount || 0).plus(settlement.writeOff).toFixed(2),
+      buyerName: data.buyerName ?? (buyerName.trim() || sale.buyerName),
+      buyerContact: data.buyerContact !== undefined ? data.buyerContact : (buyerContact.trim() || sale.buyerContact),
+      items:
+        data.items && data.items.length > 0
+          ? data.items
+          : sale.items?.map((item, idx) =>
+              idx === 0 && !multiItem
+                ? {
+                    ...item,
+                    itemName: itemName.trim() || null,
+                    metalId: data.metalId ?? item.metalId,
+                    purityId: data.purityId ?? item.purityId,
+                    metal,
+                    purity: { ...purity, fineness: String(purity.fineness) },
+                    weightGrams: String(data.weightGrams ?? item.weightGrams),
+                    ratePerGram: String(data.ratePerGram ?? item.ratePerGram),
+                    makingCharge: data.makingCharge ?? null,
+                    wastage: lineBilling.wastage.gt(0) ? lineBilling.wastage.toFixed(2) : null,
+                    gstPct: lineBilling.gstPct.gt(0) ? lineBilling.gstPct.toFixed(2) : null,
+                    gstAmount: lineBilling.gstAmount.gt(0) ? lineBilling.gstAmount.toFixed(2) : null,
+                    totalAmount: String(data.totalAmount ?? previewTotal),
+                  }
+                : item,
+            ),
     } as SaleRow);
   };
 
@@ -2523,7 +2913,7 @@ function EditSaleModal({
       <div role="dialog" aria-modal="true" aria-labelledby="edit-sale-heading" className={SALE_FORM_FRAME}>
         <div className="flex flex-shrink-0 items-center justify-between gap-3 border-b border-[var(--gs-border)] bg-[var(--cream-dark)]/30 px-5 py-4">
           <div className="min-w-0">
-            <h3 id="edit-sale-heading" className="text-lg font-bold text-[var(--text-primary)]">Edit Sale</h3>
+            <h3 id="edit-sale-heading" className="text-lg font-bold text-[var(--text-primary)]">{readOnly ? "View Sale" : "Edit Sale"}</h3>
             <p className="mt-0.5 text-xs text-[var(--text-tertiary)]">
               {sale.status} · {formatDate(sale.createdAt)} · {sale.createdBy.name}
             </p>
@@ -2533,7 +2923,46 @@ function EditSaleModal({
           </span>
         </div>
 
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-[var(--cream)]/30 p-3 text-xs sm:p-4">
+        <fieldset disabled={readOnly} className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto bg-[var(--cream)]/30 p-3 text-xs sm:p-4">
+          {readOnly && (
+            <div className={SALE_FORM_PANEL}>
+              <p className="font-semibold">{sale.buyerName}{sale.buyerContact ? ` · ${sale.buyerContact}` : ""}</p>
+              {(sale.bookedForCounterparty?.name || sale.bookedForName) && (
+                <p>Booked for: {sale.bookedForCounterparty?.name || sale.bookedForName}</p>
+              )}
+              <p>Payment mode {paymentOptionLabel(sale.paymentMode)}</p>
+              {sale.fixedAt && <p>Rate fixed {formatDate(sale.fixedAt)}{sale.fixingNotes ? ` · ${sale.fixingNotes}` : ""}</p>}
+              {sale.cancelReason && <p className="text-red-600">{sale.cancelReason}</p>}
+              {Boolean(sale.items?.length) && (
+                <div className="overflow-x-auto">
+                  <table className="table-gold w-full text-left">
+                    <thead>
+                      <tr>
+                        <th>Item</th><th>Metal</th><th>Weight</th><th>Rate/g</th><th>Making</th>
+                        <th>Wastage</th><th>Other</th><th>Discount</th><th>GST</th><th>Total</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sale.items?.map((line, index) => (
+                        <tr key={line.id || index}>
+                          <td>{line.itemName || `Item ${index + 1}`}</td>
+                          <td>{[line.metal?.name || sale.metal.name, line.purity?.label || sale.purity.label].join(" · ")}</td>
+                          <td>{formatGrams(line.weightGrams)}</td>
+                          <td>{formatCurrency(line.ratePerGram)}</td>
+                          <td>{formatCurrency(line.makingCharge)}</td>
+                          <td>{formatCurrency(line.wastage)}</td>
+                          <td>{formatCurrency(line.otherCharges)}</td>
+                          <td>{formatCurrency(line.discountAmount)}</td>
+                          <td>{formatCurrency(line.gstAmount)}{line.gstPct ? ` (${line.gstPct}%)` : ""}</td>
+                          <td>{formatCurrency(line.totalAmount)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
           {formError && (
             <div className="flex items-start justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[11px] font-semibold text-red-700">
               <span>{formError}</span>
@@ -2588,6 +3017,23 @@ function EditSaleModal({
                 labelStyle={{ color: "#8b4513" }}
               />
 
+              <UnifiedPartySelect
+                customers={buyers}
+                parties={parties}
+                value={bookedForCounterpartyId}
+                onChange={(id, row) => {
+                  setBookedForCounterpartyId(id);
+                  setBookedForName(id ? row?.name || allParties.find((x) => x.id === id)?.name || "" : "");
+                }}
+                disabled={locked}
+                label="Book for (Optional)"
+                placeholder="Search customer or party to book for..."
+                returnTo="/sales"
+                fieldClassName={SALE_FORM_FIELD}
+                labelClassName={SALE_FORM_LABEL}
+                labelStyle={{ color: "#8b4513" }}
+              />
+
               <div className="grid grid-cols-2 gap-3">
                 <div className="min-w-0">
                   <label className={SALE_FORM_LABEL}>
@@ -2636,6 +3082,22 @@ function EditSaleModal({
                 <p className="text-[10px] text-[var(--brown-light)]">
                   Changing metal, purity, or weight reverses and re-posts vault stock for this invoice.
                 </p>
+              )}
+
+              {!multiItem && (
+                <div className="min-w-0">
+                  <label className={SALE_FORM_LABEL}>
+                    Item name
+                  </label>
+                  <ItemNameField
+                    options={itemNames}
+                    value={itemName}
+                    onChange={setItemName}
+                    onOptionsChange={onItemNamesChange}
+                    disabled={locked}
+                    className={SALE_FORM_FIELD}
+                  />
+                </div>
               )}
 
               <div className="min-w-0">
@@ -2729,6 +3191,18 @@ function EditSaleModal({
                 </div>
               </div>
 
+              {sale.items?.length === 1 && (
+                <div className="grid grid-cols-2 gap-3">
+                  <label>
+                    <span className={SALE_FORM_LABEL}>Other charges (₹)</span>
+                    <input disabled={locked} value={otherCharges} onChange={(e) => setOtherCharges(e.target.value)} className={SALE_FORM_FIELD + " font-mono"} />
+                  </label>
+                  <label>
+                    <span className={SALE_FORM_LABEL}>Discount (₹)</span>
+                    <input disabled={locked} value={discountAmount} onChange={(e) => setDiscountAmount(e.target.value)} className={SALE_FORM_FIELD + " font-mono"} />
+                  </label>
+                </div>
+              )}
               {!multiItem && (
                 <GstFields
                   gstPct={gstPct}
@@ -2814,7 +3288,7 @@ function EditSaleModal({
               />
             </aside>
           </div>
-        </div>
+        </fieldset>
 
         <div className="flex flex-shrink-0 flex-col gap-2 border-t border-[var(--gs-border)] px-5 py-4">
           {formError && (
@@ -2836,7 +3310,7 @@ function EditSaleModal({
               className="w-full rounded-xl border py-2.5 text-sm font-bold sm:w-auto sm:min-w-[6.5rem] sm:px-4"
               style={{ borderColor: "#c9a96e", color: "#6b3a2a" }}
             >
-              Cancel
+              {readOnly ? "Close" : "Cancel"}
             </button>
             {!locked && (
               <button

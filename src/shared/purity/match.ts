@@ -1,4 +1,4 @@
-import { canonicalGoldPurity, DEFAULT_GOLD_PURITY } from "./goldPurity";
+import { canonicalGoldPurity } from "./goldPurity";
 import {
   canonicalSilverPurity,
   DEFAULT_SILVER_PURITY,
@@ -12,25 +12,25 @@ export type PurityRow = {
   isActive?: boolean;
 };
 
-/** Shop default: gold 22K, silver 92.5 — same as Gold Shop. */
+/** Initial dropdown selection for a new record. */
+export function defaultPurityValue(metalCode?: string | null): string {
+  return isSilverMetalCode(metalCode) ? DEFAULT_SILVER_PURITY : "24K";
+}
+
 export function defaultPurityId(
   rows: PurityRow[],
   metalCode?: string | null,
 ): string {
-  const want = isSilverMetalCode(metalCode)
-    ? DEFAULT_SILVER_PURITY
-    : DEFAULT_GOLD_PURITY;
-  return findPurityRow(rows, want, metalCode)?.id || rows[0]?.id || "";
+  const want = defaultPurityValue(metalCode);
+  return findPurityRow(rows, want, metalCode)?.id || rows.find((row) => row.isActive !== false)?.id || "";
 }
 
-/** Match a Gold Shop purity value (22K, 92.5, …) to a Bullion DB purity row. */
-export function findPurityRow(
-  rows: PurityRow[],
+/** Match a stored label or an equivalent standard spelling for the same purity. */
+export function findPurityByValue<Row extends PurityRow>(
+  rows: Row[],
   purityValue: string,
   metalCode?: string | null,
-): PurityRow | undefined {
-  const active = rows.filter((row) => row.isActive !== false);
-  const list = active.length ? active : rows;
+): Row | undefined {
   const want = String(purityValue || "").trim();
   if (!want) return undefined;
 
@@ -40,20 +40,22 @@ export function findPurityRow(
     : canonicalGoldPurity(want) || want;
 
   return (
-    list.find((row) => row.label === want) ||
-    list.find((row) => {
+    rows.find((row) => row.label.trim().toUpperCase() === want.toUpperCase()) ||
+    rows.find((row) => {
       const labelCanon = silver
         ? canonicalSilverPurity(row.label)
         : canonicalGoldPurity(row.label);
       return labelCanon && labelCanon === wantCanon;
-    }) ||
-    list.find((row) =>
-      String(row.label)
-        .toUpperCase()
-        .replace(/\s/g, "")
-        .startsWith(String(wantCanon).toUpperCase().replace(/\s/g, "")),
-    )
+    })
   );
+}
+
+export function findPurityRow(
+  rows: PurityRow[],
+  purityValue: string,
+  metalCode?: string | null,
+): PurityRow | undefined {
+  return findPurityByValue(rows.filter((row) => row.isActive !== false), purityValue, metalCode);
 }
 
 export function purityValueFromRow(row: PurityRow | undefined, metalCode?: string | null) {

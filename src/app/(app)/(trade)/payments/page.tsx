@@ -61,6 +61,9 @@ export default async function PaymentsPage({
       referenceNumber: raw.referenceNumber,
       linkedPurchaseId: raw.linkedPurchaseId,
       linkedSaleId: raw.linkedSaleId,
+      writeOffAmount: raw.writeOffAmount != null ? String(raw.writeOffAmount) : "0.00",
+      excessWriteOffAmount:
+        raw.excessWriteOffAmount != null ? String(raw.excessWriteOffAmount) : "0.00",
       cashDenominations: raw.cashDenominations,
       voucherKind: raw.voucherKind,
       expenseCategory: raw.expenseCategory,
@@ -117,6 +120,9 @@ export default async function PaymentsPage({
       supplierName: p.supplierName,
       totalAmount: p.totalAmount.toString(),
       weightGrams: p.weightGrams != null ? String(p.weightGrams) : undefined,
+      creditUsed: String((p as { creditUsed?: string | number }).creditUsed || 0),
+      excessCredit: String((p as { excessCredit?: string | number }).excessCredit || 0),
+      writeOffAmount: String((p as { writeOffAmount?: string | number }).writeOffAmount || 0),
       paymentDone: Boolean(p.paymentDone),
     }));
   const postedSales = sales
@@ -128,6 +134,9 @@ export default async function PaymentsPage({
       buyerName: s.buyerName,
       totalAmount: s.totalAmount.toString(),
       weightGrams: s.weightGrams != null ? String(s.weightGrams) : undefined,
+      creditUsed: String((s as { creditUsed?: string | number }).creditUsed || 0),
+      excessCredit: String((s as { excessCredit?: string | number }).excessCredit || 0),
+      writeOffAmount: String((s as { writeOffAmount?: string | number }).writeOffAmount || 0),
       paymentDone: Boolean(s.paymentDone),
     }));
 

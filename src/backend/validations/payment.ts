@@ -14,6 +14,15 @@ export const CreatePaymentSchema = z
     referenceNumber: z.string().max(128).optional().nullable(),
     linkedPurchaseId: z.string().optional().nullable(),
     linkedSaleId: z.string().optional().nullable(),
+    writeOffAmount: z
+      .union([z.string(), z.number()])
+      .optional()
+      .nullable()
+      .refine((v) => {
+        if (v == null || String(v).trim() === "") return true;
+        const n = Number(v);
+        return Number.isFinite(n) && n >= 0;
+      }, { message: "Write-off amount cannot be negative" }),
     cashDenominations: z
       .object({
         500: z.coerce.number().int().nonnegative().optional(),
@@ -48,6 +57,15 @@ export const CreatePaymentSchema = z
       });
     }
     const kind = data.voucherKind || VOUCHER_KIND.PARTY;
+    if (data.writeOffAmount != null && Number(data.writeOffAmount) > 0) {
+      if (kind !== VOUCHER_KIND.PARTY || (!data.linkedSaleId && !data.linkedPurchaseId)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Link a sale or purchase bill to apply a bill-wise write-off.",
+          path: ["writeOffAmount"],
+        });
+      }
+    }
     if (kind === VOUCHER_KIND.SHOP_EXPENSE) {
       if (!data.expenseCategory) {
         ctx.addIssue({

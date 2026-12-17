@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Decimal from "decimal.js";
 import {
@@ -12,9 +12,12 @@ import {
   createRefinePLTransferAction,
   cancelRefinePLTransferAction,
 } from "@/backend/actions/refine-actions";
+import { DeleteRecordDialog, RecordAction } from "@/frontend/components/ui/record-dialogs";
 import { DateFilterBar, useUrlDateRange } from "@/frontend/components/ui/date-filter-bar";
 import { inDateRange, shopCalendarDay, shopDayKey } from "@/shared/utils/dates";
 import { MetalPurityField } from "@/frontend/components/ui/metal-purity-field";
+import { ItemNameField } from "@/frontend/components/ui/item-name-field";
+import type { ItemNameOption } from "@/shared/utils/item-name";
 import { findPurityRow, type PurityRow } from "@/shared/purity/match";
 import { formatGrams } from "@/shared/utils/helpers";
 
@@ -36,6 +39,7 @@ interface PurityOption {
   metalId: string;
   label: string;
   fineness?: string | number;
+  isActive?: boolean;
 }
 
 interface TransferRow {
@@ -62,7 +66,6 @@ interface RefineRow {
   counterpartyId: string;
   partyName: string;
   contactNumber: string;
-  itemCode: string;
   itemName: string;
   outWeight: string;
   outFine: string;
@@ -75,6 +78,7 @@ interface RefineRow {
   refiningCharge: string;
   reference: string;
   notes: string;
+  cancelReason: string;
   status: "DRAFT" | "POSTED" | "CANCELLED";
   plTransfers: TransferRow[];
   sourceExchangeItemIds: string[];
@@ -96,18 +100,25 @@ export function RefinesClient({
   parties,
   metals,
   purities,
+  initialItemNames,
   entries,
 }: {
   role: string;
   parties: Party[];
   metals: MetalOption[];
   purities: PurityOption[];
+  initialItemNames: ItemNameOption[];
   entries: RefineRow[];
 }) {
+  const [itemNames, setItemNames] = useState<ItemNameOption[]>(initialItemNames);
+  useEffect(() => {
+    setItemNames(initialItemNames);
+  }, [initialItemNames]);
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState("");
   const [open, setOpen] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
   const [editingId, setEditingId] = useState("");
   const [status, setStatus] = useState<"DRAFT" | "POSTED" | "CANCELLED" | "">("");
   const { dateFrom, dateTo, clear } = useUrlDateRange();
@@ -118,7 +129,6 @@ export function RefinesClient({
   const [counterpartyId, setCounterpartyId] = useState("");
   const [partyName, setPartyName] = useState("");
   const [contactNumber, setContactNumber] = useState("");
-  const [itemCode, setItemCode] = useState("");
   const [itemName, setItemName] = useState("");
   const [outWeight, setOutWeight] = useState("");
   const [outFine, setOutFine] = useState("");
@@ -131,23 +141,30 @@ export function RefinesClient({
   const [outputPurityId, setOutputPurityId] = useState("");
   const [outputPurities, setOutputPurities] = useState<PurityRow[]>([]);
   const [refiningCharge, setRefiningCharge] = useState("");
+  const [inputWeight, setInputWeight] = useState("");
+  const [inputPurityId, setInputPurityId] = useState("");
   const [reference, setReference] = useState("");
   const [notes, setNotes] = useState("");
   const [sourceIds, setSourceIds] = useState<string[]>([]);
   const [poolLines, setPoolLines] = useState(0);
-  const [selectedTransfers, setSelectedTransfers] = useState<TransferRow[]>([]);
   const [transferAmount, setTransferAmount] = useState("");
   const [destinationAccount, setDestinationAccount] = useState("");
   const [transferError, setTransferError] = useState("");
   const [cancelTransferId, setCancelTransferId] = useState("");
   const [cancelTransferReason, setCancelTransferReason] = useState("");
-  const [cancelReason, setCancelReason] = useState("");
-  const [showCancel, setShowCancel] = useState(false);
+  const [deleting, setDeleting] = useState<RefineRow | null>(null);
+  const [viewOnly, setViewOnly] = useState(false);
 
   const metal = metals.find((m) => m.id === metalId);
   const outputMetal = metals.find((m) => m.id === (outputMetalId || metalId));
-  const locked = status === "POSTED" || status === "CANCELLED";
   const isAdmin = role === "ADMIN";
+  const locked = viewOnly || status === "CANCELLED" || (status === "POSTED" && !isAdmin);
+  const selectedEntry = entries.find((entry) => entry.id === editingId);
+  const selectedTransfers = selectedEntry?.plTransfers || [];
+
+  useEffect(() => {
+    if (open) formRef.current?.scrollIntoView({ block: "start" });
+  }, [open, editingId, viewOnly]);
 
   const profitLoss = useMemo(() => {
     const inn = safeDec(inFine);
@@ -168,12 +185,11 @@ export function RefinesClient({
     setOutputPurities(
       purities
         .filter((p) => p.metalId === mid)
-        .map((p) => ({ id: p.id, label: p.label, fineness: p.fineness })),
+        .map((p) => ({ id: p.id, label: p.label, fineness: p.fineness, isActive: p.isActive })),
     );
   }, [outputMetalId, metalId, purities]);
 
   function applyPool(data: {
-    itemCode: string;
     itemName: string;
     outWeight: string;
     outFine: string;
@@ -182,7 +198,6 @@ export function RefinesClient({
     actualTouch: string;
     sourceExchangeItemIds: string[];
   }) {
-    setItemCode(data.itemCode);
     setItemName(data.itemName);
     setOutWeight(data.outWeight);
     setOutFine(data.outFine);
@@ -194,7 +209,7 @@ export function RefinesClient({
   }
 
   function loadPoolForMetal(nextMetalId: string, excludeId?: string) {
-    if (!nextMetalId || locked) return;
+    if (!nextMetalId) return;
     startTransition(async () => {
       const res = await getUnrefinedPoolAction(nextMetalId, excludeId);
       if (!res.success || !res.data) {
@@ -208,11 +223,11 @@ export function RefinesClient({
       const m = metals.find((row) => row.id === nextMetalId);
       const rows = purities
         .filter((p) => p.metalId === nextMetalId)
-        .map((p) => ({ id: p.id, label: p.label, fineness: p.fineness }));
+        .map((p) => ({ id: p.id, label: p.label, fineness: p.fineness, isActive: p.isActive }));
       const want = m?.code?.toUpperCase() === "SILVER" ? "999" : "24K";
       const refined = findPurityRow(rows, want, m?.code);
       setOutputMetalId(nextMetalId);
-      setOutputPurityId(refined?.id || rows[0]?.id || "");
+      setOutputPurityId(refined?.id || rows.find((row) => row.isActive !== false)?.id || "");
     });
   }
 
@@ -258,7 +273,7 @@ export function RefinesClient({
     return entries.filter((entry) => {
       if (!inDateRange(entry.date, dateFrom, dateTo)) return false;
       if (!query) return true;
-      return [entry.voucherNumber, entry.partyName, entry.contactNumber, entry.itemCode, entry.itemName, entry.metalName]
+      return [entry.voucherNumber, entry.partyName, entry.contactNumber, entry.itemName, entry.metalName]
         .join(" ")
         .toLowerCase()
         .includes(query);
@@ -266,6 +281,7 @@ export function RefinesClient({
   }, [entries, dateFrom, dateTo, search]);
 
   function resetForm() {
+    setViewOnly(false);
     setEditingId("");
     setStatus("");
     setVoucherNumber(`RF-${Date.now().toString().slice(-6)}`);
@@ -275,7 +291,6 @@ export function RefinesClient({
     setCounterpartyId("");
     setPartyName("");
     setContactNumber("");
-    setItemCode("");
     setItemName("");
     setOutWeight("");
     setOutFine("");
@@ -287,22 +302,24 @@ export function RefinesClient({
     setOutputMetalId(mid);
     setOutputPurityId("");
     setRefiningCharge("");
+    setInputWeight("");
+    setInputPurityId("");
     setReference("");
     setNotes("");
     setSourceIds([]);
     setPoolLines(0);
-    setSelectedTransfers([]);
     setTransferAmount("");
     setDestinationAccount("");
     setTransferError("");
-    setCancelReason("");
-    setShowCancel(false);
+    setCancelTransferId("");
+    setCancelTransferReason("");
     setError("");
     setOpen(true);
     if (mid) loadPoolForMetal(mid);
   }
 
-  function loadEntry(entry: RefineRow) {
+  function loadEntry(entry: RefineRow, readOnly = false) {
+    setViewOnly(readOnly);
     setEditingId(entry.id);
     setStatus(entry.status || "DRAFT");
     setVoucherNumber(entry.voucherNumber);
@@ -311,7 +328,6 @@ export function RefinesClient({
     setCounterpartyId(entry.counterpartyId);
     setPartyName(entry.partyName);
     setContactNumber(entry.contactNumber);
-    setItemCode(entry.itemCode);
     setItemName(entry.itemName);
     setOutWeight(entry.outWeight);
     setOutFine(entry.outFine);
@@ -323,16 +339,17 @@ export function RefinesClient({
     setOutputMetalId(entry.outputMetalId || entry.metalId);
     setOutputPurityId(entry.outputPurityId);
     setRefiningCharge(entry.refiningCharge);
+    setInputWeight(entry.inputWeight);
+    setInputPurityId(entry.inputPurityId);
     setReference(entry.reference);
     setNotes(entry.notes);
     setSourceIds(entry.sourceExchangeItemIds || []);
     setPoolLines(entry.sourceExchangeItemIds?.length || 0);
-    setSelectedTransfers(entry.plTransfers);
     setTransferAmount("");
     setDestinationAccount("");
     setTransferError("");
-    setCancelReason("");
-    setShowCancel(false);
+    setCancelTransferId("");
+    setCancelTransferReason("");
     setError("");
     setOpen(true);
   }
@@ -343,13 +360,13 @@ export function RefinesClient({
       voucherNumber,
       date,
       metalId,
-      inputMetalId: metalId,
+      inputMetalId: selectedEntry?.metalId === metalId ? selectedEntry.inputMetalId || metalId : metalId,
+      inputPurityId: inputPurityId || undefined,
       outputMetalId: outputMetalId || metalId,
       outputPurityId: outputPurityId || undefined,
       counterpartyId: counterpartyId || undefined,
       partyName: partyName || "Refinery",
       contactNumber,
-      itemCode,
       itemName,
       outWeight,
       outFine,
@@ -359,6 +376,7 @@ export function RefinesClient({
       actualFine,
       loss,
       refiningCharge,
+      inputWeight,
       reference,
       notes,
       sourceExchangeItemIds: sourceIds,
@@ -476,13 +494,13 @@ export function RefinesClient({
                     </span>
                   </td>
                   <td className="space-x-2 text-right whitespace-nowrap">
-                    <button
-                      type="button"
-                      className="font-semibold text-[var(--gs-primary)]"
-                      onClick={() => loadEntry(entry)}
-                    >
-                      Open
-                    </button>
+                    {(entry.status === "DRAFT" || (entry.status === "POSTED" && isAdmin)) && (
+                      <RecordAction action="edit" label={"Edit refine " + entry.voucherNumber} onClick={() => loadEntry(entry)} />
+                    )}
+                    <RecordAction action="view" label={"View refine " + entry.voucherNumber} onClick={() => loadEntry(entry, true)} />
+                    {(entry.status === "DRAFT" || (entry.status === "POSTED" && isAdmin)) && (
+                      <RecordAction action="delete" label={"Delete refine " + entry.voucherNumber} onClick={() => setDeleting(entry)} disabled={pending} />
+                    )}
                     {entry.status === "DRAFT" && (
                       <button
                         type="button"
@@ -519,8 +537,25 @@ export function RefinesClient({
         </div>
       )}
 
+      {deleting && (
+        <DeleteRecordDialog
+          record={deleting.voucherNumber}
+          posted={deleting.status === "POSTED"}
+          onClose={() => setDeleting(null)}
+          onDelete={async (reason) => {
+            const result = await cancelRefineAction({ refineId: deleting.id, reason });
+            if (result.success) {
+              if (editingId === deleting.id) setOpen(false);
+              router.refresh();
+            }
+            return result;
+          }}
+        />
+      )}
+
       {open && (
         <form
+          ref={formRef}
           className="space-y-3 rounded-2xl border border-[var(--gs-border)] bg-[#fefdfb] p-4"
           onSubmit={(event) => {
             event.preventDefault();
@@ -530,16 +565,23 @@ export function RefinesClient({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-bold text-[var(--text-primary)]">
-                {editingId ? "Open Refine" : "New Refine"}
+                {editingId ? viewOnly ? "View Refine" : "Edit Refine" : "New Refine"}
                 {status ? (
                   <span className="ml-2 rounded-full bg-[var(--cream)] px-2 py-0.5 text-[10px] font-bold text-[var(--brown)]">
                     {status}
                   </span>
                 ) : null}
               </h2>
-              <p className="text-[10px] text-[var(--text-muted)]">
-                Autofill from available Exchange unrefined stock · enter In Fine · Save & Post
-              </p>
+              {viewOnly ? (
+                <p className="text-xs text-[var(--brown-light)]">
+                  {partyName}{contactNumber ? ` · ${contactNumber}` : ""}
+                  {selectedEntry?.cancelReason ? ` · ${selectedEntry.cancelReason}` : ""}
+                </p>
+              ) : (
+                <p className="text-[10px] text-[var(--text-muted)]">
+                  Autofill from available Exchange unrefined stock · enter In Fine · Save & Post
+                </p>
+              )}
             </div>
             <button
               type="button"
@@ -561,6 +603,7 @@ export function RefinesClient({
                     disabled={locked}
                     onClick={() => {
                       setMetalId(option.id);
+                      if (metalId !== option.id) setInputPurityId("");
                       loadPoolForMetal(option.id, editingId || undefined);
                     }}
                     className={`rounded-lg border px-3 py-1.5 text-[11px] font-bold ${
@@ -627,14 +670,17 @@ export function RefinesClient({
                 ))}
               </select>
             </label>
-            <label>
-              <span className={labelClass}>Item code</span>
-              <input disabled={locked} value={itemCode} onChange={(e) => setItemCode(e.target.value)} className={field} />
-            </label>
-            <label>
+            <div className="sm:col-span-2">
               <span className={labelClass}>Item name</span>
-              <input disabled={locked} value={itemName} onChange={(e) => setItemName(e.target.value)} className={field} />
-            </label>
+              <ItemNameField
+                options={itemNames}
+                value={itemName}
+                onChange={setItemName}
+                onOptionsChange={setItemNames}
+                disabled={locked}
+                className={field}
+              />
+            </div>
           </div>
 
           <div
@@ -769,69 +815,45 @@ export function RefinesClient({
 
           {error && <p className="text-sm text-red-600">{error}</p>}
 
+          <div className="grid gap-2 sm:grid-cols-3">
+            {inputWeight && (
+              <label>
+                <span className={labelClass}>Input weight</span>
+                <input disabled={locked} value={inputWeight} onChange={(e) => setInputWeight(e.target.value)} className={field} />
+              </label>
+            )}
+            <label className="sm:col-span-2">
+              <span className={labelClass}>Notes</span>
+              <textarea disabled={locked} value={notes} onChange={(e) => setNotes(e.target.value)} className={field} />
+            </label>
+          </div>
+
           {!locked && (
             <div className="flex flex-wrap justify-end gap-2">
+              {selectedEntry && (
+                <RecordAction action="delete" label={"Delete refine " + selectedEntry.voucherNumber} onClick={() => setDeleting(selectedEntry)} disabled={pending} />
+              )}
               <button
                 type="submit"
                 disabled={pending}
                 className="rounded-xl border border-[var(--gs-primary)] px-4 py-2 text-xs font-bold text-[var(--gs-primary)]"
               >
-                Save Draft
+                {status === "POSTED" ? "Save Changes" : "Save Draft"}
               </button>
-              <button
+              {status !== "POSTED" && <button
                 type="button"
                 disabled={pending}
                 onClick={savePost}
                 className="btn-gold rounded-xl px-4 py-2 text-xs font-bold"
               >
                 Save & Post
-              </button>
+              </button>}
             </div>
           )}
 
-          {locked && status === "POSTED" && isAdmin && (
-            <div className="border-t border-[var(--gs-border)] pt-3">
-              {!showCancel ? (
-                <button
-                  type="button"
-                  className="text-xs font-bold text-red-600"
-                  onClick={() => setShowCancel(true)}
-                >
-                  Cancel posted refine
-                </button>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  <input
-                    value={cancelReason}
-                    onChange={(e) => setCancelReason(e.target.value)}
-                    placeholder="Cancellation reason"
-                    className={field}
-                  />
-                  <button
-                    type="button"
-                    className="rounded-xl bg-red-600 px-3 py-2 text-xs font-bold text-white"
-                    onClick={() =>
-                      startTransition(async () => {
-                        const result = await cancelRefineAction({
-                          refineId: editingId,
-                          reason: cancelReason,
-                        });
-                        if (!result.success) setError(result.error || "Cancel failed");
-                        else {
-                          setOpen(false);
-                          router.refresh();
-                        }
-                      })
-                    }
-                  >
-                    Confirm cancel
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
 
-          {status === "POSTED" && (
+
+          {(status === "POSTED" || selectedTransfers.length > 0) && (
             <section className="space-y-2 border-t border-[var(--gs-border)] pt-3">
               <h3 className="text-xs font-bold uppercase text-[var(--brown)]">
                 Cash P/L transfer (memo only)
@@ -845,7 +867,7 @@ export function RefinesClient({
                   <span>{transfer.destinationAccount}</span>
                   <span className="font-mono">₹{transfer.amount}</span>
                   <span>{transfer.status}</span>
-                  {transfer.status === "PENDING_APPROVAL" && isAdmin && (
+                  {transfer.status === "PENDING_APPROVAL" && isAdmin && !viewOnly && status === "POSTED" && (
                     <button
                       type="button"
                       className="font-semibold text-red-500"
@@ -859,7 +881,7 @@ export function RefinesClient({
                   )}
                 </div>
               ))}
-              {!selectedTransfers.some((t) => t.status === "PENDING_APPROVAL") && (
+              {!viewOnly && status === "POSTED" && !selectedTransfers.some((t) => t.status === "PENDING_APPROVAL") && (
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   <input
                     value={transferAmount}

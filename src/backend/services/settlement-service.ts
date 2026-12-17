@@ -18,7 +18,7 @@ import {
   BankLedger,
 } from "../db";
 import { cancelPostedPaymentsInTransaction, getPartyOutstanding } from "./payment-service";
-import { shopCalendarDay } from "@/shared/utils/dates";
+import { shopCalendarDay, shopDayEnd, shopDayStart } from "@/shared/utils/dates";
 import { modeRequiresBankAccount } from "./bank-account-service";
 import { ensureSaleItemSchema } from "@/backend/db/ensure-sale-item";
 import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
@@ -503,6 +503,8 @@ export async function listPartySettlements(filters?: {
   counterpartyId?: string;
   status?: "ALL" | "POSTED" | "CANCELLED";
   search?: string;
+  dateFrom?: string;
+  dateTo?: string;
   limit?: number;
   offset?: number;
 }) {
@@ -510,6 +512,12 @@ export async function listPartySettlements(filters?: {
 
   if (filters?.counterpartyId) where.counterpartyId = filters.counterpartyId;
   if (filters?.status && filters.status !== "ALL") where.status = filters.status;
+  if (filters?.dateFrom || filters?.dateTo) {
+    where.date = {
+      ...(filters.dateFrom ? { [Op.gte]: shopDayStart(filters.dateFrom) } : {}),
+      ...(filters.dateTo ? { [Op.lte]: shopDayEnd(filters.dateTo) } : {}),
+    };
+  }
 
   if (filters?.search && filters.search.trim()) {
     const q = `%${filters.search.trim()}%`;
@@ -530,7 +538,7 @@ export async function listPartySettlements(filters?: {
       { model: User, as: "createdBy", attributes: ["id", "name", "email"] },
     ],
     order: [["date", "DESC"], ["createdAt", "DESC"]],
-    limit: filters?.limit || 50,
+    limit: filters?.dateFrom || filters?.dateTo ? undefined : filters?.limit || 50,
     offset: filters?.offset || 0,
   });
 

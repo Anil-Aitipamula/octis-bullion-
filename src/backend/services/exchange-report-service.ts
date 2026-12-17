@@ -124,7 +124,7 @@ export async function getExchangeReport(filters: {
   const dateWhere: Record<symbol, unknown> = {};
   if (filters.dateFrom) dateWhere[Op.gte] = dayStart(filters.dateFrom);
   if (filters.dateTo) dateWhere[Op.lte] = dayEnd(filters.dateTo);
-  if (Object.keys(dateWhere).length > 0) where.date = dateWhere;
+  if (filters.dateFrom || filters.dateTo) where.date = dateWhere;
 
   const entries = (await ExchangeEntry.findAll({
     where,

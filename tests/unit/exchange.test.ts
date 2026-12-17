@@ -3,6 +3,8 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import Decimal from "decimal.js";
 import { sequelize, Counterparty, StockMovement, User, Metal, Purity, ExchangeEntry, ExchangeItem } from "../../src/backend/db";
 import { saveExchange, postExchange, cancelExchange } from "../../src/backend/services/exchange-service";
+import { getExchangeReport } from "../../src/backend/services/exchange-report-service";
+import { getCurrentStockReport } from "../../src/backend/services/report-service";
 
 describe("exchange vouchers", () => {
   let testUser: User;
@@ -69,7 +71,7 @@ describe("exchange vouchers", () => {
   it("stores entered touch values and does not derive fine weight", async () => {
     const saved = await saveExchange(testUser.id, "ADMIN", {
       voucherNumber: `EX-D-${Date.now()}`,
-      date: new Date(),
+      date: new Date("2026-12-14T19:00:00Z"),
       metalId: gold.id,
       purityId: goldPurity.id,
       counterpartyId: party.id,
@@ -96,6 +98,21 @@ describe("exchange vouchers", () => {
     const postedMoves = await StockMovement.findAll({ where: { exchangeId: saved.id, movementType: "EXCHANGE_RECEIPT" } });
     expect(postedMoves.map((row) => new Decimal(row.weightGrams).toFixed(4)).sort()).toEqual(["0.2500", "1.5000"]);
     await expect(postExchange(testUser.id, "ADMIN", saved.id)).rejects.toThrow(/cannot be posted/);
+
+    const nextDay = await getExchangeReport({ dateFrom: "2026-12-15", dateTo: "2026-12-15" });
+    const previousDay = await getExchangeReport({ dateFrom: "2026-12-14", dateTo: "2026-12-14" });
+    expect(nextDay.rows.filter((row) => row.voucherNumber === saved.voucherNumber)).toHaveLength(2);
+    expect(previousDay.rows.some((row) => row.voucherNumber === saved.voucherNumber)).toBe(false);
+
+    const stockReport = await getCurrentStockReport({
+      dateFrom: "2099-01-01",
+      dateTo: "2099-01-02",
+      metalId: gold.id,
+      purityId: goldPurity.id,
+    });
+    const bucket = stockReport.rows[0];
+    expect(bucket.exchangeReceiptGrams.isZero()).toBe(true);
+    expect(bucket.availableWeightGrams.eq(bucket.openingWeightGrams)).toBe(true);
   });
 
   it("stores item metal, purity, and rate without treating either value preview as a posted amount", async () => {

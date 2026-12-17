@@ -67,6 +67,8 @@ type SearchPickerProps = {
   fieldClassName: string;
   labelClassName: string;
   labelStyle?: CSSProperties;
+  badgeForOption?: (row: PartyOption) => string | null;
+  secondaryActions?: React.ReactNode;
   onSelect: (row: PartyOption) => void;
   onClear: () => void;
   onOpenAdd: () => void;
@@ -88,6 +90,8 @@ function PartySearchPicker({
   fieldClassName,
   labelClassName,
   labelStyle,
+  badgeForOption,
+  secondaryActions,
   onSelect,
   onClear,
   onOpenAdd,
@@ -129,17 +133,20 @@ function PartySearchPicker({
           {label}
           {required ? " *" : ""}
         </label>
-        <button
-          type="button"
-          disabled={isDisabled}
-          onClick={onOpenAdd}
-          className={`inline-flex shrink-0 items-center gap-1 text-[10px] font-semibold text-[var(--gs-primary)] hover:underline ${
-            isDisabled ? "pointer-events-none opacity-40" : ""
-          }`}
-        >
-          <UserPlus className="h-3 w-3" />
-          Add new
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          {secondaryActions}
+          <button
+            type="button"
+            disabled={isDisabled}
+            onClick={onOpenAdd}
+            className={`inline-flex shrink-0 items-center gap-1 text-[10px] font-semibold text-[var(--gs-primary)] hover:underline ${
+              isDisabled ? "pointer-events-none opacity-40" : ""
+            }`}
+          >
+            <UserPlus className="h-3 w-3" />
+            {secondaryActions ? "Add customer" : "Add new"}
+          </button>
+        </div>
       </div>
 
       {selectedId && selectedRow && !lockedByOther ? (
@@ -148,7 +155,14 @@ function PartySearchPicker({
           style={{ background: "#fdf8f0", borderColor: "#e8c990" }}
         >
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold text-[var(--brown)]">{displayName}</p>
+            <div className="flex items-center gap-1.5">
+              <p className="truncate text-sm font-semibold text-[var(--brown)]">{displayName}</p>
+              {badgeForOption?.(selectedRow) && (
+                <span className="shrink-0 rounded-full border border-[#e8c990] bg-white px-1.5 py-0.5 text-[9px] font-bold uppercase text-[#8b4513]">
+                  {badgeForOption(selectedRow)}
+                </span>
+              )}
+            </div>
             <p className="truncate text-[11px] text-[var(--brown-light)]">
               {secondary || (side === "customer" ? "Saved customer" : "Saved party")}
             </p>
@@ -243,11 +257,18 @@ function PartySearchPicker({
                       }`}
                       style={{ borderColor: "#f5e6c8" }}
                     >
-                      <p className="truncate text-xs font-semibold text-[var(--brown)]">
-                        {primaryLabel(row)}
-                      </p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="truncate text-xs font-semibold text-[var(--brown)]">
+                          {primaryLabel(row)}
+                        </p>
+                        {badgeForOption?.(row) && (
+                          <span className="shrink-0 rounded-full border border-[#e8c990] bg-[#fdf8f0] px-1.5 py-px text-[9px] font-bold uppercase text-[#8b4513]">
+                            {badgeForOption(row)}
+                          </span>
+                        )}
+                      </div>
                       <p className="truncate text-[11px] text-[var(--brown-light)]">
-                        {rowSecondary || (side === "customer" ? "Customer" : "Party")}
+                        {rowSecondary || badgeForOption?.(row) || (side === "customer" ? "Customer" : "Party")}
                       </p>
                     </button>
                   );
@@ -261,23 +282,28 @@ function PartySearchPicker({
   );
 }
 
-/**
- * Gold Shop POS–style searchable Customer + Party pickers side by side.
- * Searches by name, mobile, alias, serial number, or city; lets user "+ Add new" inline.
- */
-export function PartyCustomerSelectRow({
+function mapCreatedOption(raw: Record<string, unknown>, fallbackName: string, fallbackPhone?: string | null): PartyOption {
+  return {
+    id: String(raw.id || ""),
+    name: String(raw.name || raw.party_name || fallbackName),
+    phone: (raw.phone ?? raw.mobile ?? fallbackPhone ?? null) as string | null,
+    serialNumber: (raw.serialNumber ?? raw.party_code ?? null) as string | null,
+    alias: (raw.alias ?? null) as string | null,
+    city: (raw.city ?? null) as string | null,
+  };
+}
+
+function usePartySelectLists({
   customers,
   parties,
   value,
   onChange,
-  disabled,
-  required,
-  customerLabel = "Customer",
-  partyLabel = "Party",
-  fieldClassName = "input-gold w-full text-sm",
-  labelClassName = "mb-1 block text-xs font-bold uppercase",
-  labelStyle,
-}: Props) {
+}: {
+  customers: PartyOption[];
+  parties: PartyOption[];
+  value: string;
+  onChange: (id: string, row?: PartyOption, side?: "customer" | "party" | "") => void;
+}) {
   const [pickedSide, setPickedSide] = useState<Source>("");
   const [addedCustomers, setAddedCustomers] = useState<PartyOption[]>([]);
   const [addedParties, setAddedParties] = useState<PartyOption[]>([]);
@@ -308,15 +334,6 @@ export function PartyCustomerSelectRow({
     return "";
   }, [value, pickedSide, mergedCustomers, mergedParties]);
 
-  const customerSelected = source === "customer" && !!value;
-  const partySelected = source === "party" && !!value;
-  const selectedCustomer = customerSelected
-    ? mergedCustomers.find((row) => row.id === value) || null
-    : null;
-  const selectedParty = partySelected
-    ? mergedParties.find((row) => row.id === value) || null
-    : null;
-
   function pick(side: "customer" | "party", row?: PartyOption) {
     if (!row) {
       setPickedSide("");
@@ -325,17 +342,6 @@ export function PartyCustomerSelectRow({
     }
     setPickedSide(side);
     onChange(row.id, row, side);
-  }
-
-  function mapCreatedOption(raw: Record<string, unknown>, fallbackName: string, fallbackPhone?: string | null): PartyOption {
-    return {
-      id: String(raw.id || ""),
-      name: String(raw.name || raw.party_name || fallbackName),
-      phone: (raw.phone ?? raw.mobile ?? fallbackPhone ?? null) as string | null,
-      serialNumber: (raw.serialNumber ?? raw.party_code ?? null) as string | null,
-      alias: (raw.alias ?? null) as string | null,
-      city: (raw.city ?? null) as string | null,
-    };
   }
 
   function handleCustomerCreate(form: CustomerFormState) {
@@ -404,6 +410,174 @@ export function PartyCustomerSelectRow({
     });
   }
 
+  const addModal = addMode && typeof document !== "undefined"
+    ? createPortal(
+        <PartyFormModal
+          isOpen={true}
+          mode={addMode}
+          zIndexClass="z-[80]"
+          onClose={() => {
+            setAddMode(null);
+            setModalError(null);
+          }}
+          onSubmitCustomer={handleCustomerCreate}
+          onSubmitParty={handlePartyCreate}
+          submitting={submitting}
+          formError={modalError}
+        />,
+        document.body,
+      )
+    : null;
+
+  return {
+    mergedCustomers,
+    mergedParties,
+    source,
+    pick,
+    setAddMode,
+    setModalError,
+    addModal,
+  };
+}
+
+/**
+ * Unified single-input searchable picker combining Customers & Parties (for Exchange and Book For).
+ */
+export function UnifiedPartySelect({
+  customers,
+  parties,
+  value,
+  onChange,
+  disabled,
+  required,
+  label = "Customer / Party",
+  placeholder = "Search customer or party by name, mobile, alias...",
+  fieldClassName = "input-gold w-full text-sm",
+  labelClassName = "mb-1 block text-xs font-bold uppercase",
+  labelStyle,
+}: Omit<Props, "customerLabel" | "partyLabel"> & {
+  label?: string;
+  placeholder?: string;
+}) {
+  const {
+    mergedCustomers,
+    mergedParties,
+    pick,
+    setAddMode,
+    setModalError,
+    addModal,
+  } = usePartySelectLists({ customers, parties, value, onChange });
+
+  const { combinedOptions, roleById, sideById } = useMemo(() => {
+    const customerIds = new Set(mergedCustomers.map((c) => c.id));
+    const partyIds = new Set(mergedParties.map((p) => p.id));
+    const map = new Map<string, PartyOption>();
+    for (const c of mergedCustomers) map.set(c.id, c);
+    for (const p of mergedParties) if (!map.has(p.id)) map.set(p.id, p);
+
+    const roleMap = new Map<string, string>();
+    const sideMap = new Map<string, "customer" | "party">();
+    for (const id of map.keys()) {
+      const inCust = customerIds.has(id);
+      const inParty = partyIds.has(id);
+      roleMap.set(id, inCust && inParty ? "Both" : inCust ? "Customer" : "Party");
+      sideMap.set(id, inCust ? "customer" : "party");
+    }
+    return {
+      combinedOptions: Array.from(map.values()),
+      roleById: roleMap,
+      sideById: sideMap,
+    };
+  }, [mergedCustomers, mergedParties]);
+
+  const selectedRow = useMemo(
+    () => (value ? combinedOptions.find((row) => row.id === value) || null : null),
+    [value, combinedOptions],
+  );
+
+  return (
+    <>
+      <PartySearchPicker
+        side="customer"
+        label={label}
+        placeholder={placeholder}
+        emptyText="No matching customer or party found"
+        options={combinedOptions}
+        selectedRow={selectedRow}
+        selectedId={value}
+        lockedByOther={false}
+        lockedMessage=""
+        disabled={disabled}
+        required={required}
+        hasSelection={Boolean(value)}
+        fieldClassName={fieldClassName}
+        labelClassName={labelClassName}
+        labelStyle={labelStyle}
+        badgeForOption={(row) => roleById.get(row.id) || null}
+        secondaryActions={
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => {
+              setModalError(null);
+              setAddMode("party");
+            }}
+            className={`inline-flex shrink-0 items-center gap-1 text-[10px] font-semibold text-[var(--brown)] hover:underline ${
+              disabled ? "pointer-events-none opacity-40" : ""
+            }`}
+          >
+            <UserPlus className="h-3 w-3" />
+            Add party
+          </button>
+        }
+        onSelect={(row) => pick(sideById.get(row.id) || "customer", row)}
+        onClear={() => pick("customer", undefined)}
+        onOpenAdd={() => {
+          setModalError(null);
+          setAddMode("customer");
+        }}
+      />
+      {addModal}
+    </>
+  );
+}
+
+/**
+ * Gold Shop POS–style searchable Customer + Party pickers side by side.
+ * Searches by name, mobile, alias, serial number, or city; lets user "+ Add new" inline.
+ */
+export function PartyCustomerSelectRow({
+  customers,
+  parties,
+  value,
+  onChange,
+  disabled,
+  required,
+  customerLabel = "Customer",
+  partyLabel = "Party",
+  fieldClassName = "input-gold w-full text-sm",
+  labelClassName = "mb-1 block text-xs font-bold uppercase",
+  labelStyle,
+}: Props) {
+  const {
+    mergedCustomers,
+    mergedParties,
+    source,
+    pick,
+    setAddMode,
+    setModalError,
+    addModal,
+  } = usePartySelectLists({ customers, parties, value, onChange });
+
+  const customerSelected = source === "customer" && !!value;
+  const partySelected = source === "party" && !!value;
+  const selectedCustomer = customerSelected
+    ? mergedCustomers.find((row) => row.id === value) || null
+    : null;
+  const selectedParty = partySelected
+    ? mergedParties.find((row) => row.id === value) || null
+    : null;
+
   return (
     <>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -455,25 +629,7 @@ export function PartyCustomerSelectRow({
           }}
         />
       </div>
-
-      {addMode &&
-        typeof document !== "undefined" &&
-        createPortal(
-          <PartyFormModal
-            isOpen={true}
-            mode={addMode}
-            zIndexClass="z-[80]"
-            onClose={() => {
-              setAddMode(null);
-              setModalError(null);
-            }}
-            onSubmitCustomer={handleCustomerCreate}
-            onSubmitParty={handlePartyCreate}
-            submitting={submitting}
-            formError={modalError}
-          />,
-          document.body,
-        )}
+      {addModal}
     </>
   );
 }

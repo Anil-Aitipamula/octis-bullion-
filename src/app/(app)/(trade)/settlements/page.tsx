@@ -4,6 +4,7 @@ import { Counterparty, Metal, Purity } from "@/backend/db";
 import { listPartySettlements } from "@/backend/services/settlement-service";
 import { listBankAccounts } from "@/backend/services/bank-account-service";
 import { serializeForClient } from "@/shared/utils/serialize";
+import { resolveDateRange } from "@/shared/utils/dates";
 import { SettlementsClient } from "./settlements-client";
 
 export const metadata = {
@@ -11,8 +12,13 @@ export const metadata = {
   description: "Simultaneous bullion metal and money settlement desk",
 };
 
-export default async function SettlementsPage() {
+export default async function SettlementsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ dateFrom?: string; dateTo?: string; period?: string }>;
+}) {
   const user = await requireUser();
+  const { from, to } = resolveDateRange(await searchParams);
 
   const [counterparties, metals, settlementsRes, bankAccounts] = await Promise.all([
     Counterparty.findAll({
@@ -33,7 +39,7 @@ export default async function SettlementsPage() {
       ],
       order: [["name", "ASC"]],
     }),
-    listPartySettlements({ limit: 50 }),
+    listPartySettlements({ dateFrom: from, dateTo: to, limit: 50 }),
     listBankAccounts(false),
   ]);
 

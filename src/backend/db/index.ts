@@ -35,6 +35,7 @@ import { BankAccount } from "./models/BankAccount";
 import { BankLedger } from "./models/BankLedger";
 import { PartyCreditEntry } from "./models/PartyCreditEntry";
 import { PartyWriteOff } from "./models/PartyWriteOff";
+import { ItemName } from "./models/ItemName";
 
 export * from "./types";
 
@@ -113,9 +114,11 @@ export function initAssociations() {
   // Counterparty relations
   Counterparty.hasMany(Purchase, { foreignKey: "counterpartyId", as: "purchases" });
   Purchase.belongsTo(Counterparty, { foreignKey: "counterpartyId", as: "counterparty" });
+  Purchase.belongsTo(Counterparty, { foreignKey: "bookedForCounterpartyId", as: "bookedForCounterparty" });
 
   Counterparty.hasMany(Sale, { foreignKey: "counterpartyId", as: "sales" });
   Sale.belongsTo(Counterparty, { foreignKey: "counterpartyId", as: "counterparty" });
+  Sale.belongsTo(Counterparty, { foreignKey: "bookedForCounterpartyId", as: "bookedForCounterparty" });
 
   // StockMovement relations
   Purchase.hasMany(StockMovement, { foreignKey: "purchaseId", as: "stockMovements" });
@@ -291,6 +294,7 @@ export {
   BankLedger,
   PartyCreditEntry,
   PartyWriteOff,
+  ItemName,
 };
 
 export default sequelize;

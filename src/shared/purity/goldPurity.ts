@@ -123,7 +123,7 @@ export function purityFactor(purity: unknown): number {
   return 0;
 }
 
-/** Gold purity factor. Blank / CUSTOM → shop default (22K). Unknown text → 0. */
+/** Gold purity factor. Blank / CUSTOM use the calculation fallback. Unknown text returns 0. */
 export function goldPurityFactor(purity: unknown, fallback = DEFAULT_GOLD_PURITY) {
   if (isBlankGoldPurity(purity)) return purityFactor(fallback);
   return purityFactor(purity);

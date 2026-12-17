@@ -5,17 +5,19 @@ import { getAllMetals } from "@/backend/services/master-service";
 import { listCounterparties } from "@/backend/services/counterparty-service";
 import { listBankAccounts } from "@/backend/services/bank-account-service";
 import { requireUser } from "@/backend/auth/session";
+import { listItemNames } from "@/backend/services/item-name-service";
 import { ExchangesClient } from "./exchanges-client";
 
 export const metadata = { title: "Exchange — Bullion" };
 
 export default async function ExchangesPage() {
   const user = await requireUser();
-  const [entries, metals, parties, bankAccounts] = await Promise.all([
+  const [entries, metals, parties, bankAccounts, itemNames] = await Promise.all([
     listExchanges(),
     getAllMetals(true),
     listCounterparties({ isActive: true }),
     listBankAccounts(false),
+    listItemNames(true),
   ]);
 
   return (
@@ -55,6 +57,7 @@ export default async function ExchangesPage() {
               id: purity.id,
               label: purity.label,
               fineness: String(purity.fineness),
+              isActive: purity.isActive,
             })),
           }))}
           bankAccounts={bankAccounts.map((account) => ({
@@ -63,6 +66,7 @@ export default async function ExchangesPage() {
             bankName: account.bankName,
             accountReference: account.accountReference,
           }))}
+          initialItemNames={itemNames}
           entries={entries.map((entry) => ({
             id: entry.id,
             voucherNumber: entry.voucherNumber,
@@ -116,7 +120,6 @@ export default async function ExchangesPage() {
             status: entry.status,
             cancelReason: entry.cancelReason || "",
             items: (entry.items || []).map((item) => ({
-              itemCode: item.itemCode || "",
               itemName: item.itemName || "",
               metalId: item.metalId || "",
               purityId: item.purityId || "",

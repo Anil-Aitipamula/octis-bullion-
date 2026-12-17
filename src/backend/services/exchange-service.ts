@@ -20,11 +20,14 @@ import {
   Counterparty,
   StockMovement,
   Payment,
+  RefineSource,
   runTransaction,
 } from "@/backend/db";
 import { ensureExchangeSchema } from "@/backend/db/ensure-exchange";
+import { ensureRefineSchema } from "@/backend/db/ensure-refine";
 import { ensurePaymentSchema } from "@/backend/db/ensure-payment";
 import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
+import { syncSavedItemNames } from "./item-name-service";
 import {
   addOverpaymentCreditInTransaction,
   applyPartyCreditInTransaction,
@@ -34,6 +37,7 @@ import {
   createPartyWriteOffInTransaction,
   reverseWriteOffsForWhereInTransaction,
 } from "./party-writeoff-service";
+import { sumDocWaivedExcess, sumDocWaivedExcessMap } from "./writeoff-helpers";
 import { resolvePartyCreditBook, type PartyCreditBook } from "@/shared/utils/party-credit-book";
 import { shopDayEnd, shopDayStart } from "@/shared/utils/dates";
 import { writeAudit } from "./audit-service";
@@ -334,11 +338,16 @@ export async function withExchangePaymentStatus<
   >
 > {
   if (rows.length === 0) return [];
+  const ids = rows.map((r) => r.id);
   const refs = rows.map((row) => exchangePaymentRef(row.id));
-  const payments = await Payment.findAll({
-    where: { referenceNumber: refs, status: "POSTED" },
-    attributes: ["referenceNumber", "amount"],
-  });
+  const [payments, waivedReceivableMap, waivedPayableMap] = await Promise.all([
+    Payment.findAll({
+      where: { referenceNumber: refs, status: "POSTED" },
+      attributes: ["referenceNumber", "amount"],
+    }),
+    sumDocWaivedExcessMap("exchangeId", ids, "RECEIVABLE"),
+    sumDocWaivedExcessMap("exchangeId", ids, "PAYABLE"),
+  ]);
   const paidMap = new Map<string, Decimal>();
   for (const payment of payments) {
     const ref = String(payment.referenceNumber || "");
@@ -351,8 +360,14 @@ export async function withExchangePaymentStatus<
     const rawPaid = paidMap.get(row.id) || new Decimal(0);
     const creditUsedDec = new Decimal(row.creditUsed || 0);
     const excessCreditDec = new Decimal(row.excessCredit || 0);
+    const excessWaivedDec = (waivedReceivableMap.get(row.id) || new Decimal(0)).plus(
+      waivedPayableMap.get(row.id) || 0,
+    );
     const writeOffDec = new Decimal(row.writeOffAmount || 0);
-    const appliedCashBank = Decimal.max(0, rawPaid.minus(excessCreditDec));
+    const appliedCashBank = Decimal.max(
+      0,
+      rawPaid.minus(excessCreditDec).minus(excessWaivedDec),
+    );
     const amountPaid = appliedCashBank.plus(creditUsedDec).plus(writeOffDec).toFixed(2);
     return {
       ...row,
@@ -590,11 +605,12 @@ async function writeExchangeStockMovements(
 export async function saveExchange(actorId: string, actorRole: Role, input: SaveExchangeInput) {
   await ensureExchangeSchema();
   await ensurePartyCreditSchema();
+  if (input.id) await ensureRefineSchema();
   const lines = prepareLines(input.items);
   const header = totals(lines);
   const amounts = moneyFields(input);
 
-  return runTransaction(async (t) => {
+  const saved = await runTransaction(async (t) => {
     await assertMetalActive(t, input.metalId);
     if (input.purityId) await assertPurityActive(t, input.purityId, input.metalId);
     for (const line of lines) {
@@ -644,6 +660,22 @@ export async function saveExchange(actorId: string, actorRole: Role, input: Save
           throw new UnauthorizedError("edit metal or items on a posted exchange");
         }
         wasPosted = true;
+        await assertExchangeLotsAreFree(t, existing.id);
+        const paid = await sumExchangePayments(existing.id, t);
+        const credit = new Decimal(existing.creditUsed || 0);
+        const writeOff = new Decimal(existing.writeOffAmount || 0);
+        const excess = new Decimal(existing.excessCredit || 0);
+        const applied = Decimal.max(0, paid.minus(excess)).plus(credit).plus(writeOff);
+        if (paid.gt(0) || applied.gt(0) || excess.gt(0)) {
+          const previous = settlementDue(existing);
+          const next = settlementDue(values);
+          if (existing.counterpartyId !== values.counterpartyId ||
+              previous.type !== next.type ||
+              next.amount.lt(applied) ||
+              (excess.gt(0) && !previous.amount.eq(next.amount))) {
+            throw new Error("Reverse the exchange’s existing settlement before changing the party, payment direction, or settled amount.");
+          }
+        }
         await reverseExchangeStock(
           t,
           existing,
@@ -715,6 +747,8 @@ export async function saveExchange(actorId: string, actorRole: Role, input: Save
 
     return reload(entry.id, t);
   });
+  await syncSavedItemNames(lines.map((l) => l.itemName), actorId);
+  return saved;
 }
 
 function postedFineWeight(item: ExchangeItem) {
@@ -740,17 +774,21 @@ async function postExchangeCashLegs(
   const bank = new Decimal(input.bankAmount || 0);
   const credit = new Decimal(input.creditUsed || 0);
   const writeOffReq = new Decimal(input.writeOffAmount || 0);
-  if (cash.lte(0) && bank.lte(0) && credit.lte(0) && writeOffReq.lte(0)) {
+  if (cash.lte(0) && bank.lte(0) && credit.lte(0) && writeOffReq.lte(0) && !input.waiveExcess) {
     // Pending / partial later — metal posts without money legs.
     return;
   }
 
-  if (!entry.counterpartyId && (cash.gt(0) || bank.gt(0) || credit.gt(0) || input.waiveExcess)) {
+  if (!entry.counterpartyId && (cash.gt(0) || bank.gt(0) || credit.gt(0) || writeOffReq.gt(0) || input.waiveExcess)) {
     throw new Error("Select a customer/vendor when Exchange has cash, bank, or credit settlement.");
   }
 
-  const rawPaid = await sumExchangePayments(entry.id, t);
-  const priorApplied = Decimal.max(0, rawPaid.minus(entry.excessCredit || 0));
+  const waiveBook = due.type === "PAYMENT_MADE" ? "RECEIVABLE" : "PAYABLE";
+  const [rawPaid, priorWaived] = await Promise.all([
+    sumExchangePayments(entry.id, t),
+    sumDocWaivedExcess({ exchangeId: entry.id, book: waiveBook }, t),
+  ]);
+  const priorApplied = Decimal.max(0, rawPaid.minus(entry.excessCredit || 0).minus(priorWaived));
   const prevCreditUsed = new Decimal(entry.creditUsed || 0);
   const prevWriteOff = new Decimal(entry.writeOffAmount || 0);
   const alreadyPaid = priorApplied.plus(prevCreditUsed).plus(prevWriteOff);
@@ -849,13 +887,20 @@ async function postExchangeCashLegs(
   }
 
   if (settlement.excessWaived.gt(0) && entry.counterpartyId) {
+    if (lastPaymentId) {
+      await Payment.update(
+        { excessWriteOffAmount: settlement.excessWaived.toFixed(2) },
+        { where: { id: lastPaymentId }, transaction: t },
+      );
+    }
     await createPartyWriteOffInTransaction(t, {
       counterpartyId: entry.counterpartyId,
-      book: due.type === "PAYMENT_MADE" ? "RECEIVABLE" : "PAYABLE",
+      book: waiveBook,
       amount: settlement.excessWaived,
       actorId,
       date: entry.date,
       exchangeId: entry.id,
+      paymentId: lastPaymentId,
       reference: entry.voucherNumber,
       reason: `Overpayment excess waived on ${entry.voucherNumber}`,
     });
@@ -969,7 +1014,12 @@ export async function setExchangePendingInvoice(actorId: string, exchangeId: str
   });
 }
 
-export async function deleteExchangeDraft(actorId: string, _actorRole: Role, exchangeId: string) {
+async function assertExchangeLotsAreFree(t: Transaction, exchangeId: string) {
+  const source = await RefineSource.findOne({ where: { exchangeId }, transaction: t, lock: t.LOCK.UPDATE });
+  if (source) throw new Error("This exchange has lots reserved or consumed by a refine. Delete and reverse that refine first.");
+}
+
+export async function deleteExchangeDraft(actorId: string, _actorRole: Role, exchangeId: string, reason?: string) {
   await ensureExchangeSchema();
   return runTransaction(async (t) => {
     const entry = await ExchangeEntry.findByPk(exchangeId, { transaction: t, lock: t.LOCK.UPDATE });
@@ -977,7 +1027,7 @@ export async function deleteExchangeDraft(actorId: string, _actorRole: Role, exc
     if (entry.status !== "DRAFT") throw new Error("Only a draft can be deleted. Posted exchanges are cancelled.");
     entry.status = "CANCELLED";
     entry.pendingInvoice = false;
-    entry.cancelReason = "Deleted before posting";
+    entry.cancelReason = reason?.trim() || "Deleted before posting";
     entry.cancelledAt = new Date();
     await entry.save({ transaction: t });
     await writeAudit(t, {
@@ -985,7 +1035,7 @@ export async function deleteExchangeDraft(actorId: string, _actorRole: Role, exc
       entityType: "Exchange",
       entityId: entry.id,
       actorId,
-      nextState: { status: "CANCELLED" },
+      nextState: { status: "CANCELLED", reason: entry.cancelReason },
       description: `Exchange draft deleted: ${entry.voucherNumber}`,
     });
     return entry.get({ plain: true });
@@ -996,6 +1046,7 @@ export async function cancelExchange(actorId: string, actorRole: Role, exchangeI
   if (actorRole !== "ADMIN") throw new UnauthorizedError("cancel exchange");
   if (!reason?.trim()) throw new Error("Cancellation reason is required.");
   await ensureExchangeSchema();
+  await ensureRefineSchema();
   await ensurePaymentSchema();
   await ensurePartyCreditSchema();
 
@@ -1003,6 +1054,7 @@ export async function cancelExchange(actorId: string, actorRole: Role, exchangeI
     const entry = await ExchangeEntry.findByPk(exchangeId, { transaction: t, lock: t.LOCK.UPDATE });
     if (!entry) throw new Error("Exchange not found.");
     if (entry.status !== "POSTED") throw new Error("Only a posted exchange can be cancelled.");
+    await assertExchangeLotsAreFree(t, entry.id);
 
     await reverseCreditForWhereInTransaction(t, {
       where: { exchangeId: entry.id },

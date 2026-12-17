@@ -1,6 +1,67 @@
 import { Op } from "sequelize";
-import { Counterparty, ExchangeEntry, Purchase, Sale, SaleItem } from "@/backend/db";
+import { ExchangeEntry, Purchase, Sale, SaleItem } from "@/backend/db";
 import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
 import { shopDayEnd, shopDayStart } from "@/shared/utils/dates";
-export async function getRepeatCustomers(dateFrom?:string,dateTo?:string){await ensurePartyCreditSchema();const dates:any={};if(dateFrom)dates[Op.gte]=shopDayStart(dateFrom);if(dateTo)dates[Op.lte]=shopDayEnd(dateTo);const where=Object.keys(dates).length?{status:"POSTED",date:dates}:{status:"POSTED"};const [sales,purchases,exchanges]=await Promise.all([Sale.findAll({where,raw:true}),Purchase.findAll({where,raw:true}),ExchangeEntry.findAll({where,raw:true})]);const map=new Map<string,{party:string;first:Date;last:Date;sales:number;purchases:number;exchanges:number}>();for(const row of [...sales,...purchases,...exchanges] as any[]){const id=row.counterpartyId||row.partyName;if(!id)continue;const existing=map.get(id)||{party:row.buyerName||row.supplierName||row.partyName||"Party",first:new Date(row.date),last:new Date(row.date),sales:0,purchases:0,exchanges:0};const d=new Date(row.date);if(d<existing.first)existing.first=d;if(d>existing.last)existing.last=d;if("invoiceNumber" in row&&"buyerName" in row)existing.sales++;else if("invoiceNumber" in row)existing.purchases++;else existing.exchanges++;map.set(id,existing);}return [...map.values()].map(v=>({...v,total:v.sales+v.purchases+v.exchanges})).sort((a,b)=>b.total-a.total);}
-export async function getMakingHistory(){await ensurePartyCreditSchema();return SaleItem.findAll({include:[{model:Sale,as:"sale",where:{status:"POSTED"},attributes:["invoiceNumber","date","buyerName"]}],order:[["createdAt","DESC"]]});}
+
+function postedWithinDates(from?: string, to?: string) {
+  return {
+    status: "POSTED" as const,
+    ...(from || to ? {
+      date: {
+        ...(from ? { [Op.gte]: shopDayStart(from) } : {}),
+        ...(to ? { [Op.lte]: shopDayEnd(to) } : {}),
+      },
+    } : {}),
+  };
+}
+
+export async function getRepeatCustomers(dateFrom?: string, dateTo?: string) {
+  await ensurePartyCreditSchema();
+  const where = postedWithinDates(dateFrom, dateTo);
+  const [sales, purchases, exchanges] = await Promise.all([
+    Sale.findAll({ where, raw: true }),
+    Purchase.findAll({ where, raw: true }),
+    ExchangeEntry.findAll({ where, raw: true }),
+  ]);
+  const rows = [
+    ...sales.map((row) => ({ ...row, name: row.buyerName, kind: "sales" as const })),
+    ...purchases.map((row) => ({ ...row, name: row.supplierName, kind: "purchases" as const })),
+    ...exchanges.map((row) => ({ ...row, name: row.partyName, kind: "exchanges" as const })),
+  ];
+  const byParty = new Map<string, {
+    party: string;
+    first: Date;
+    last: Date;
+    sales: number;
+    purchases: number;
+    exchanges: number;
+  }>();
+  for (const row of rows) {
+    const id = row.counterpartyId || (row.kind === "exchanges" ? row.name : null);
+    if (!id) continue;
+    const date = new Date(row.date);
+    const activity = byParty.get(id) || {
+      party: row.name || "Party", first: date, last: date, sales: 0, purchases: 0, exchanges: 0,
+    };
+    if (date < activity.first) activity.first = date;
+    if (date > activity.last) activity.last = date;
+    activity[row.kind] += 1;
+    byParty.set(id, activity);
+  }
+  return [...byParty.values()]
+    .map((activity) => ({ ...activity, total: activity.sales + activity.purchases + activity.exchanges }))
+    .sort((left, right) => right.total - left.total);
+}
+
+export async function getMakingHistory(dateFrom?: string, dateTo?: string) {
+  await ensurePartyCreditSchema();
+  return SaleItem.findAll({
+    include: [{
+      model: Sale,
+      as: "sale",
+      where: postedWithinDates(dateFrom, dateTo),
+      attributes: ["invoiceNumber", "date", "buyerName"],
+    }],
+    order: [["createdAt", "DESC"]],
+  });
+}

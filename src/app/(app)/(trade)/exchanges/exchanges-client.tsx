@@ -12,10 +12,8 @@ import {
   CheckCircle,
   Clock,
   XCircle,
-  Pencil,
   Printer,
   Send,
-  Ban,
   Loader2,
 } from "lucide-react";
 import { formatCurrency, formatGrams, formatDate } from "@/shared/utils/helpers";
@@ -29,6 +27,7 @@ import {
   recordExchangePaymentAction,
   setExchangePendingInvoiceAction,
 } from "@/backend/actions/exchange-actions";
+import { DeleteRecordDialog, RecordAction } from "@/frontend/components/ui/record-dialogs";
 import { GsKpiCard, GsKpiGrid } from "@/frontend/components/ui/gs-kpi";
 import { DateFilterBar, useUrlDateRange } from "@/frontend/components/ui/date-filter-bar";
 import { inDateRange, shopCalendarDay, shopDayKey } from "@/shared/utils/dates";
@@ -37,7 +36,19 @@ import { TxnDatePicker } from "@/frontend/components/ui/txn-date-picker";
 import { defaultPurityId, type PurityRow } from "@/shared/purity/match";
 import { suggestVoucherNumberAction } from "@/backend/actions/voucher-actions";
 import { VOUCHER_PREFIX } from "@/shared/voucher/prefixes";
-import { PartyCustomerSelectRow } from "@/frontend/components/parties/party-customer-select-row";
+import { UnifiedPartySelect } from "@/frontend/components/parties/party-customer-select-row";
+import {
+  FilterField,
+  FilterRangeField,
+  TableFiltersDrawer,
+  TableFilterToggleButton,
+} from "@/frontend/components/ui/table-filters-panel";
+import {
+  collectDistinctLabels,
+  countActiveFilterValues,
+  matchesNumberRange,
+  matchesTextFilter,
+} from "@/shared/utils/table-filters";
 import { InvoicePrintDialog } from "@/frontend/components/invoices/invoice-print-dialog";
 import { mapExchangeToTaxInvoice, type TaxInvoiceBillData } from "@/shared/print/tax-invoice";
 import { calculateCashBankSettlement } from "@/shared/utils/cash-bank-settlement";
@@ -48,6 +59,8 @@ import {
 } from "@/shared/utils/party-credit-book";
 import { CashBankSettlementFields } from "@/frontend/components/trade/cash-bank-settlement-fields";
 import { BillStatusSelect } from "@/frontend/components/trade/bill-status-select";
+import { ItemNameField } from "@/frontend/components/ui/item-name-field";
+import type { ItemNameOption } from "@/shared/utils/item-name";
 import { BillBreakupPanel, GstFields } from "@/frontend/components/trade/bill-breakup-panel";
 import { resolveGstAmount } from "@/shared/utils/sale-billing";
 import {
@@ -82,7 +95,6 @@ interface MetalOption {
 }
 
 interface ItemRow {
-  itemCode: string;
   itemName: string;
   metalId: string;
   purityId: string;
@@ -239,7 +251,6 @@ function applyGstToReceipts(
 }
 
 const emptyItem = (): ItemRow => ({
-  itemCode: "",
   itemName: "",
   metalId: "",
   purityId: "",
@@ -307,6 +318,7 @@ export function ExchangesClient({
   parties,
   metals,
   bankAccounts,
+  initialItemNames,
   entries,
 }: {
   role: string;
@@ -314,8 +326,13 @@ export function ExchangesClient({
   parties: Party[];
   metals: MetalOption[];
   bankAccounts: BankAccountOption[];
+  initialItemNames: ItemNameOption[];
   entries: ExchangeRow[];
 }) {
+  const [itemNames, setItemNames] = useState<ItemNameOption[]>(initialItemNames);
+  useEffect(() => {
+    setItemNames(initialItemNames);
+  }, [initialItemNames]);
   const allParties = [...customers, ...parties];
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -377,11 +394,28 @@ export function ExchangesClient({
   } | null>(null);
   const [availableStockGrams, setAvailableStockGrams] = useState("0.0000");
   const [checkingStock, setCheckingStock] = useState(false);
-  const [cancelId, setCancelId] = useState("");
-  const [cancelReason, setCancelReason] = useState("");
+  const [deleting, setDeleting] = useState<ExchangeRow | null>(null);
+  const [viewOnly, setViewOnly] = useState(false);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ACTIVE");
   const [modeFilter, setModeFilter] = useState("ALL");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [partyFilter, setPartyFilter] = useState("ALL");
+  const [metalFilter, setMetalFilter] = useState("ALL");
+  const [purityFilter, setPurityFilter] = useState("ALL");
+  const [itemFilter, setItemFilter] = useState("ALL");
+  const [paymentModeFilter, setPaymentModeFilter] = useState("ALL");
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState("ALL");
+  const [deliveryFilter, setDeliveryFilter] = useState("ALL");
+  const [billFilter, setBillFilter] = useState("ALL");
+  const [weightMin, setWeightMin] = useState("");
+  const [weightMax, setWeightMax] = useState("");
+  const [rateMin, setRateMin] = useState("");
+  const [rateMax, setRateMax] = useState("");
+  const [makingMin, setMakingMin] = useState("");
+  const [makingMax, setMakingMax] = useState("");
+  const [totalMin, setTotalMin] = useState("");
+  const [totalMax, setTotalMax] = useState("");
 
   const metal = metals.find((row) => row.id === metalId);
   const [purities, setPurities] = useState<PurityRow[]>(() => metal?.purities || []);
@@ -419,8 +453,8 @@ export function ExchangesClient({
 
   const isAdmin = role === "ADMIN";
   /** Cancelled always locked. Posted metal/items editable for admin (stock reverse→repost). */
-  const metalLocked = status === "CANCELLED" || (status === "POSTED" && !isAdmin);
-  const paymentLocked = status === "CANCELLED";
+  const metalLocked = viewOnly || status === "CANCELLED" || (status === "POSTED" && !isAdmin);
+  const paymentLocked = viewOnly || status === "CANCELLED";
   const locked = metalLocked;
   const grossTotal = useMemo(() => sumField(items, "grossWeight"), [items]);
   const fineTotal = useMemo(() => sumField(items, "fineWeight"), [items]);
@@ -564,6 +598,7 @@ export function ExchangesClient({
   ]);
 
   function resetForm() {
+    setViewOnly(false);
     const today = shopCalendarDay(new Date());
     setEditingId("");
     setStatus("");
@@ -634,7 +669,6 @@ export function ExchangesClient({
         gstAmount: entry.gstAmount,
         items: entry.items.map((item) => ({
           itemName: item.itemName,
-          itemCode: item.itemCode,
           grossWeight: item.grossWeight,
           fineWeight: item.fineWeight,
           touch: item.touch,
@@ -645,7 +679,8 @@ export function ExchangesClient({
     );
   }
 
-  function loadEntry(entry: ExchangeRow) {
+  function loadEntry(entry: ExchangeRow, readOnly = false) {
+    setViewOnly(readOnly);
     setEditingId(entry.id);
     setStatus(entry.status);
     setVoucherNumber(entry.voucherNumber);
@@ -845,7 +880,6 @@ export function ExchangesClient({
           (rowMetalId === metalId ? resolvedPurityId : undefined) ||
           defaultPurityId(rowMetal?.purities || [], rowMetal?.code);
         return {
-          itemCode: row.itemCode,
           itemName: row.itemName,
           metalId: rowMetalId,
           purityId: rowPurityId,
@@ -962,7 +996,9 @@ export function ExchangesClient({
         creditUsed: liveSettlement.creditUsed.gt(0) ? liveSettlement.creditUsed.toFixed(2) : undefined,
         creditBook: activeExchangeCreditBook,
         writeOffAmount:
-          liveSettlement.writeOff.gt(0) ? liveSettlement.writeOff.toFixed(2) : undefined,
+          liveSettlement.appliedWriteOff.gt(0)
+            ? liveSettlement.appliedWriteOff.toFixed(2)
+            : undefined,
         waiveExcess,
         bankAccountId: bankAccountId || null,
       });
@@ -997,7 +1033,7 @@ export function ExchangesClient({
     if (
       liveSettlement.amountPaid.lte(0) &&
       liveSettlement.creditUsed.lte(0) &&
-      liveSettlement.writeOff.lte(0)
+      liveSettlement.appliedWriteOff.lte(0)
     ) {
       setError("Enter a cash, bank, credit, or write-off amount.");
       return;
@@ -1015,7 +1051,9 @@ export function ExchangesClient({
         creditUsed: liveSettlement.creditUsed.gt(0) ? liveSettlement.creditUsed.toFixed(2) : undefined,
         creditBook: activeExchangeCreditBook,
         writeOffAmount:
-          liveSettlement.writeOff.gt(0) ? liveSettlement.writeOff.toFixed(2) : undefined,
+          liveSettlement.appliedWriteOff.gt(0)
+            ? liveSettlement.appliedWriteOff.toFixed(2)
+            : undefined,
         waiveExcess,
         bankAccountId: bankAccountId || null,
       });
@@ -1036,22 +1074,149 @@ export function ExchangesClient({
 
   const { dateFrom, dateTo } = useUrlDateRange();
 
+  const partyOptions = useMemo(
+    () => collectDistinctLabels(entries, (entry) => entry.partyName),
+    [entries],
+  );
+  const purityOptions = useMemo(
+    () =>
+      collectDistinctLabels(
+        entries.filter((entry) => metalFilter === "ALL" || entry.metalId === metalFilter),
+        (entry) => entry.purityLabel,
+      ),
+    [entries, metalFilter],
+  );
+  const itemOptions = useMemo(
+    () =>
+      collectDistinctLabels(entries, (entry) =>
+        (entry.items || []).map((item) => item.itemName),
+      ),
+    [entries],
+  );
+
+  const activeAdvancedFilterCount = countActiveFilterValues([
+    { value: statusFilter, defaultValue: "ACTIVE" },
+    { value: modeFilter, defaultValue: "ALL" },
+    { value: partyFilter, defaultValue: "ALL" },
+    { value: metalFilter, defaultValue: "ALL" },
+    { value: purityFilter, defaultValue: "ALL" },
+    { value: itemFilter, defaultValue: "ALL" },
+    { value: paymentModeFilter, defaultValue: "ALL" },
+    { value: paymentStatusFilter, defaultValue: "ALL" },
+    { value: deliveryFilter, defaultValue: "ALL" },
+    { value: billFilter, defaultValue: "ALL" },
+    { value: weightMin, defaultValue: "" },
+    { value: weightMax, defaultValue: "" },
+    { value: rateMin, defaultValue: "" },
+    { value: rateMax, defaultValue: "" },
+    { value: makingMin, defaultValue: "" },
+    { value: makingMax, defaultValue: "" },
+    { value: totalMin, defaultValue: "" },
+    { value: totalMax, defaultValue: "" },
+  ]);
+
+  const resetAllFilters = () => {
+    setSearch("");
+    setStatusFilter("ACTIVE");
+    setModeFilter("ALL");
+    setPartyFilter("ALL");
+    setMetalFilter("ALL");
+    setPurityFilter("ALL");
+    setItemFilter("ALL");
+    setPaymentModeFilter("ALL");
+    setPaymentStatusFilter("ALL");
+    setDeliveryFilter("ALL");
+    setBillFilter("ALL");
+    setWeightMin("");
+    setWeightMax("");
+    setRateMin("");
+    setRateMax("");
+    setMakingMin("");
+    setMakingMax("");
+    setTotalMin("");
+    setTotalMax("");
+  };
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return entries.filter((entry) => {
       if (statusFilter === "ACTIVE" && entry.status === "CANCELLED") return false;
       if (statusFilter !== "ALL" && statusFilter !== "ACTIVE" && entry.status !== statusFilter) return false;
       if (modeFilter !== "ALL" && entry.mode !== modeFilter) return false;
+      if (partyFilter !== "ALL" && entry.partyName !== partyFilter) return false;
+      if (metalFilter !== "ALL" && entry.metalId !== metalFilter) return false;
+      if (purityFilter !== "ALL" && entry.purityLabel !== purityFilter) return false;
+      const itemNamesList = (entry.items || []).map((item) => item.itemName || "").filter(Boolean);
+      if (itemFilter !== "ALL" && !itemNamesList.includes(itemFilter)) return false;
+      const entryPayMode = entry.paymentMode || "CASH";
+      if (paymentModeFilter !== "ALL" && entryPayMode !== paymentModeFilter) return false;
+
+      const rate = exchangeRateDisplay(entry);
+      const total = exchangeTotalDisplay(entry);
+      const making = exchangeMakingDisplay(entry);
+      const payStatus =
+        entry.paymentStatus ||
+        paymentStatusFromAmounts(total || "0", entry.amountPaid || "0");
+      if (paymentStatusFilter !== "ALL") {
+        if (entry.status === "CANCELLED" || !(Number(total || 0) > 0)) return false;
+        if (payStatus !== paymentStatusFilter) return false;
+      }
+      if (deliveryFilter !== "ALL") {
+        if (entry.status === "CANCELLED") return false;
+        const isDelivered = entry.status === "POSTED";
+        if (deliveryFilter === "DELIVERED" && !isDelivered) return false;
+        if (deliveryFilter === "PENDING" && isDelivered) return false;
+      }
+      if (billFilter !== "ALL") {
+        if (entry.status === "CANCELLED") return false;
+        if (billFilter === "PENDING" && !entry.pendingInvoice) return false;
+        if (billFilter === "RECEIVED" && entry.pendingInvoice) return false;
+      }
+      const wt = entry.fineWeight || entry.grossWeight;
+      if (!matchesNumberRange(wt, weightMin, weightMax)) return false;
+      if (!matchesNumberRange(rate || 0, rateMin, rateMax)) return false;
+      if (!matchesNumberRange(making || 0, makingMin, makingMax)) return false;
+      if (!matchesNumberRange(total || 0, totalMin, totalMax)) return false;
       if (!inDateRange(entry.date, dateFrom, dateTo)) return false;
       if (!q) return true;
-      return (
-        entry.voucherNumber.toLowerCase().includes(q) ||
-        entry.partyName.toLowerCase().includes(q) ||
-        entry.metalName.toLowerCase().includes(q) ||
-        entry.mode.toLowerCase().includes(q)
+      return matchesTextFilter(
+        [
+          entry.voucherNumber,
+          entry.partyName,
+          entry.metalName,
+          entry.purityLabel,
+          entry.mode,
+          ...itemNamesList,
+        ]
+          .filter(Boolean)
+          .join(" "),
+        q,
       );
     });
-  }, [entries, search, statusFilter, modeFilter, dateFrom, dateTo]);
+  }, [
+    entries,
+    search,
+    statusFilter,
+    modeFilter,
+    partyFilter,
+    metalFilter,
+    purityFilter,
+    itemFilter,
+    paymentModeFilter,
+    paymentStatusFilter,
+    deliveryFilter,
+    billFilter,
+    weightMin,
+    weightMax,
+    rateMin,
+    rateMax,
+    makingMin,
+    makingMax,
+    totalMin,
+    totalMax,
+    dateFrom,
+    dateTo,
+  ]);
 
   const summary = useMemo(() => {
     const active = entries.filter((entry) => entry.status !== "CANCELLED");
@@ -1065,7 +1230,26 @@ export function ExchangesClient({
     return { active: active.length, drafts, posted, gross, fine };
   }, [entries]);
 
+  const deleteDialog = deleting && (
+    <DeleteRecordDialog
+      record={deleting.voucherNumber}
+      posted={deleting.status === "POSTED"}
+      onClose={() => setDeleting(null)}
+      onDelete={async (reason) => {
+        const result = deleting.status === "DRAFT"
+          ? await deleteExchangeDraftAction(deleting.id, reason)
+          : await cancelExchangeAction({ id: deleting.id, reason });
+        if (result.success) {
+          setError("");
+          setOpen(false);
+          router.refresh();
+        }
+        return result;
+      }}
+    />
+  );
   if (open) {
+    const viewedRecord = viewOnly ? entries.find((entry) => entry.id === editingId) : undefined;
     const sellDue = (safeDecimal(sellReceipt) || new Decimal(0)).gt(0);
     const purchaseDue = (safeDecimal(purchaseReceipt) || new Decimal(0)).gt(0);
     const showPurchase =
@@ -1087,6 +1271,7 @@ export function ExchangesClient({
           className="flex min-h-0 flex-1 flex-col"
           onSubmit={(event) => {
             event.preventDefault();
+            if (viewOnly) return;
             if (status === "POSTED" && isAdmin && !metalLocked) save(false);
             else if (status === "POSTED") savePostedPayment();
             else if (!metalLocked) save(false);
@@ -1107,7 +1292,7 @@ export function ExchangesClient({
             </button>
             <div className="min-w-0">
               <h2 className="text-sm font-bold text-[var(--text-primary)]">
-                {editingId ? "Open Exchange" : "New Exchange"}
+                {editingId ? viewOnly ? "View Exchange" : "Edit Exchange" : "New Exchange"}
                 {status ? (
                   <span
                     className={`ml-2 rounded-full px-2 py-0.5 text-[10px] font-bold ${
@@ -1151,6 +1336,13 @@ export function ExchangesClient({
               </label>
             </div>
           </header>
+          {viewedRecord && (
+            <div className="space-y-1 border-b border-[var(--gs-border)] px-4 py-2 text-xs">
+              <p className="font-semibold">{viewedRecord.partyName}{viewedRecord.contactNumber ? ` · ${viewedRecord.contactNumber}` : ""}</p>
+              <p>{[viewedRecord.metalName, viewedRecord.purityLabel, viewedRecord.paymentMode.replaceAll("_", " ")].filter(Boolean).join(" · ")}</p>
+              {viewedRecord.cancelReason && <p className="text-red-600">{viewedRecord.cancelReason}</p>}
+            </div>
+          )}
 
           <div className="grid flex-shrink-0 grid-cols-2 gap-2 border-b border-[var(--gs-border)] bg-white/70 px-4 py-2.5 sm:grid-cols-5">
             <Balance
@@ -1218,7 +1410,7 @@ export function ExchangesClient({
                     </span>
                     <select
                       disabled={locked}
-                      value={purityId}
+                      value={selectedPurity?.isActive !== false ? purityId : ""}
                       onChange={(event) => {
                         const nextPurityId = event.target.value;
                         setPurityId(nextPurityId);
@@ -1235,12 +1427,16 @@ export function ExchangesClient({
                       }}
                       className={`${fieldSm} min-w-[9rem]`}
                     >
-                      {purities.map((row) => (
+                      <option value="" disabled>Select purity</option>
+                      {purities.filter((row) => row.isActive !== false).map((row) => (
                         <option key={row.id} value={row.id}>
                           {row.label}
                         </option>
                       ))}
                     </select>
+                    {selectedPurity?.isActive === false && (
+                      <span className="text-[10px] text-[var(--text-muted)]">Saved purity {selectedPurity.label} is disabled.</span>
+                    )}
                   </label>
                 </div>
                 <div className="flex items-center justify-between rounded-lg border border-[var(--gs-border)] bg-white/80 px-2.5 py-1.5">
@@ -1258,12 +1454,14 @@ export function ExchangesClient({
                     )}
                   </div>
                 </div>
-                <PartyCustomerSelectRow
+                <UnifiedPartySelect
                   customers={customers}
                   parties={parties}
                   value={counterpartyId}
                   disabled={locked}
                   returnTo="/exchanges"
+                  label="Customer / Party"
+                  placeholder="Search customer or party by name, mobile, alias..."
                   fieldClassName={fieldSm}
                   labelClassName={labelClass}
                   labelStyle={labelStyle}
@@ -1305,7 +1503,7 @@ export function ExchangesClient({
                     );
                     return (
                       <div
-                        key={`${row.itemCode}-${index}`}
+                        key={`${row.itemName}-${index}`}
                         className="space-y-1.5 rounded-xl border border-[var(--gs-border)] bg-white/80 p-2.5 text-[11px]"
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -1371,16 +1569,18 @@ export function ExchangesClient({
                       </p>
 
                       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                        <label className="min-w-0">
+                        <div className="min-w-0">
                           <span className={labelClass} style={labelStyle}>
                             Item name
                           </span>
-                          <input
+                          <ItemNameField
+                            options={itemNames}
                             value={draft.itemName}
-                            onChange={(event) => updateDraftField("itemName", event.target.value)}
+                            onChange={(nextName) => updateDraftField("itemName", nextName)}
+                            onOptionsChange={setItemNames}
                             className={fieldSm}
                           />
-                        </label>
+                        </div>
                         <label className="min-w-0">
                           <span className={labelClass} style={labelStyle}>
                             Metal type
@@ -1774,7 +1974,7 @@ export function ExchangesClient({
                       else setPendingInvoice(next);
                     }}
                     completedLabel={exchangeBillLabel(mode)}
-                    disabled={pending || status === "CANCELLED"}
+                    disabled={pending || paymentLocked}
                     className={fieldSm}
                   />
                 </label>
@@ -1808,7 +2008,7 @@ export function ExchangesClient({
               className="w-full rounded-xl border py-2.5 text-sm font-bold sm:w-auto sm:px-4"
               style={{ borderColor: "#c9a96e", color: "#6b3a2a" }}
             >
-              Cancel
+              {viewOnly ? "Close" : "Cancel"}
             </button>
             {!metalLocked && status !== "POSTED" && (
               <>
@@ -1848,33 +2048,11 @@ export function ExchangesClient({
                 Save payment
               </button>
             )}
-            {status === "DRAFT" && editingId && (
-              <button
-                type="button"
-                className="w-full rounded-xl border border-red-300 px-4 py-2.5 text-sm font-bold text-red-600 sm:w-auto"
-                onClick={() =>
-                  startTransition(async () => {
-                    const result = await deleteExchangeDraftAction(editingId);
-                    if (!result.success) setError(result.error || "Delete failed");
-                    else {
-                      setOpen(false);
-                      router.refresh();
-                    }
-                  })
-                }
-              >
-                Delete
-              </button>
-            )}
-            {status === "POSTED" && role === "ADMIN" && (
-              <button
-                type="button"
-                className="w-full rounded-xl border border-red-300 px-4 py-2.5 text-sm font-bold text-red-600 sm:w-auto"
-                onClick={() => {
-                  setCancelId(editingId);
-                  setCancelReason("");
-                }}
-              >
+            {!viewOnly && editingId && (status === "DRAFT" || (status === "POSTED" && isAdmin)) && (
+              <button type="button" className="rounded-xl border border-red-300 px-4 py-2.5 text-sm font-bold text-red-600" onClick={() => {
+                const entry = entries.find((row) => row.id === editingId);
+                if (entry) setDeleting(entry);
+              }}>
                 Delete
               </button>
             )}
@@ -1882,48 +2060,7 @@ export function ExchangesClient({
           </footer>
         </form>
 
-        {cancelId && (
-          <div className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
-            <div className="w-full max-w-md space-y-3 rounded-2xl border border-[var(--gs-border)] bg-[#fefdfb] p-5 shadow-2xl">
-              <p className="text-sm font-bold text-[var(--brown)]">Cancel posted exchange</p>
-              <textarea
-                value={cancelReason}
-                onChange={(event) => setCancelReason(event.target.value)}
-                className="input-gold min-h-24 text-sm"
-              />
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  className="rounded-xl border px-3 py-2 text-xs font-bold"
-                  style={{ borderColor: "#c9a96e", color: "#6b3a2a" }}
-                  onClick={() => setCancelId("")}
-                >
-                  Close
-                </button>
-                <button
-                  type="button"
-                  className="rounded-xl border border-red-300 px-3 py-2 text-xs font-bold text-red-600"
-                  onClick={() =>
-                    startTransition(async () => {
-                      const result = await cancelExchangeAction({
-                        id: cancelId,
-                        reason: cancelReason,
-                      });
-                      if (!result.success) setError(result.error || "Cancel failed");
-                      else {
-                        setCancelId("");
-                        setOpen(false);
-                        router.refresh();
-                      }
-                    })
-                  }
-                >
-                  Confirm cancellation
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+        {deleteDialog}
       </div>
     );
   }
@@ -2028,7 +2165,153 @@ export function ExchangesClient({
           <option value="PURCHASE">Purchase</option>
           <option value="SELL">Sell</option>
         </select>
+        <TableFilterToggleButton
+          open={filtersOpen}
+          activeCount={activeAdvancedFilterCount}
+          onToggle={() => setFiltersOpen((v) => !v)}
+          onReset={resetAllFilters}
+        />
       </div>
+
+      <TableFiltersDrawer
+        open={filtersOpen}
+        activeCount={activeAdvancedFilterCount}
+        onReset={resetAllFilters}
+      >
+        <FilterField label="Customer / Party">
+          <select
+            value={partyFilter}
+            onChange={(e) => setPartyFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All parties</option>
+            {partyOptions.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </FilterField>
+        <FilterField label="Metal">
+          <select
+            value={metalFilter}
+            onChange={(e) => {
+              setMetalFilter(e.target.value);
+              setPurityFilter("ALL");
+            }}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All metals</option>
+            {metals.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+        </FilterField>
+        <FilterField label="Purity">
+          <select
+            value={purityFilter}
+            onChange={(e) => setPurityFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All purities</option>
+            {purityOptions.map((label) => (
+              <option key={label} value={label}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </FilterField>
+        <FilterField label="Item Name">
+          <select
+            value={itemFilter}
+            onChange={(e) => setItemFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All items</option>
+            {itemOptions.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </FilterField>
+        <FilterField label="Payment mode">
+          <select
+            value={paymentModeFilter}
+            onChange={(e) => setPaymentModeFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All modes</option>
+            <option value="CASH">Cash</option>
+            <option value="BANK_TRANSFER">Bank Transfer</option>
+            <option value="OTHER">Other</option>
+          </select>
+        </FilterField>
+        <FilterField label="Payment status">
+          <select
+            value={paymentStatusFilter}
+            onChange={(e) => setPaymentStatusFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All payments</option>
+            <option value="PAID">Paid</option>
+            <option value="PARTIAL">Partial</option>
+            <option value="PENDING">Pending</option>
+          </select>
+        </FilterField>
+        <FilterField label="Delivery">
+          <select
+            value={deliveryFilter}
+            onChange={(e) => setDeliveryFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All delivery</option>
+            <option value="DELIVERED">Delivered</option>
+            <option value="PENDING">Pending</option>
+          </select>
+        </FilterField>
+        <FilterField label="Bill">
+          <select
+            value={billFilter}
+            onChange={(e) => setBillFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All bills</option>
+            <option value="RECEIVED">Issued / Received</option>
+            <option value="PENDING">Pending</option>
+          </select>
+        </FilterField>
+        <FilterRangeField
+          label="Weight (g)"
+          minValue={weightMin}
+          maxValue={weightMax}
+          onMinChange={setWeightMin}
+          onMaxChange={setWeightMax}
+        />
+        <FilterRangeField
+          label="Rate / g (₹)"
+          minValue={rateMin}
+          maxValue={rateMax}
+          onMinChange={setRateMin}
+          onMaxChange={setRateMax}
+        />
+        <FilterRangeField
+          label="Making (₹)"
+          minValue={makingMin}
+          maxValue={makingMax}
+          onMinChange={setMakingMin}
+          onMaxChange={setMakingMax}
+        />
+        <FilterRangeField
+          label="Total (₹)"
+          minValue={totalMin}
+          maxValue={totalMax}
+          onMinChange={setTotalMin}
+          onMaxChange={setTotalMax}
+        />
+      </TableFiltersDrawer>
 
       <div className="overflow-hidden rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)]">
         <div className="flex items-center justify-between border-b border-[var(--gs-border)] px-4 py-3">
@@ -2225,14 +2508,10 @@ export function ExchangesClient({
                               <Printer className="h-3.5 w-3.5" />
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => loadEntry(entry)}
-                            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--brown)] hover:bg-[var(--cream-dark)]"
-                            title="Open exchange"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
+                          {entry.status !== "CANCELLED" && (
+                            <RecordAction action="edit" label={(entry.status === "POSTED" && !isAdmin ? "Record payment for " : "Edit exchange ") + entry.voucherNumber} onClick={() => loadEntry(entry)} />
+                          )}
+                          <RecordAction action="view" label={"View exchange " + entry.voucherNumber} onClick={() => loadEntry(entry, true)} />
                           {entry.status === "DRAFT" && (
                             <button
                               type="button"
@@ -2255,39 +2534,8 @@ export function ExchangesClient({
                               Post
                             </button>
                           )}
-                          {entry.status === "DRAFT" && (
-                            <button
-                              type="button"
-                              disabled={pending}
-                              onClick={() =>
-                                startTransition(async () => {
-                                  const result = await deleteExchangeDraftAction(entry.id);
-                                  if (!result.success) {
-                                    setError(result.error || "Delete failed");
-                                  } else {
-                                    setError("");
-                                  }
-                                  router.refresh();
-                                })
-                              }
-                              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-red-500/30 bg-red-500/10 text-red-500 hover:bg-red-500/20"
-                              title="Delete draft"
-                            >
-                              <Ban className="h-3 w-3" />
-                            </button>
-                          )}
-                          {entry.status === "POSTED" && role === "ADMIN" && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setCancelId(entry.id);
-                                setCancelReason("");
-                              }}
-                              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-red-500/30 bg-red-500/10 text-red-500 hover:bg-red-500/20"
-                              title="Cancel exchange"
-                            >
-                              <Ban className="h-3 w-3" />
-                            </button>
+                          {(entry.status === "DRAFT" || (entry.status === "POSTED" && isAdmin)) && (
+                            <RecordAction action="delete" label={"Delete exchange " + entry.voucherNumber} onClick={() => setDeleting(entry)} disabled={pending} />
                           )}
                         </div>
                       </td>
@@ -2300,48 +2548,7 @@ export function ExchangesClient({
         </div>
       </div>
 
-      {cancelId && (
-        <div className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="w-full max-w-md space-y-3 rounded-2xl border border-[var(--gs-border)] bg-[#fefdfb] p-5 shadow-2xl">
-            <p className="text-sm font-bold text-[var(--brown)]">Cancel posted exchange</p>
-            <textarea
-              value={cancelReason}
-              onChange={(event) => setCancelReason(event.target.value)}
-              className="input-gold min-h-24 text-sm"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                className="rounded-xl border px-3 py-2 text-xs font-bold"
-                style={{ borderColor: "#c9a96e", color: "#6b3a2a" }}
-                onClick={() => setCancelId("")}
-              >
-                Close
-              </button>
-              <button
-                type="button"
-                className="rounded-xl border border-red-300 px-3 py-2 text-xs font-bold text-red-600"
-                onClick={() =>
-                  startTransition(async () => {
-                    const result = await cancelExchangeAction({
-                      id: cancelId,
-                      reason: cancelReason,
-                    });
-                    if (!result.success) setError(result.error || "Cancel failed");
-                    else {
-                      setCancelId("");
-                      setOpen(false);
-                      router.refresh();
-                    }
-                  })
-                }
-              >
-                Confirm cancellation
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {deleteDialog}
 
       {printInvoice && (
         <InvoicePrintDialog

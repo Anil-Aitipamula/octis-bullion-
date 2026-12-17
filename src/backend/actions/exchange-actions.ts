@@ -108,10 +108,10 @@ export async function setExchangePendingInvoiceAction(formData: unknown) {
   }
 }
 
-export async function deleteExchangeDraftAction(exchangeId: string) {
+export async function deleteExchangeDraftAction(exchangeId: string, reason?: string) {
   try {
     const user = await requireUser();
-    await deleteExchangeDraft(user.id, user.role, exchangeId);
+    await deleteExchangeDraft(user.id, user.role, exchangeId, reason);
     refresh();
     return { success: true };
   } catch (err: unknown) {

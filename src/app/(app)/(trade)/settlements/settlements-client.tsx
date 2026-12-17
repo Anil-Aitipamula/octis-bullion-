@@ -103,7 +103,7 @@ export function SettlementsClient({
   userRole,
 }: Props) {
   const router = useRouter();
-  const [settlements, setSettlements] = useState<SettlementItem[]>(initialSettlements);
+  const settlements = initialSettlements;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

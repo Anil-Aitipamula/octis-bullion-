@@ -193,15 +193,20 @@ export interface DetailedStockPosition extends StockPosition {
   hasOpeningStock: boolean;
 }
 
+interface StockDateWindow {
+  start?: Date;
+  end?: Date;
+}
+
 /**
  * Get all stock positions across all active (Metal × Purity) pairs.
  * Built from one movement scan so Vercel does not open one query per purity.
  */
-export async function getAllStockPositions(): Promise<StockPosition[]> {
+export async function getAllStockPositions(window?: StockDateWindow): Promise<StockPosition[]> {
   await ensureExchangeSchema();
   await ensureRefineSchema();
   const [moved, purities, metals] = await Promise.all([
-    getStockBalancesInOneRead(),
+    getStockBalancesInOneRead(window),
     Purity.findAll({
       where: { isActive: true },
       attributes: ["id", "metalId", "label", "fineness"],
@@ -257,12 +262,13 @@ export async function getAllStockPositions(): Promise<StockPosition[]> {
  * Same bucket balance as Stock Master, read in one movement scan.
  * Used by the dashboard so it does not open one connection per purity.
  */
-export async function getStockBalancesInOneRead(): Promise<StockPosition[]> {
+export async function getStockBalancesInOneRead(window?: StockDateWindow): Promise<StockPosition[]> {
   await ensureExchangeSchema();
   await ensureRefineSchema();
   const [movementRows, metalRows, purityRows] = await Promise.all([
     StockMovement.findAll({
-      attributes: ["metalId", "purityId", "movementType", "weightGrams"],
+      attributes: ["metalId", "purityId", "movementType", "weightGrams", "createdAt"],
+      where: window?.end ? { createdAt: { [Op.lte]: window.end } } : undefined,
       raw: true,
     }),
     Metal.findAll({ attributes: ["id", "code", "name"], raw: true }),
@@ -285,7 +291,7 @@ export async function getStockBalancesInOneRead(): Promise<StockPosition[]> {
     refineOut: Decimal;
   }>();
 
-  for (const movement of movementRows as unknown as { metalId: string; purityId: string; movementType: string; weightGrams: string }[]) {
+  for (const movement of movementRows) {
     const key = `${movement.metalId}_${movement.purityId}`;
     let bucket = buckets.get(key);
     if (!bucket) {
@@ -305,6 +311,10 @@ export async function getStockBalancesInOneRead(): Promise<StockPosition[]> {
       buckets.set(key, bucket);
     }
     const weight = new Decimal(movement.weightGrams || 0);
+    if (window?.start && new Date(movement.createdAt) < window.start) {
+      bucket.opening = bucket.opening.plus(weight);
+      continue;
+    }
     switch (movement.movementType) {
       case "OPENING":
         bucket.opening = bucket.opening.plus(weight);
@@ -384,10 +394,22 @@ export async function getStockBalancesInOneRead(): Promise<StockPosition[]> {
  * Get detailed stock positions with financial valuation for the /stock page.
  * Uses a few grouped queries (not one connection per purity) so Vercel/Supabase stays healthy.
  */
-export async function getDetailedStockPositions(): Promise<DetailedStockPosition[]> {
+export async function getDetailedStockPositions(window?: StockDateWindow): Promise<DetailedStockPosition[]> {
   await ensureSaleItemSchema();
+  const purchaseDates = {
+    ...(window?.start ? { [Op.gte]: window.start } : {}),
+    ...(window?.end ? { [Op.lte]: window.end } : {}),
+  };
+  const saleDates = [
+    window?.start ? "AND s.date >= :start" : "",
+    window?.end ? "AND s.date <= :end" : "",
+  ].join(" ");
+  const replacements = {
+    ...(window?.start ? { start: window.start } : {}),
+    ...(window?.end ? { end: window.end } : {}),
+  };
   const [basePositions, purchaseAgg, saleAgg, openings] = await Promise.all([
-    getAllStockPositions(),
+    getAllStockPositions(window),
     Purchase.findAll({
       attributes: [
         "metalId",
@@ -395,7 +417,7 @@ export async function getDetailedStockPositions(): Promise<DetailedStockPosition
         [fn("SUM", col("totalAmount")), "totalAmount"],
         [fn("SUM", col("weightGrams")), "weightGrams"],
       ],
-      where: { status: "POSTED" },
+      where: { status: "POSTED", ...(window?.start || window?.end ? { date: purchaseDates } : {}) },
       group: ["metalId", "purityId"],
       raw: true,
     }),
@@ -408,16 +430,16 @@ export async function getDetailedStockPositions(): Promise<DetailedStockPosition
                   SUM(si."weightGrams") AS "weightGrams"
            FROM sale_item si
            INNER JOIN sale s ON s.id = si."saleId"
-           WHERE s.status = 'POSTED'
+           WHERE s.status = 'POSTED' ${saleDates}
            GROUP BY si."metalId", si."purityId"`
         : `SELECT si.metalId AS metalId, si.purityId AS purityId,
                   SUM(si.totalAmount) AS totalAmount,
                   SUM(si.weightGrams) AS weightGrams
            FROM sale_item si
            INNER JOIN sale s ON s.id = si.saleId
-           WHERE s.status = 'POSTED'
+           WHERE s.status = 'POSTED' ${saleDates}
            GROUP BY si.metalId, si.purityId`,
-      { type: QueryTypes.SELECT },
+      { type: QueryTypes.SELECT, replacements },
     ),
     OpeningStock.findAll({
       attributes: ["metalId", "purityId"],
@@ -516,7 +538,7 @@ export async function listStockMovements(filters?: {
   movementType?: MovementType;
   startDate?: Date;
   endDate?: Date;
-  limit?: number;
+  limit?: number | null;
   skip?: number;
 }) {
   await ensureExchangeSchema();
@@ -542,7 +564,7 @@ export async function listStockMovements(filters?: {
       { model: OpeningStock, as: "openingStock", attributes: ["id", "effectiveDate"] },
     ],
     order: [["createdAt", "DESC"]],
-    limit: filters?.limit ?? 100,
+    limit: filters?.limit === null ? undefined : filters?.limit ?? 100,
     offset: filters?.skip ?? 0,
   });
 

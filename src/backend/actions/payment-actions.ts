@@ -39,6 +39,7 @@ export async function createPaymentAction(formData: unknown) {
       referenceNumber: parsed.referenceNumber,
       linkedPurchaseId: parsed.linkedPurchaseId,
       linkedSaleId: parsed.linkedSaleId,
+      writeOffAmount: parsed.writeOffAmount,
       cashDenominations: parsed.cashDenominations,
       notes: parsed.notes,
       voucherKind: parsed.voucherKind,
@@ -47,13 +48,13 @@ export async function createPaymentAction(formData: unknown) {
       createdById: user.id,
     });
 
-    revalidatePath("/payments");
-    revalidatePath("/counterparties");
-    revalidatePath("/customers");
-    revalidatePath("/parties");
-    revalidatePath("/reports/cash-ledger");
-    revalidatePath("/reports/bank-ledger");
-    revalidatePath("/dashboard");
+    for (const path of [
+      "/payments", "/sales", "/purchases", "/counterparties", "/customers", "/parties",
+      "/outstanding", "/reports/cash-ledger", "/reports/bank-ledger", "/dashboard",
+      "/daybook", "/cash-closing",
+    ]) {
+      revalidatePath(path);
+    }
     return { success: true, data: serializeForClient(payment) };
   } catch (err: unknown) {
     return { success: false, error: sanitizeErrorMessage(err, "Failed to record payment") };
@@ -74,9 +75,11 @@ export async function cancelPaymentAction(formData: unknown) {
 
     const payment = await cancelPayment(parsed.paymentId, user.id, parsed.reason);
 
-    revalidatePath("/payments");
-    revalidatePath("/counterparties");
-    revalidatePath("/dashboard");
+    for (const path of [
+      "/payments", "/purchases", "/sales", "/exchanges", "/counterparties", "/customers",
+      "/parties", "/outstanding", "/dashboard", "/daybook", "/cash-closing",
+      "/reports/cash-ledger", "/reports/bank-ledger", "/reports/pending-invoices",
+    ]) revalidatePath(path);
     return { success: true, data: serializeForClient(payment) };
   } catch (err: unknown) {
     return { success: false, error: sanitizeErrorMessage(err, "Failed to cancel payment") };
@@ -88,13 +91,27 @@ export async function editPaymentAction(formData: unknown) {
     const user = await requireAdmin();
     const { paymentId, expectedUpdatedAt, reason, voucher } = EditPaymentSchema.parse(formData);
     const result = await editPayment(user.id, user.role, paymentId, expectedUpdatedAt, reason, voucher);
+    const { BankAccount, Counterparty, Payment, Purchase, Sale, User } = await import("@/backend/db");
+    const refreshed = await Payment.findByPk(paymentId, {
+      include: [
+        { model: Counterparty, as: "counterparty", attributes: ["id", "name", "phone", "type"] },
+        { model: Purchase, as: "purchase", attributes: ["id", "invoiceNumber", "totalAmount", "weightGrams"] },
+        { model: Sale, as: "sale", attributes: ["id", "invoiceNumber", "totalAmount", "weightGrams"] },
+        { model: User, as: "createdBy", attributes: ["id", "name", "email"] },
+        { model: BankAccount, as: "bankAccount", attributes: ["id", "accountName", "bankName", "accountReference"] },
+      ],
+    });
     for (const path of [
       "/payments", "/sales", "/purchases", "/counterparties", "/customers", "/parties",
       "/outstanding", "/dashboard", "/cash-closing", "/daybook", "/reports/cash-ledger", "/reports/bank-ledger",
     ]) {
       revalidatePath(path);
     }
-    return { success: true as const, ...result };
+    return {
+      success: true as const,
+      ...result,
+      data: refreshed ? serializeForClient(refreshed) : null,
+    };
   } catch (err: unknown) {
     return { success: false as const, error: sanitizeErrorMessage(err, "Failed to edit payment") };
   }

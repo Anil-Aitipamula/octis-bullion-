@@ -8,6 +8,8 @@ export interface SaleAttributes {
   counterpartyId?: string | null;
   buyerName: string;
   buyerContact?: string | null;
+  bookedForCounterpartyId?: string | null;
+  bookedForName?: string | null;
   metalId: string;
   purityId: string;
   weightGrams: number | string;
@@ -39,6 +41,7 @@ export interface SaleAttributes {
   metal?: import("./Metal").MetalAttributes;
   purity?: import("./Purity").PurityAttributes;
   counterparty?: import("./Counterparty").CounterpartyAttributes | null;
+  bookedForCounterparty?: import("./Counterparty").CounterpartyAttributes | null;
   createdBy?: import("./User").UserAttributes;
   fixedBy?: import("./User").UserAttributes | null;
   items?: import("./SaleItem").SaleItemAttributes[];
@@ -49,6 +52,8 @@ export type SaleCreationAttributes = Optional<
   | "id"
   | "counterpartyId"
   | "buyerContact"
+  | "bookedForCounterpartyId"
+  | "bookedForName"
   | "paymentMode"
   | "pendingInvoice"
   | "paymentDone"
@@ -78,6 +83,8 @@ export class Sale extends Model<SaleAttributes, SaleCreationAttributes> implemen
   declare counterpartyId: string | null;
   declare buyerName: string;
   declare buyerContact: string | null;
+  declare bookedForCounterpartyId: string | null;
+  declare bookedForName: string | null;
   declare metalId: string;
   declare purityId: string;
   declare weightGrams: number | string;
@@ -132,6 +139,14 @@ Sale.init(
     },
     buyerContact: {
       type: DataTypes.STRING(100),
+      allowNull: true,
+    },
+    bookedForCounterpartyId: {
+      type: DataTypes.STRING(191),
+      allowNull: true,
+    },
+    bookedForName: {
+      type: DataTypes.STRING(191),
       allowNull: true,
     },
     metalId: {
@@ -248,6 +263,7 @@ Sale.init(
       { fields: ["pendingInvoice"] },
       { fields: ["rateStatus"] },
       { fields: ["counterpartyId"] },
+      { fields: ["bookedForCounterpartyId"] },
     ],
   }
 );

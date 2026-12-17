@@ -11,8 +11,8 @@ import {
   Clock,
   XCircle,
   Pencil,
+  Eye,
   Send,
-  Ban,
   Trash2,
   Loader2,
   DollarSign,
@@ -23,14 +23,29 @@ import {
   Printer,
 } from "lucide-react";
 import { GsKpiCard, GsKpiGrid } from "@/frontend/components/ui/gs-kpi";
-import { PartyCustomerSelectRow } from "@/frontend/components/parties/party-customer-select-row";
+import {
+  PartyCustomerSelectRow,
+  UnifiedPartySelect,
+} from "@/frontend/components/parties/party-customer-select-row";
+import {
+  FilterField,
+  FilterRangeField,
+  TableFiltersDrawer,
+  TableFilterToggleButton,
+} from "@/frontend/components/ui/table-filters-panel";
+import {
+  collectDistinctLabels,
+  countActiveFilterValues,
+  matchesNumberRange,
+  matchesTextFilter,
+} from "@/shared/utils/table-filters";
 import {
   partyCreditLabels,
   resolvePartyCreditBook,
   type PartySelectionSide,
 } from "@/shared/utils/party-credit-book";
 import { DateFilterBar, useUrlDateRange } from "@/frontend/components/ui/date-filter-bar";
-import { inDateRange } from "@/shared/utils/dates";
+import { inDateRange, shopDayKey } from "@/shared/utils/dates";
 import {
   createPurchaseDraftAction,
   postPurchaseAction,
@@ -43,6 +58,8 @@ import {
 } from "@/backend/actions/purchase-actions";
 import { getPartyDualBalanceAction } from "@/backend/actions/settlement-actions";
 import { BillStatusSelect } from "@/frontend/components/trade/bill-status-select";
+import { ItemNameField } from "@/frontend/components/ui/item-name-field";
+import type { ItemNameOption } from "@/shared/utils/item-name";
 import { DRAFT_DELETION_PREFIX } from "@/shared/utils/draft-deletion";
 import { getPaymentsListAction } from "@/backend/actions/payment-actions";
 import { outstandingMeaning } from "@/shared/domain/outstanding-sign";
@@ -98,6 +115,8 @@ interface PurchaseRow {
   supplierName: string;
   supplierContact?: string | null;
   counterpartyId?: string | null;
+  bookedForCounterpartyId?: string | null;
+  bookedForName?: string | null;
   metalId: string;
   purityId: string;
   itemCode?: string | null;
@@ -133,6 +152,7 @@ interface PurchaseRow {
   metal: { id: string; name: string; code: string };
   purity: { id: string; label: string; fineness: string };
   counterparty?: { id: string; name: string; phone?: string | null } | null;
+  bookedForCounterparty?: { id: string; name: string; phone?: string | null } | null;
   createdBy: { id: string; name: string; email: string };
   fixedBy?: { id: string; name: string; email: string } | null;
 }
@@ -149,6 +169,7 @@ interface PurchasesClientProps {
   customers: Array<{ id: string; name: string; phone?: string | null; serialNumber?: string | null; alias?: string | null }>;
   bankAccounts: Array<{ id: string; accountName: string; bankName: string; accountReference?: string }>;
   denominations: DenominationOption[];
+  initialItemNames: ItemNameOption[];
   userRole: "ADMIN" | "STAFF";
 }
 
@@ -159,16 +180,36 @@ export function PurchasesClient({
   customers,
   bankAccounts,
   denominations,
+  initialItemNames,
   userRole,
 }: PurchasesClientProps) {
   const [purchases, setPurchases] = useState(initialPurchases);
   useEffect(() => {
     setPurchases(initialPurchases);
   }, [initialPurchases]);
+  const [itemNames, setItemNames] = useState<ItemNameOption[]>(initialItemNames);
+  useEffect(() => {
+    setItemNames(initialItemNames);
+  }, [initialItemNames]);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [metalFilter, setMetalFilter] = useState<string>("ALL");
   const [rateStatusFilter, setRateStatusFilter] = useState("ALL");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [vendorFilter, setVendorFilter] = useState("ALL");
+  const [bookedForFilter, setBookedForFilter] = useState("ALL");
+  const [purityFilter, setPurityFilter] = useState("ALL");
+  const [itemFilter, setItemFilter] = useState("ALL");
+  const [paymentModeFilter, setPaymentModeFilter] = useState("ALL");
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState("ALL");
+  const [deliveryFilter, setDeliveryFilter] = useState("ALL");
+  const [billFilter, setBillFilter] = useState("ALL");
+  const [weightMin, setWeightMin] = useState("");
+  const [weightMax, setWeightMax] = useState("");
+  const [rateMin, setRateMin] = useState("");
+  const [rateMax, setRateMax] = useState("");
+  const [totalMin, setTotalMin] = useState("");
+  const [totalMax, setTotalMax] = useState("");
   const { dateFrom, dateTo } = useUrlDateRange();
   const [isPending, startTransition] = useTransition();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -176,6 +217,11 @@ export function PurchasesClient({
   // Modals
   const [showNewModal, setShowNewModal] = useState(false);
   const [selectedPurchase, setSelectedPurchase] = useState<PurchaseRow | null>(null);
+  const [viewRecord, setViewRecord] = useState(false);
+  function openRecord(record: PurchaseRow, readOnly = false) {
+    setViewRecord(readOnly);
+    setSelectedPurchase(record);
+  }
   const [cancellingPurchase, setCancellingPurchase] = useState<PurchaseRow | null>(null);
   const [fixingPurchase, setFixingPurchase] = useState<PurchaseRow | null>(null);
   const [cancelReason, setCancelReason] = useState("");
@@ -270,7 +316,6 @@ export function PurchasesClient({
           metalName: purchase.metal?.name,
           metalCode: purchase.metal?.code,
           purityLabel: purchase.purity?.label,
-          itemCode: purchase.itemCode,
           itemName: purchase.itemName,
           weightGrams: purchase.weightGrams,
           ratePerGram: purchase.ratePerGram,
@@ -320,10 +365,68 @@ export function PurchasesClient({
     setPurchases(initialPurchases);
   }, [initialPurchases]);
 
+  const vendorOptions = collectDistinctLabels(purchases, (p) => p.supplierName);
+  const bookedForOptions = collectDistinctLabels(
+    purchases,
+    (p) => p.bookedForCounterparty?.name || p.bookedForName,
+  );
+  const purityOptions = collectDistinctLabels(
+    purchases.filter((p) => metalFilter === "ALL" || p.metalId === metalFilter),
+    (p) => p.purity?.label,
+  );
+  const itemOptions = collectDistinctLabels(purchases, (p) => p.itemName);
+
+  const activeAdvancedFilterCount = countActiveFilterValues([
+    { value: statusFilter, defaultValue: "ALL" },
+    { value: rateStatusFilter, defaultValue: "ALL" },
+    { value: metalFilter, defaultValue: "ALL" },
+    { value: vendorFilter, defaultValue: "ALL" },
+    { value: bookedForFilter, defaultValue: "ALL" },
+    { value: purityFilter, defaultValue: "ALL" },
+    { value: itemFilter, defaultValue: "ALL" },
+    { value: paymentModeFilter, defaultValue: "ALL" },
+    { value: paymentStatusFilter, defaultValue: "ALL" },
+    { value: deliveryFilter, defaultValue: "ALL" },
+    { value: billFilter, defaultValue: "ALL" },
+    { value: weightMin, defaultValue: "" },
+    { value: weightMax, defaultValue: "" },
+    { value: rateMin, defaultValue: "" },
+    { value: rateMax, defaultValue: "" },
+    { value: totalMin, defaultValue: "" },
+    { value: totalMax, defaultValue: "" },
+  ]);
+
+  const resetAllFilters = () => {
+    setSearch("");
+    setStatusFilter("ALL");
+    setRateStatusFilter("ALL");
+    setMetalFilter("ALL");
+    setVendorFilter("ALL");
+    setBookedForFilter("ALL");
+    setPurityFilter("ALL");
+    setItemFilter("ALL");
+    setPaymentModeFilter("ALL");
+    setPaymentStatusFilter("ALL");
+    setDeliveryFilter("ALL");
+    setBillFilter("ALL");
+    setWeightMin("");
+    setWeightMax("");
+    setRateMin("");
+    setRateMax("");
+    setTotalMin("");
+    setTotalMax("");
+  };
+
   const filtered = purchases.filter((p) => {
+    const bookedForLabel = p.bookedForCounterparty?.name || p.bookedForName || "";
     const matchesSearch =
-      p.invoiceNumber.toLowerCase().includes(search.toLowerCase()) ||
-      p.supplierName.toLowerCase().includes(search.toLowerCase());
+      !search.trim() ||
+      matchesTextFilter(
+        [p.invoiceNumber, p.supplierName, bookedForLabel, p.itemName, p.notes]
+          .filter(Boolean)
+          .join(" "),
+        search,
+      );
 
     const deletedDraft = p.status === "CANCELLED" && p.cancelReason?.startsWith(DRAFT_DELETION_PREFIX);
     const matchesStatus = statusFilter === "ALL" ? !deletedDraft : p.status === statusFilter;
@@ -331,8 +434,54 @@ export function PurchasesClient({
     const matchesDate = inDateRange(p.date, dateFrom, dateTo);
     const matchesRateStatus =
       rateStatusFilter === "ALL" || (p.rateStatus ?? "FIXED") === rateStatusFilter;
+    const matchesVendor = vendorFilter === "ALL" || p.supplierName === vendorFilter;
+    const matchesBookedFor =
+      bookedForFilter === "ALL"
+        ? true
+        : bookedForFilter === "__NONE__"
+          ? !bookedForLabel
+          : bookedForLabel === bookedForFilter;
+    const matchesPurity = purityFilter === "ALL" || p.purity?.label === purityFilter;
+    const matchesItem = itemFilter === "ALL" || (p.itemName || "") === itemFilter;
+    const matchesMode = paymentModeFilter === "ALL" || p.paymentMode === paymentModeFilter;
+    const resolvedPaymentStatus =
+      p.paymentStatus ||
+      paymentStatusFromAmounts(
+        p.totalAmount,
+        p.amountPaid || (p.paymentDone ? p.totalAmount : "0"),
+      );
+    const matchesPaymentStatus =
+      paymentStatusFilter === "ALL" ||
+      (p.status !== "CANCELLED" && resolvedPaymentStatus === paymentStatusFilter);
+    const matchesDelivery =
+      deliveryFilter === "ALL" ||
+      (p.status !== "CANCELLED" && deliveryStatusFromFlag(!!p.deliveryDone) === deliveryFilter);
+    const matchesBill =
+      billFilter === "ALL" ||
+      (p.status !== "CANCELLED" &&
+        (billFilter === "PENDING" ? Boolean(p.pendingInvoice) : !p.pendingInvoice));
+    const matchesWeight = matchesNumberRange(p.weightGrams, weightMin, weightMax);
+    const matchesRate = matchesNumberRange(p.ratePerGram, rateMin, rateMax);
+    const matchesTotal = matchesNumberRange(p.totalAmount, totalMin, totalMax);
 
-    return matchesSearch && matchesStatus && matchesMetal && matchesDate && matchesRateStatus;
+    return (
+      matchesSearch &&
+      matchesStatus &&
+      matchesMetal &&
+      matchesDate &&
+      matchesRateStatus &&
+      matchesVendor &&
+      matchesBookedFor &&
+      matchesPurity &&
+      matchesItem &&
+      matchesMode &&
+      matchesPaymentStatus &&
+      matchesDelivery &&
+      matchesBill &&
+      matchesWeight &&
+      matchesRate &&
+      matchesTotal
+    );
   });
 
   const summary = summarizePurchases(filtered);
@@ -466,7 +615,10 @@ export function PurchasesClient({
         </select>
         <select
           value={metalFilter}
-          onChange={(e) => setMetalFilter(e.target.value)}
+          onChange={(e) => {
+            setMetalFilter(e.target.value);
+            setPurityFilter("ALL");
+          }}
           className="input-gold !w-auto h-9 shrink-0 px-2.5 text-xs"
         >
           <option value="ALL">All metals</option>
@@ -476,7 +628,146 @@ export function PurchasesClient({
             </option>
           ))}
         </select>
+        <TableFilterToggleButton
+          open={filtersOpen}
+          activeCount={activeAdvancedFilterCount}
+          onToggle={() => setFiltersOpen((v) => !v)}
+          onReset={resetAllFilters}
+        />
       </div>
+
+      <TableFiltersDrawer
+        open={filtersOpen}
+        activeCount={activeAdvancedFilterCount}
+        onReset={resetAllFilters}
+      >
+        <FilterField label="Vendor">
+          <select
+            value={vendorFilter}
+            onChange={(e) => setVendorFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All vendors</option>
+            {vendorOptions.map((v) => (
+              <option key={v} value={v}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </FilterField>
+        <FilterField label="Booked For">
+          <select
+            value={bookedForFilter}
+            onChange={(e) => setBookedForFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All booked for</option>
+            <option value="__NONE__">Unassigned (—)</option>
+            {bookedForOptions.map((b) => (
+              <option key={b} value={b}>
+                {b}
+              </option>
+            ))}
+          </select>
+        </FilterField>
+        <FilterField label="Purity">
+          <select
+            value={purityFilter}
+            onChange={(e) => setPurityFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All purities</option>
+            {purityOptions.map((pLabel) => (
+              <option key={pLabel} value={pLabel}>
+                {pLabel}
+              </option>
+            ))}
+          </select>
+        </FilterField>
+        <FilterField label="Item Name">
+          <select
+            value={itemFilter}
+            onChange={(e) => setItemFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All items</option>
+            {itemOptions.map((it) => (
+              <option key={it} value={it}>
+                {it}
+              </option>
+            ))}
+          </select>
+        </FilterField>
+        <FilterField label="Mode">
+          <select
+            value={paymentModeFilter}
+            onChange={(e) => setPaymentModeFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All modes</option>
+            <option value="CASH">Cash</option>
+            <option value="BANK_TRANSFER">Bank Transfer</option>
+            <option value="UPI">UPI</option>
+            <option value="CARD">Card</option>
+            <option value="OTHER">Other</option>
+          </select>
+        </FilterField>
+        <FilterField label="Payment status">
+          <select
+            value={paymentStatusFilter}
+            onChange={(e) => setPaymentStatusFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All payments</option>
+            <option value="PAID">Paid</option>
+            <option value="PARTIAL">Partial</option>
+            <option value="PENDING">Pending</option>
+          </select>
+        </FilterField>
+        <FilterField label="Delivery">
+          <select
+            value={deliveryFilter}
+            onChange={(e) => setDeliveryFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All delivery</option>
+            <option value="DELIVERED">Received</option>
+            <option value="PENDING">Pending</option>
+          </select>
+        </FilterField>
+        <FilterField label="Bill">
+          <select
+            value={billFilter}
+            onChange={(e) => setBillFilter(e.target.value)}
+            className="input-gold h-8 w-full px-2 text-xs"
+          >
+            <option value="ALL">All bills</option>
+            <option value="RECEIVED">Received</option>
+            <option value="PENDING">Pending</option>
+          </select>
+        </FilterField>
+        <FilterRangeField
+          label="Weight (g)"
+          minValue={weightMin}
+          maxValue={weightMax}
+          onMinChange={setWeightMin}
+          onMaxChange={setWeightMax}
+        />
+        <FilterRangeField
+          label="Rate / g (₹)"
+          minValue={rateMin}
+          maxValue={rateMax}
+          onMinChange={setRateMin}
+          onMaxChange={setRateMax}
+        />
+        <FilterRangeField
+          label="Total (₹)"
+          minValue={totalMin}
+          maxValue={totalMax}
+          onMinChange={setTotalMin}
+          onMaxChange={setTotalMax}
+        />
+      </TableFiltersDrawer>
 
       {/* Purchases Register Table */}
       <div className="overflow-hidden rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)]">
@@ -493,6 +784,7 @@ export function PurchasesClient({
                 <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Date</th>
                 <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Invoice</th>
                 <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Vendor</th>
+                <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Booked For</th>
                 <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Metal</th>
                 <th className="whitespace-nowrap px-2 py-1.5 text-right font-semibold">Wt</th>
                 <th className="whitespace-nowrap px-2 py-1.5 text-right font-semibold">Rate/g</th>
@@ -508,7 +800,7 @@ export function PurchasesClient({
             <tbody>
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={13} className="p-8 text-center text-xs text-[var(--text-muted)]">
+                  <td colSpan={14} className="p-8 text-center text-xs text-[var(--text-muted)]">
                     No purchase transactions found. Add a purchase to get started.
                   </td>
                 </tr>
@@ -516,7 +808,7 @@ export function PurchasesClient({
                 filtered.map((p) => (
                   <tr
                     key={p.id}
-                    onClick={() => p.status !== "CANCELLED" && setSelectedPurchase(p)}
+                    onClick={() => p.status !== "CANCELLED" && openRecord(p)}
                     className={`border-t border-[var(--gs-border)] transition-colors ${
                       p.status === "CANCELLED"
                         ? "opacity-60 bg-red-500/5"
@@ -531,6 +823,18 @@ export function PurchasesClient({
                     </td>
                     <td className="max-w-[7.5rem] truncate px-2 py-2 font-semibold text-[var(--text-primary)]" title={p.supplierName}>
                       {p.supplierName}
+                    </td>
+                    <td
+                      className="max-w-[7.5rem] truncate px-2 py-2 text-[var(--text-secondary)]"
+                      title={p.bookedForCounterparty?.name || p.bookedForName || ""}
+                    >
+                      {p.bookedForCounterparty?.name || p.bookedForName ? (
+                        <span className="font-medium text-[var(--brown)]">
+                          {p.bookedForCounterparty?.name || p.bookedForName}
+                        </span>
+                      ) : (
+                        <span className="text-[var(--text-muted)]">—</span>
+                      )}
                     </td>
                     <td className="whitespace-nowrap px-2 py-2">
                       <span className="font-semibold text-[var(--text-primary)]">{p.metal.name}</span>
@@ -691,13 +995,24 @@ export function PurchasesClient({
                             <Printer className="h-3.5 w-3.5" />
                           </button>
                         )}
+                        {p.status !== "CANCELLED" && (
+                          <button
+                            type="button"
+                            onClick={() => openRecord(p)}
+                            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--brown)] hover:bg-[var(--cream-dark)]"
+                            title="Edit purchase"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() => setSelectedPurchase(p)}
+                          onClick={() => openRecord(p, true)}
                           className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--brown)] hover:bg-[var(--cream-dark)]"
-                          title="Edit purchase"
+                          title="View purchase"
+                          aria-label={`View purchase ${p.invoiceNumber}`}
                         >
-                          <Pencil className="h-3.5 w-3.5" />
+                          <Eye className="h-3.5 w-3.5" />
                         </button>
                         {isBankPurchase(p.paymentMode) && p.status !== "CANCELLED" && (
                           <button
@@ -765,9 +1080,10 @@ export function PurchasesClient({
                               setCancellingPurchase(p);
                             }}
                             className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-red-500/30 bg-red-500/10 text-red-500 hover:bg-red-500/20"
-                            title="Cancel purchase"
+                            title="Delete and reverse purchase"
+                            aria-label="Delete and reverse purchase"
                           >
-                            <Ban className="h-3 w-3" />
+                            <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         )}
                       </div>
@@ -788,6 +1104,8 @@ export function PurchasesClient({
           customers={customers}
           bankAccounts={bankAccounts}
           denominations={denominations}
+          itemNames={itemNames}
+          onItemNamesChange={setItemNames}
           onClose={() => setShowNewModal(false)}
           onError={(msg) => setErrorMsg(msg)}
           onPostedVouchers={(vouchers) => {
@@ -819,11 +1137,14 @@ export function PurchasesClient({
       {selectedPurchase && (
         <EditPurchaseModal
           purchase={selectedPurchase}
+          readOnly={viewRecord}
           metals={metals}
           suppliers={suppliers}
           customers={customers}
           bankAccounts={bankAccounts}
           denominations={denominations}
+          itemNames={itemNames}
+          onItemNamesChange={setItemNames}
           isAdmin={isAdmin}
           onClose={() => setSelectedPurchase(null)}
           onError={(msg) => setErrorMsg(msg)}
@@ -852,19 +1173,19 @@ export function PurchasesClient({
             className="w-full max-w-md bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl p-6 shadow-2xl space-y-4"
           >
             <h3 id="purchase-cancel-title" className="text-base font-bold text-red-500 flex items-center gap-2">
-              {deletingDraft ? <Trash2 className="h-4 w-4" /> : <Ban className="h-4 w-4" />}
-              <span>{deletingDraft ? "Delete draft" : "Cancel Purchase"} {cancellingPurchase.invoiceNumber}</span>
+              <Trash2 className="h-4 w-4" />
+              <span>{deletingDraft ? "Delete draft" : "Delete and reverse purchase"} {cancellingPurchase.invoiceNumber}</span>
             </h3>
             <p className="text-xs text-[var(--text-secondary)]">
               {deletingDraft
                 ? isAdmin
                   ? "The draft will move to Cancelled history. Any linked payments or credit will be reversed."
                   : "The draft will move to Cancelled history. An admin must delete drafts with linked payments or credit."
-                : `This action will reverse ${formatGrams(cancellingPurchase.weightGrams)} of stock in the ledger.`}
+                : `This action will reverse ${formatGrams(cancellingPurchase.weightGrams)} of stock in the ledger and reverse linked financial postings.`}
             </p>
             <div className="space-y-1">
               <label htmlFor="purchase-cancel-reason" className="block text-xs font-semibold text-[var(--text-secondary)]">
-                {deletingDraft ? "Reason for deletion" : "Reason for cancellation"}
+                {deletingDraft ? "Reason for deletion" : "Reason for reversal"}
               </label>
               <textarea
                 id="purchase-cancel-reason"
@@ -910,7 +1231,7 @@ export function PurchasesClient({
                 className="px-4 py-2 text-xs rounded-xl bg-red-600 text-white font-semibold hover:bg-red-700 disabled:opacity-50 flex items-center gap-2"
               >
                 {isPending && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                {deletingDraft ? "Delete Draft" : "Confirm Cancellation"}
+                {deletingDraft ? "Delete Draft" : "Delete and reverse"}
               </button>
             </div>
           </div>
@@ -942,6 +1263,8 @@ function NewPurchaseModal({
   customers,
   bankAccounts,
   denominations,
+  itemNames,
+  onItemNamesChange,
   onClose,
   onError,
   onPostedVouchers,
@@ -951,6 +1274,8 @@ function NewPurchaseModal({
   customers: PurchasesClientProps["customers"];
   bankAccounts: PurchasesClientProps["bankAccounts"];
   denominations: DenominationOption[];
+  itemNames: ItemNameOption[];
+  onItemNamesChange: (next: ItemNameOption[]) => void;
   onClose: () => void;
   onError: (msg: string) => void;
   onPostedVouchers?: (vouchers: PaymentVoucherSlip[]) => void;
@@ -967,6 +1292,8 @@ function NewPurchaseModal({
   const [selectedPartySide, setSelectedPartySide] = useState<PartySelectionSide>("");
   const [supplierName, setSupplierName] = useState("");
   const [supplierContact, setSupplierContact] = useState("");
+  const [bookedForCounterpartyId, setBookedForCounterpartyId] = useState("");
+  const [bookedForName, setBookedForName] = useState("");
   const [makingCharge, setMakingCharge] = useState("");
   const [wastage, setWastage] = useState("");
   const [discountAmount, setDiscountAmount] = useState("");
@@ -1006,7 +1333,6 @@ function NewPurchaseModal({
 
   // Weight & rate
   const [rateType, setRateType] = useState<"FIXED" | "UNFIXED">("FIXED");
-  const [itemCode, setItemCode] = useState("");
   const [itemName, setItemName] = useState("");
   const [denominationId, setDenominationId] = useState("");
   const [weightGrams, setWeightGrams] = useState("");
@@ -1025,7 +1351,6 @@ function NewPurchaseModal({
     setPurityId(denom.purityId);
     setWeightGrams(String(denom.weightGrams));
     setItemName(denom.name);
-    setItemCode(`${denom.type === "COIN" ? "COIN" : "BAR"}-${denom.weightGrams}g`);
     if (parseFloat(denom.premiumAmount) > 0) {
       setMakingCharge(String(denom.premiumAmount));
     }
@@ -1072,7 +1397,7 @@ function NewPurchaseModal({
   const purchaseAmount = purchaseBill.lineTotal;
   const resultingCash = partyCash == null ? null : new Decimal(partyCash).minus(purchaseAmount);
 
-  // When metal changes, reset purity to Gold Shop default (22K / 92.5)
+  // Reset purity to the selected metal's default.
   const handleMetalChange = (newMetalId: string) => {
     setMetalId(newMetalId);
     const m = metals.find((x) => x.id === newMetalId);
@@ -1182,9 +1507,10 @@ function NewPurchaseModal({
       supplierName: supplierName.trim(),
       supplierContact: supplierContact.trim() || undefined,
       counterpartyId: selectedSupplierId || undefined,
+      bookedForCounterpartyId: bookedForCounterpartyId || null,
+      bookedForName: bookedForName.trim() || null,
       metalId,
       purityId,
-      itemCode: itemCode.trim() || undefined,
       itemName: itemName.trim() || undefined,
       denominationId: denominationId || undefined,
       weightGrams,
@@ -1204,7 +1530,10 @@ function NewPurchaseModal({
       bankAmount: postImmediately ? bankAmount : undefined,
       creditUsed: postImmediately && settlement.creditUsed.gt(0) ? settlement.creditUsed.toFixed(2) : undefined,
       creditBook: postImmediately ? activeCreditBook : undefined,
-      writeOffAmount: postImmediately && settlement.writeOff.gt(0) ? settlement.writeOff.toFixed(2) : undefined,
+      writeOffAmount:
+        postImmediately && settlement.appliedWriteOff.gt(0)
+          ? settlement.appliedWriteOff.toFixed(2)
+          : undefined,
       waiveExcess: postImmediately ? waiveExcess : undefined,
       bankAccountId: postImmediately && bankAccountId ? bankAccountId : undefined,
     };
@@ -1322,6 +1651,20 @@ function NewPurchaseModal({
             labelStyle={{ color: "#8b4513" }}
           />
 
+          <UnifiedPartySelect
+            customers={customers}
+            parties={suppliers}
+            value={bookedForCounterpartyId}
+            onChange={(id, row) => {
+              setBookedForCounterpartyId(id);
+              setBookedForName(id ? row?.name || allParties.find((x) => x.id === id)?.name || "" : "");
+            }}
+            label="Book for (Optional)"
+            placeholder="Search party or customer to book for..."
+            returnTo="/purchases"
+            labelStyle={{ color: "#8b4513" }}
+          />
+
           <div className="min-w-0">
             <label className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
               Denomination (coin / bar)
@@ -1345,31 +1688,17 @@ function NewPurchaseModal({
             </select>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="min-w-0">
-              <label className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
-                Item code
-              </label>
-              <input
-                type="text"
-                value={itemCode}
-                onChange={(e) => setItemCode(e.target.value)}
-                className="input-gold w-full text-sm"
-                placeholder="e.g. BAR-100g"
-              />
-            </div>
-            <div className="min-w-0">
-              <label className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
-                Item name
-              </label>
-              <input
-                type="text"
-                value={itemName}
-                onChange={(e) => setItemName(e.target.value)}
-                className="input-gold w-full text-sm"
-                placeholder="e.g. 100g Cast Bar"
-              />
-            </div>
+          <div className="min-w-0">
+            <label className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
+              Item name
+            </label>
+            <ItemNameField
+              options={itemNames}
+              value={itemName}
+              onChange={setItemName}
+              onOptionsChange={onItemNamesChange}
+              className="input-gold w-full text-sm"
+            />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -1666,7 +1995,10 @@ function EditPurchaseModal({
   customers,
   bankAccounts,
   denominations,
+  itemNames,
+  onItemNamesChange,
   isAdmin,
+  readOnly,
   onClose,
   onError,
   onSaved,
@@ -1678,7 +2010,10 @@ function EditPurchaseModal({
   customers: PurchasesClientProps["customers"];
   bankAccounts: PurchasesClientProps["bankAccounts"];
   denominations: DenominationOption[];
+  itemNames: ItemNameOption[];
+  onItemNamesChange: (next: ItemNameOption[]) => void;
   isAdmin: boolean;
+  readOnly: boolean;
   onClose: () => void;
   onError: (msg: string) => void;
   onSaved: (updated: PurchaseRow, vouchers?: PaymentVoucherSlip[]) => void;
@@ -1686,26 +2021,31 @@ function EditPurchaseModal({
 }) {
   const isDraft = purchase.status === "DRAFT";
   const rateLocked = purchase.rateStatus === "FIXED";
-  const locked = purchase.status === "CANCELLED";
+  const locked = readOnly || purchase.status === "CANCELLED";
   /** Draft: any staff. Posted: admin (stock reverse→repost). */
   const canEditMetal = !locked && (isDraft || isAdmin);
   const allParties = [...suppliers, ...customers];
 
   const [invoiceNumber, setInvoiceNumber] = useState(purchase.invoiceNumber);
   const [date, setDate] = useState(
-    () => new Date(purchase.date).toISOString().split("T")[0],
+    () => shopDayKey(purchase.date),
   );
   const [selectedSupplierId, setSelectedSupplierId] = useState(purchase.counterpartyId || "");
   const [selectedPartySide, setSelectedPartySide] = useState<PartySelectionSide>("");
   const [supplierName, setSupplierName] = useState(purchase.supplierName);
   const [supplierContact, setSupplierContact] = useState(purchase.supplierContact || "");
+  const [bookedForCounterpartyId, setBookedForCounterpartyId] = useState(
+    purchase.bookedForCounterpartyId || "",
+  );
+  const [bookedForName, setBookedForName] = useState(
+    purchase.bookedForCounterparty?.name || purchase.bookedForName || "",
+  );
   const [metalId, setMetalId] = useState(purchase.metalId);
   const selectedMetal = metals.find((m) => m.id === metalId) || metals[0];
   const [metalPurities, setMetalPurities] = useState<PurityRow[]>(
-    () => selectedMetal?.purities.filter((p) => p.isActive) || [],
+    () => selectedMetal?.purities || [],
   );
   const [purityId, setPurityId] = useState(purchase.purityId);
-  const [itemCode, setItemCode] = useState(purchase.itemCode || "");
   const [itemName, setItemName] = useState(purchase.itemName || "");
   const [denominationId, setDenominationId] = useState(purchase.denominationId || "");
   const [weightGrams, setWeightGrams] = useState(purchase.weightGrams);
@@ -1784,7 +2124,6 @@ function EditPurchaseModal({
     setPurityId(denom.purityId);
     setWeightGrams(String(denom.weightGrams));
     setItemName(denom.name);
-    setItemCode(`${denom.type === "COIN" ? "COIN" : "BAR"}-${denom.weightGrams}g`);
     if (parseFloat(denom.premiumAmount) > 0) {
       setMakingCharge(String(denom.premiumAmount));
     }
@@ -1861,7 +2200,7 @@ function EditPurchaseModal({
     const hasSettlement =
       settlement.amountPaid.gt(0) ||
       settlement.creditUsed.gt(0) ||
-      settlement.writeOff.gt(0);
+      settlement.appliedWriteOff.gt(0);
     const deliveryDone = deliveryStatus === "DELIVERED";
     if (settlement.bank.gt(0) && !bankAccountId) {
       showModalError(
@@ -1878,9 +2217,10 @@ function EditPurchaseModal({
       supplierName: supplierName.trim(),
       supplierContact: supplierContact.trim() || null,
       counterpartyId: selectedSupplierId || null,
+      bookedForCounterpartyId: bookedForCounterpartyId || null,
+      bookedForName: bookedForName.trim() || null,
       metalId: canEditMetal && metalId !== purchase.metalId ? metalId : undefined,
       purityId: canEditMetal && purityId !== purchase.purityId ? purityId : undefined,
-      itemCode: itemCode.trim() || null,
       itemName: itemName.trim() || null,
       denominationId: denominationId || null,
       weightGrams: canEditMetal && weightGrams !== purchase.weightGrams ? weightGrams : undefined,
@@ -1902,7 +2242,7 @@ function EditPurchaseModal({
               bankAmount: bankAmount || undefined,
               creditUsed: settlement.creditUsed.gt(0) ? settlement.creditUsed.toFixed(2) : undefined,
               creditBook: activeCreditBook,
-              writeOffAmount: settlement.writeOff.gt(0) ? settlement.writeOff.toFixed(2) : undefined,
+              writeOffAmount: settlement.appliedWriteOff.gt(0) ? settlement.appliedWriteOff.toFixed(2) : undefined,
               waiveExcess,
               bankAccountId: bankAccountId || undefined,
             }
@@ -1956,25 +2296,43 @@ function EditPurchaseModal({
       {
         ...purchase,
         ...data,
-        itemCode: itemCode.trim() || null,
-        itemName: itemName.trim() || null,
-        denominationId: denominationId || null,
+        bookedForCounterpartyId: data.bookedForCounterpartyId ?? (bookedForCounterpartyId || null),
+        bookedForName: data.bookedForName ?? (bookedForName.trim() || null),
+        bookedForCounterparty:
+          data.bookedForCounterparty ??
+          (bookedForCounterpartyId
+            ? {
+                id: bookedForCounterpartyId,
+                name: bookedForName.trim() || purchase.bookedForCounterparty?.name || "",
+                phone: null,
+              }
+            : null),
+        itemName: data.itemName !== undefined ? data.itemName : itemName.trim() || null,
+        denominationId: data.denominationId !== undefined ? data.denominationId : denominationId || null,
         metal,
         purity: { ...purity, fineness: String(purity.fineness) },
         paymentDone: data.paymentDone ?? purchase.paymentDone,
         deliveryDone: data.deliveryDone ?? purchase.deliveryDone,
-        makingCharge: data.makingCharge ?? makingCharge,
-        wastage: data.wastage ?? (wastage.trim() || null),
-        paymentStatus: settlement.paymentStatus,
+        makingCharge: data.makingCharge !== undefined ? data.makingCharge : makingCharge.trim() || null,
+        wastage: data.wastage !== undefined ? data.wastage : wastage.trim() || null,
+        paymentStatus: data.paymentStatus ?? settlement.paymentStatus,
         paymentMode: data.paymentMode ?? purchase.paymentMode,
-        amountPaid: settlement.alreadyPaid
-          .plus(settlement.creditUsed)
-          .plus(settlement.appliedToInvoice)
-          .plus(settlement.writeOff)
-          .toFixed(2),
-        creditUsed: new Decimal(purchase.creditUsed || 0).plus(settlement.creditUsed).toFixed(2),
-        excessCredit: new Decimal(purchase.excessCredit || 0).plus(settlement.excessCredit).toFixed(2),
-        writeOffAmount: new Decimal(purchase.writeOffAmount || 0).plus(settlement.writeOff).toFixed(2),
+        amountPaid:
+          data.amountPaid ??
+          settlement.alreadyPaid
+            .plus(settlement.creditUsed)
+            .plus(settlement.appliedToInvoice)
+            .plus(settlement.writeOff)
+            .toFixed(2),
+        creditUsed:
+          data.creditUsed ??
+          new Decimal(purchase.creditUsed || 0).plus(settlement.creditUsed).toFixed(2),
+        excessCredit:
+          data.excessCredit ??
+          new Decimal(purchase.excessCredit || 0).plus(settlement.excessCredit).toFixed(2),
+        writeOffAmount:
+          data.writeOffAmount ??
+          new Decimal(purchase.writeOffAmount || 0).plus(settlement.writeOff).toFixed(2),
       } as PurchaseRow,
       vouchers,
     );
@@ -1985,7 +2343,7 @@ function EditPurchaseModal({
       <div className="flex max-h-[min(95vh,calc(100dvh-2rem))] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[var(--gs-border)] bg-[#fefdfb] shadow-2xl">
         <div className="flex flex-shrink-0 items-center justify-between gap-3 border-b border-[var(--gs-border)] bg-[var(--cream-dark)]/30 px-5 py-4">
           <div className="min-w-0">
-            <h3 className="text-xl font-bold text-[var(--text-primary)]">Edit Purchase</h3>
+            <h3 className="text-xl font-bold text-[var(--text-primary)]">{readOnly ? "View Purchase" : "Edit Purchase"}</h3>
             <p className="mt-0.5 text-xs text-[var(--text-tertiary)]">
               {purchase.status} · {formatDate(purchase.createdAt)} · {purchase.createdBy.name}
             </p>
@@ -1995,7 +2353,18 @@ function EditPurchaseModal({
           </span>
         </div>
 
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4 text-xs">
+        <fieldset disabled={readOnly} className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto px-5 py-4 text-xs">
+          {readOnly && (
+            <div className="space-y-1 rounded-xl border border-[var(--gs-border)] p-3">
+              <p className="font-semibold">{purchase.supplierName}{purchase.supplierContact ? ` · ${purchase.supplierContact}` : ""}</p>
+              {(purchase.bookedForCounterparty?.name || purchase.bookedForName) && (
+                <p>Booked for: {purchase.bookedForCounterparty?.name || purchase.bookedForName}</p>
+              )}
+              <p>{purchase.metal.name} · {purchase.purity.label} · {paymentOptionLabel(purchase.paymentMode)}</p>
+              {purchase.fixedAt && <p>Rate fixed {formatDate(purchase.fixedAt)}{purchase.fixingNotes ? ` · ${purchase.fixingNotes}` : ""}</p>}
+              {purchase.cancelReason && <p className="text-red-600">{purchase.cancelReason}</p>}
+            </div>
+          )}
           {formError && (
             <div className="flex items-start justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[11px] font-semibold text-red-700">
               <span>{formError}</span>
@@ -2046,6 +2415,21 @@ function EditPurchaseModal({
             labelStyle={{ color: "#8b4513" }}
           />
 
+          <UnifiedPartySelect
+            customers={customers}
+            parties={suppliers}
+            value={bookedForCounterpartyId}
+            onChange={(id, row) => {
+              setBookedForCounterpartyId(id);
+              setBookedForName(id ? row?.name || allParties.find((x) => x.id === id)?.name || "" : "");
+            }}
+            disabled={locked}
+            label="Book for (Optional)"
+            placeholder="Search party or customer to book for..."
+            returnTo="/purchases"
+            labelStyle={{ color: "#8b4513" }}
+          />
+
           <div className="min-w-0">
             <label className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
               Denomination (coin / bar)
@@ -2070,33 +2454,18 @@ function EditPurchaseModal({
             </select>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="min-w-0">
-              <label className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
-                Item code
-              </label>
-              <input
-                type="text"
-                value={itemCode}
-                disabled={locked}
-                onChange={(e) => setItemCode(e.target.value)}
-                className="input-gold w-full text-sm"
-                placeholder="e.g. BAR-100g"
-              />
-            </div>
-            <div className="min-w-0">
-              <label className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
-                Item name
-              </label>
-              <input
-                type="text"
-                value={itemName}
-                disabled={locked}
-                onChange={(e) => setItemName(e.target.value)}
-                className="input-gold w-full text-sm"
-                placeholder="e.g. 100g Cast Bar"
-              />
-            </div>
+          <div className="min-w-0">
+            <label className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
+              Item name
+            </label>
+            <ItemNameField
+              options={itemNames}
+              value={itemName}
+              onChange={setItemName}
+              onOptionsChange={onItemNamesChange}
+              disabled={locked}
+              className="input-gold w-full text-sm"
+            />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -2127,7 +2496,10 @@ function EditPurchaseModal({
                   metalCode={selectedMetal?.code}
                   purities={metalPurities}
                   value={purityId}
-                  onChange={(id) => setPurityId(id)}
+                  onChange={(id) => {
+                    if (id !== purityId) setDenominationId("");
+                    setPurityId(id);
+                  }}
                   onPuritiesChange={setMetalPurities}
                   onPendingChange={setPurityPending}
                   disabled={loading}
@@ -2328,7 +2700,7 @@ function EditPurchaseModal({
               Fix Rate
             </button>
           )}
-        </div>
+        </fieldset>
 
         <div className="flex flex-shrink-0 flex-col gap-2 border-t border-[var(--gs-border)] px-5 py-4">
           {formError && (
@@ -2350,7 +2722,7 @@ function EditPurchaseModal({
               className="w-full rounded-xl border py-2.5 text-sm font-bold sm:w-auto sm:min-w-[6.5rem] sm:px-4"
               style={{ borderColor: "#c9a96e", color: "#6b3a2a" }}
             >
-              Cancel
+              {readOnly ? "Close" : "Cancel"}
             </button>
             {!locked && (
               <button

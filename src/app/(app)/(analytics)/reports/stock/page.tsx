@@ -5,6 +5,7 @@ import { requireUser } from "@/backend/auth/session";
 import { getCurrentStockReport } from "@/backend/services/report-service";
 import { Metal, Purity } from "@/backend/db";
 import { serializeForClient } from "@/shared/utils/serialize";
+import { resolveDateRange } from "@/shared/utils/dates";
 
 export const metadata = { title: "Current Stock Report — Bullion Reports" };
 
@@ -13,17 +14,23 @@ interface PageProps {
     metalId?: string;
     purityId?: string;
     search?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    period?: string;
   }>;
 }
 
 export default async function CurrentStockReportPage(props: PageProps) {
   await requireUser();
   const searchParams = await props.searchParams;
+  const { from, to } = resolveDateRange(searchParams);
 
   const [metals, purities, report] = await Promise.all([
     Metal.findAll({ where: { isActive: true }, attributes: ["id", "name", "code"], raw: true }),
     Purity.findAll({ where: { isActive: true }, attributes: ["id", "label", "metalId"], raw: true }),
     getCurrentStockReport({
+      dateFrom: from,
+      dateTo: to,
       metalId: searchParams.metalId,
       purityId: searchParams.purityId,
       search: searchParams.search,
@@ -33,7 +40,9 @@ export default async function CurrentStockReportPage(props: PageProps) {
   return (
     <ReportsChrome
       title="Current Stock Report"
-      subtitle="Authoritative physical stock balance derived strictly from the StockMovement ledger"
+      subtitle={from || to
+        ? "Stock movements use posting dates. Purchase and sale values use invoice dates."
+        : "Physical stock balance from the stock movement ledger."}
     >
 
       <ReportFilters
@@ -45,7 +54,7 @@ export default async function CurrentStockReportPage(props: PageProps) {
         searchPlaceholder="Filter metal or purity label..."
       />
 
-      <CurrentStockView report={serializeForClient(report)} />
+      <CurrentStockView report={serializeForClient(report)} filteredByDate={Boolean(from || to)} />
     </ReportsChrome>
   );
 }

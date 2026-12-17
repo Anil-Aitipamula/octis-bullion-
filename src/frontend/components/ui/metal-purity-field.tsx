@@ -1,18 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import {
-  commitTypedCustomPurity,
-  isSavedCustomPurity,
-  useCustomPurities,
-} from "@/shared/purity/customPurities";
-import {
-  goldPurityChoices,
-  isSilverMetalCode,
-  silverPurityChoices,
-} from "@/shared/purity/purityLists";
-import { isKnownGoldPurity } from "@/shared/purity/goldPurity";
-import { findPurityRow, purityValueFromRow, type PurityRow } from "@/shared/purity/match";
+import { useState } from "react";
+import { commitTypedCustomPurity } from "@/shared/purity/customPurities";
+import { isSilverMetalCode } from "@/shared/purity/purityLists";
+import { goldPurityLabel } from "@/shared/purity/goldPurity";
+import { purityValueFromRow, type PurityRow } from "@/shared/purity/match";
 import { ensurePurityRowAction } from "@/backend/actions/purity-actions";
 
 type Props = {
@@ -48,49 +40,18 @@ export function MetalPurityField({
 }: Props) {
   const silver = isSilverMetalCode(metalCode);
   const metalKey = silver ? "silver" : "gold";
-  const extras = useCustomPurities(metalKey);
-  const choices = useMemo(
-    () => (silver ? silverPurityChoices(extras) : goldPurityChoices(extras)),
-    [silver, extras],
-  );
-
-  const selectedRow = purities.find((p) => p.id === value);
-  const selectedValue = purityValueFromRow(selectedRow, metalCode) || "";
-  const isPreset =
-    !selectedValue ||
-    choices.some((c) => c.value === selectedValue) ||
-    (silver
-      ? isSavedCustomPurity(selectedValue, "silver")
-      : isKnownGoldPurity(selectedValue) || isSavedCustomPurity(selectedValue, "gold"));
-
-  const [mode, setMode] = useState<"list" | "custom">(isPreset ? "list" : "custom");
-  const [customText, setCustomText] = useState(isPreset ? "" : selectedValue);
+  const choices = purities.filter((row) => row.isActive !== false);
+  const selected = purities.find((row) => row.id === value);
+  const selectValue = choices.some((row) => row.id === value) ? value : "";
+  const [customMetalId, setCustomMetalId] = useState<string | null>(null);
+  const [customText, setCustomText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!isPreset && selectedValue) {
-      setMode("custom");
-      setCustomText(selectedValue);
-    } else if (mode === "custom" && !customText) {
-      /* keep custom editor open while typing */
-    } else if (isPreset && mode === "list") {
-      /* ok */
-    } else if (isPreset && selectedValue) {
-      setMode("list");
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value, metalCode, selectedValue, isPreset]);
 
   async function resolveAndSelect(purityValue: string) {
     setError(null);
     if (!metalId) {
       setError("Select a metal first");
-      return;
-    }
-    const existing = findPurityRow(purities, purityValue, metalCode);
-    if (existing) {
-      onChange(existing.id, existing);
       return;
     }
     setBusy(true);
@@ -102,10 +63,9 @@ export function MetalPurityField({
         return;
       }
       const row = result.data as PurityRow;
-      const next = [
-        ...purities.filter((p) => p.id !== row.id),
-        { ...row, isActive: true },
-      ];
+      const next = purities.some((purity) => purity.id === row.id)
+        ? purities.map((purity) => purity.id === row.id ? row : purity)
+        : [...purities, row];
       onPuritiesChange?.(next);
       onChange(row.id, row);
     } finally {
@@ -115,13 +75,14 @@ export function MetalPurityField({
   }
 
   function onSelectChange(next: string) {
-    if (next === "CUSTOM" || next === "custom") {
-      setMode("custom");
+    setError(null);
+    if (next === "CUSTOM") {
+      setCustomMetalId(metalId);
       setCustomText("");
       return;
     }
-    setMode("list");
-    void resolveAndSelect(next);
+    const row = choices.find((choice) => choice.id === next);
+    if (row) onChange(row.id, row);
   }
 
   function applyCustom() {
@@ -134,12 +95,12 @@ export function MetalPurityField({
       setError("Enter a custom purity between 0 and 100");
       return;
     }
-    setMode("list");
+    setCustomMetalId(null);
     setCustomText("");
     void resolveAndSelect(result.purity);
   }
 
-  if (mode === "custom") {
+  if (customMetalId === metalId && !disabled) {
     return (
       <div className="space-y-1">
         {name ? <input type="hidden" name={name} value={value} /> : null}
@@ -178,7 +139,7 @@ export function MetalPurityField({
           <button
             type="button"
             onClick={() => {
-              setMode("list");
+              setCustomMetalId(null);
               setCustomText("");
               setError(null);
             }}
@@ -195,12 +156,6 @@ export function MetalPurityField({
     );
   }
 
-  const selectValue = choices.some((c) => c.value === selectedValue)
-    ? selectedValue
-    : selectedValue
-      ? selectedValue
-      : "";
-
   return (
     <div className="space-y-1">
       {name ? <input type="hidden" name={name} value={value} /> : null}
@@ -209,19 +164,19 @@ export function MetalPurityField({
         onChange={(e) => onSelectChange(e.target.value)}
         className={className}
         disabled={disabled || busy || !metalId}
-        required={required && !value}
+        required={required}
       >
         <option value="">Select purity…</option>
-        {choices.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
+        {choices.map((row) => (
+          <option key={row.id} value={row.id}>
+            {silver ? purityValueFromRow(row, metalCode) : goldPurityLabel(row.label)}
           </option>
         ))}
-        {selectedValue && !choices.some((c) => c.value === selectedValue) && (
-          <option value={selectedValue}>{selectedRow?.label || selectedValue}</option>
-        )}
         <option value="CUSTOM">Custom</option>
       </select>
+      {selected?.isActive === false && (
+        <p className="text-[10px] text-[var(--text-muted)]">Saved purity {selected.label} is disabled.</p>
+      )}
       {error && <p className="text-[10px] text-rose-600">{error}</p>}
     </div>
   );

@@ -91,6 +91,7 @@ interface MetalItem {
     id: string;
     label: string;
     fineness: string;
+    isActive?: boolean;
   }[];
 }
 
@@ -146,7 +147,7 @@ export function RateBlocksClient({
     setAvailablePurities(next);
     setFormData((prev) => ({
       ...prev,
-      purityId: next.some((p) => p.id === prev.purityId)
+      purityId: next.some((p) => p.id === prev.purityId && p.isActive !== false)
         ? prev.purityId
         : defaultPurityId(next, selectedMetal?.code),
     }));

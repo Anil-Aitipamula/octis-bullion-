@@ -26,6 +26,8 @@ export default defineConfig({
       "tests/unit/sale-billing.test.ts",
       "tests/unit/cash-bank-settlement.test.ts",
       "tests/unit/dates-range.test.ts",
+      "tests/unit/item-name-helpers.test.ts",
+      "tests/unit/table-filters.test.ts",
     ],
     maxWorkers: 2,
   },

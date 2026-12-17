@@ -1,4 +1,6 @@
-import { Metal, Purity } from "@/backend/db";
+import Decimal from "decimal.js";
+import { Metal, Purity, runTransaction } from "@/backend/db";
+import { findPurityByValue } from "@/shared/purity/match";
 import {
   GOLD_PURITY_OPTIONS,
   finenessFraction,
@@ -20,11 +22,10 @@ export async function ensureStandardPurities() {
   ]);
 
   if (gold) {
+    const purities = await Purity.findAll({ where: { metalId: gold.id } });
     let sortOrder = 1;
     for (const option of GOLD_PURITY_OPTIONS) {
-      const existing = await Purity.findOne({
-        where: { metalId: gold.id, label: option.value },
-      });
+      const existing = findPurityByValue(purities, option.value, gold.code);
       if (!existing) {
         await Purity.create({
           metalId: gold.id,
@@ -41,11 +42,10 @@ export async function ensureStandardPurities() {
   }
 
   if (silver) {
+    const purities = await Purity.findAll({ where: { metalId: silver.id } });
     let sortOrder = 1;
     for (const option of SILVER_PURITY_OPTIONS) {
-      const existing = await Purity.findOne({
-        where: { metalId: silver.id, label: option.value },
-      });
+      const existing = findPurityByValue(purities, option.value, silver.code);
       if (!existing) {
         await Purity.create({
           metalId: silver.id,
@@ -63,28 +63,33 @@ export async function ensureStandardPurities() {
 
 /** Find or create a purity row for a custom / standard value on a metal. */
 export async function ensurePurityRow(metalId: string, purityValue: string) {
-  const metal = await Metal.findByPk(metalId);
-  if (!metal) throw new Error("Metal not found");
   const label = String(purityValue || "").trim();
   if (!label) throw new Error("Purity is required");
 
-  const existing = await Purity.findOne({ where: { metalId, label } });
-  if (existing) {
-    if (!existing.isActive) await existing.update({ isActive: true });
-    return existing;
-  }
+  return runTransaction(async (transaction) => {
+    const metal = await Metal.findByPk(metalId, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!metal?.isActive) throw new Error("Select an active metal.");
+    const isSilver = metal.code === "SILVER";
+    const fineness = isSilver ? silverFinenessFraction(label) : finenessFraction(label);
+    const rows = await Purity.findAll({ where: { metalId }, transaction });
+    const exact = findPurityByValue(rows, label, metal.code);
+    const sameFineness = rows.filter((row) => new Decimal(row.fineness).eq(fineness));
+    const existing = exact || sameFineness.find((row) => row.isActive) || sameFineness[0];
+    if (existing) {
+      if (!existing.isActive) {
+        throw new Error(`Purity ${existing.label} is disabled in Settings.`);
+      }
+      return existing;
+    }
+    if (!new Decimal(fineness).gt(0)) throw new Error("Enter a valid purity.");
 
-  const isSilver = metal.code === "SILVER";
-  const fineness = isSilver
-    ? silverFinenessFraction(label)
-    : finenessFraction(label);
-
-  return Purity.create({
-    metalId,
-    label,
-    fineness,
-    displayInfo: isSilver ? label : goldPurityLabel(label),
-    sortOrder: 100,
-    isActive: true,
+    return Purity.create({
+      metalId,
+      label,
+      fineness,
+      displayInfo: isSilver ? label : goldPurityLabel(label),
+      sortOrder: 100,
+      isActive: true,
+    }, { transaction });
   });
 }

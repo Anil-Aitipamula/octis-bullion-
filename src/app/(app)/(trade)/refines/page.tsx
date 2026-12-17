@@ -4,16 +4,18 @@ import { listRefines } from "@/backend/services/refine-service";
 import { getAllMetals } from "@/backend/services/master-service";
 import { listCounterparties } from "@/backend/services/counterparty-service";
 import { requireUser } from "@/backend/auth/session";
+import { listItemNames } from "@/backend/services/item-name-service";
 import { RefinesClient } from "./refines-client";
 
 export const metadata = { title: "Refine Master — Bullion" };
 
 export default async function RefinesPage() {
   const user = await requireUser();
-  const [entries, metals, parties] = await Promise.all([
+  const [entries, metals, parties, itemNames] = await Promise.all([
     listRefines(),
     getAllMetals(true),
     listCounterparties({ isActive: true }),
+    listItemNames(true),
   ]);
 
   return (
@@ -46,8 +48,10 @@ export default async function RefinesPage() {
               metalId: metal.id,
               label: purity.label,
               fineness: purity.fineness?.toString?.() ?? String(purity.fineness ?? ""),
+              isActive: purity.isActive,
             })),
           )}
+          initialItemNames={itemNames}
           entries={entries.map((entry) => ({
             id: entry.id,
             voucherNumber: entry.voucherNumber,
@@ -62,7 +66,6 @@ export default async function RefinesPage() {
             counterpartyId: entry.counterpartyId || "",
             partyName: entry.partyName,
             contactNumber: entry.contactNumber || "",
-            itemCode: entry.itemCode || "",
             itemName: entry.itemName || "",
             outWeight: String(entry.outWeight),
             outFine: String(entry.outFine),
@@ -75,6 +78,7 @@ export default async function RefinesPage() {
             refiningCharge: entry.refiningCharge != null ? String(entry.refiningCharge) : "",
             reference: entry.reference || "",
             notes: entry.notes || "",
+            cancelReason: entry.cancelReason || "",
             status: entry.status || "DRAFT",
             sourceExchangeItemIds: (entry.sources || []).map((s) => s.exchangeItemId),
             plTransfers: (entry.plTransfers || []).map((transfer) => ({

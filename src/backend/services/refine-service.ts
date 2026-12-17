@@ -10,7 +10,7 @@
  */
 
 import Decimal from "decimal.js";
-import { Op, WhereOptions, type Transaction } from "sequelize";
+import { Op, Transaction, type WhereOptions } from "sequelize";
 import {
   RefineEntry,
   RefinePLTransfer,
@@ -27,6 +27,7 @@ import { ensureRefineSchema } from "@/backend/db/ensure-refine";
 import { ensureExchangeSchema } from "@/backend/db/ensure-exchange";
 import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
 import { writeAudit } from "./audit-service";
+import { syncSavedItemNames } from "./item-name-service";
 import { assertMetalActive, assertPurityActive } from "./master-service";
 import { assertSufficientStock, UnauthorizedError } from "./stock-service";
 import { lineMetrics, poolTotalsFromItems } from "@/shared/assay/line-metrics";
@@ -146,12 +147,12 @@ async function consumedExchangeItemIds(excludeRefineId?: string, t?: Transaction
 
 function defaultRefinedPurityId(purities: PurityRow[], metalCode?: string | null) {
   const want = String(metalCode || "").toUpperCase() === "SILVER" ? "999" : "24K";
-  return findPurityRow(purities, want, metalCode)?.id || purities[0]?.id || "";
+  return findPurityRow(purities, want, metalCode)?.id || purities.find((row) => row.isActive !== false)?.id || "";
 }
 
 export async function getAvailableUnrefinedStock(
   metalId: string,
-  options?: { excludeRefineId?: string },
+  options?: { excludeRefineId?: string; transaction?: Transaction },
 ): Promise<UnrefinedPoolResult> {
   await ensureExchangeSchema();
   await ensureRefineSchema();
@@ -159,6 +160,7 @@ export async function getAvailableUnrefinedStock(
 
   const metal = await Metal.findByPk(metalId, {
     include: [{ model: Purity, as: "purities" }],
+    transaction: options?.transaction,
   });
   if (!metal) throw new Error("Metal not found.");
   const plainMetal = metal.get({ plain: true }) as {
@@ -168,7 +170,7 @@ export async function getAvailableUnrefinedStock(
     purities?: Array<{ id: string; label: string }>;
   };
 
-  const consumed = await consumedExchangeItemIds(options?.excludeRefineId);
+  const consumed = await consumedExchangeItemIds(options?.excludeRefineId, options?.transaction);
 
   const entries = await ExchangeEntry.findAll({
     where: {
@@ -178,6 +180,7 @@ export async function getAvailableUnrefinedStock(
     },
     include: [{ model: ExchangeItem, as: "items" }],
     order: [["date", "ASC"], ["createdAt", "ASC"]],
+    transaction: options?.transaction,
   });
 
   const sources: UnrefinedPoolResult["sources"] = [];
@@ -287,7 +290,7 @@ async function resolveSources(
   sourceExchangeItemIds: string[] | undefined,
   excludeRefineId?: string,
 ) {
-  const pool = await getAvailableUnrefinedStock(metalId, { excludeRefineId });
+  const pool = await getAvailableUnrefinedStock(metalId, { excludeRefineId, transaction: t });
   const wanted = new Set(
     (sourceExchangeItemIds && sourceExchangeItemIds.length > 0
       ? sourceExchangeItemIds
@@ -296,6 +299,25 @@ async function resolveSources(
   const selected = pool.sources.filter((s) => wanted.has(s.exchangeItemId));
   if (selected.length === 0) {
     throw new Error("No available unrefined Exchange stock for this metal.");
+  }
+  if (selected.length !== wanted.size) {
+    throw new Error("Some selected Exchange lots are no longer available.");
+  }
+  const exchangeIds = [...new Set(selected.map((source) => source.exchangeId))];
+  const exchanges = await ExchangeEntry.findAll({
+    where: { id: exchangeIds },
+    order: [["id", "ASC"]],
+    transaction: t,
+    lock: t.LOCK.UPDATE,
+  });
+  const itemCount = await ExchangeItem.count({
+    where: { id: selected.map((source) => source.exchangeItemId) },
+    transaction: t,
+  });
+  if (exchanges.length !== exchangeIds.length ||
+      exchanges.some((exchange) => exchange.status !== "POSTED") ||
+      itemCount !== selected.length) {
+    throw new Error("Some selected Exchange lots have changed. Reload the available lots.");
   }
   // Re-check not consumed by another draft/posted refine
   const consumed = await consumedExchangeItemIds(excludeRefineId, t);
@@ -358,69 +380,84 @@ function entryValues(input: SaveRefineInput) {
   };
 }
 
-/** Save or update a DRAFT refine and reserve source lots. Does not move stock. */
-export async function saveRefine(actorId: string, _actorRole: Role, input: SaveRefineInput) {
+/** Save a draft or atomically correct a posted refine. */
+export async function saveRefine(actorId: string, actorRole: Role, input: SaveRefineInput) {
   await ensureRefineSchema();
   await ensureExchangeSchema();
-  return runTransaction(async (t) => {
-    await assertMetalActive(t, input.metalId);
-    if (input.inputMetalId) await assertMetalActive(t, input.inputMetalId);
-    if (input.outputMetalId) await assertMetalActive(t, input.outputMetalId);
-    if (input.inputPurityId) {
-      await assertPurityActive(t, input.inputPurityId, input.inputMetalId || input.metalId);
-    }
-    if (input.outputPurityId) {
-      await assertPurityActive(t, input.outputPurityId, input.outputMetalId || input.metalId);
-    }
+  await ensurePartyCreditSchema();
+  const saved = await runTransaction(async (t) => {
+    const entry = await saveRefineInTransaction(t, actorId, actorRole, input);
+    return reload(entry.id, t);
+  }, Transaction.ISOLATION_LEVELS.READ_COMMITTED);
+  await syncSavedItemNames([input.itemName], actorId);
+  return saved;
+}
 
-    const sources = await resolveSources(
-      t,
-      input.metalId,
-      input.sourceExchangeItemIds,
-      input.id,
-    );
-    const values = entryValues(input);
+async function saveRefineInTransaction(
+  t: Transaction,
+  actorId: string,
+  actorRole: Role,
+  input: SaveRefineInput,
+  postDraft = false,
+) {
+  const existing = input.id ? await lockRefine(t, input.id) : null;
+  if (existing?.status === "CANCELLED") throw new Error("Cannot edit a cancelled refine.");
+  const wasPosted = existing?.status === "POSTED";
+  if (wasPosted && actorRole !== "ADMIN") throw new UnauthorizedError("edit a posted refine");
 
-    let entry: RefineEntry;
-    if (input.id) {
-      const existing = await RefineEntry.findByPk(input.id, {
-        transaction: t,
-        lock: t.LOCK.UPDATE,
-      });
-      if (!existing) throw new Error("Refine not found.");
-      if (existing.status !== "DRAFT") {
-        throw new Error("Only a draft refine can be edited.");
-      }
-      await existing.update(values, { transaction: t });
-      entry = existing;
-      await writeAudit(t, {
-        action: "UPDATE",
-        entityType: "Refine",
-        entityId: entry.id,
-        actorId,
-        metalId: input.metalId,
-        nextState: { voucherNumber: entry.voucherNumber, status: "DRAFT" },
-        description: `Refine draft updated: ${entry.voucherNumber}`,
-      });
-    } else {
-      entry = await RefineEntry.create(
+  await assertMetalActive(t, input.metalId);
+  if (input.inputMetalId) await assertMetalActive(t, input.inputMetalId);
+  if (input.outputMetalId) await assertMetalActive(t, input.outputMetalId);
+  if (input.inputPurityId) {
+    await assertPurityActive(t, input.inputPurityId, input.inputMetalId || input.metalId);
+  }
+  if (input.outputPurityId) {
+    await assertPurityActive(t, input.outputPurityId, input.outputMetalId || input.metalId);
+  }
+
+  const sources = await resolveSources(
+    t,
+    input.metalId,
+    input.sourceExchangeItemIds,
+    input.id,
+  );
+  const values = entryValues(input);
+
+  const before = existing ? { ...existing.get({ plain: true }) } : undefined;
+  let stockReposted = false;
+  if (existing && wasPosted) {
+    const oldSources = await RefineSource.findAll({
+      where: { refineId: existing.id },
+      attributes: ["exchangeItemId"],
+      transaction: t,
+    });
+    const nextSourceIds = new Set(sources.map((source) => source.exchangeItemId));
+    stockReposted = oldSources.length !== nextSourceIds.size ||
+      oldSources.some((source) => !nextSourceIds.has(source.exchangeItemId)) ||
+      (existing.outputMetalId || existing.metalId) !== (values.outputMetalId || values.metalId) ||
+      existing.outputPurityId !== values.outputPurityId ||
+      !new Decimal(existing.inFine).eq(values.inFine);
+    if (stockReposted) await reverseRefineStock(t, existing, actorId, "Edit");
+  }
+  const entry = existing
+    ? await existing.update(values, { transaction: t })
+    : await RefineEntry.create(
         { ...values, status: "DRAFT", createdById: actorId },
         { transaction: t },
       );
-      await writeAudit(t, {
-        action: "CREATE",
-        entityType: "Refine",
-        entityId: entry.id,
-        actorId,
-        metalId: input.metalId,
-        nextState: { voucherNumber: entry.voucherNumber, status: "DRAFT" },
-        description: `Refine draft saved: ${entry.voucherNumber}`,
-      });
-    }
-
-    await replaceSources(t, entry.id, sources);
-    return reload(entry.id, t);
+  await replaceSources(t, entry.id, sources);
+  await writeAudit(t, {
+    action: existing ? "UPDATE" : "CREATE",
+    entityType: "Refine",
+    entityId: entry.id,
+    actorId,
+    metalId: entry.metalId,
+    prevState: before,
+    nextState: { ...entry.get({ plain: true }), stockReposted },
+    description: `Refine ${entry.voucherNumber} ${existing ? "updated" : "saved"}`,
   });
+  if (stockReposted || (postDraft && !wasPosted)) await writeRefineStock(t, entry, actorId);
+  return entry;
 }
 
 /**
@@ -530,117 +567,172 @@ export async function saveAndPostRefine(
   actorRole: Role,
   input: SaveRefineInput,
 ) {
-  const draft = await saveRefine(actorId, actorRole, input);
-  return postRefine(actorId, actorRole, draft.id);
+  await ensureRefineSchema();
+  await ensureExchangeSchema();
+  await ensurePartyCreditSchema();
+  const saved = await runTransaction(async (t) => {
+    const entry = await saveRefineInTransaction(t, actorId, actorRole, input, true);
+    return reload(entry.id, t);
+  }, Transaction.ISOLATION_LEVELS.READ_COMMITTED);
+  await syncSavedItemNames([input.itemName], actorId);
+  return saved;
+}
+
+async function lockRefine(t: Transaction, refineId: string) {
+  const entry = await RefineEntry.findByPk(refineId, { transaction: t, lock: t.LOCK.UPDATE });
+  if (!entry) throw new Error("Refine not found.");
+  return entry;
 }
 
 export async function postRefine(actorId: string, _actorRole: Role, refineId: string) {
   await ensureRefineSchema();
   await ensureExchangeSchema();
   return runTransaction(async (t) => {
-    const entry = await RefineEntry.findByPk(refineId, {
-      transaction: t,
-      lock: t.LOCK.UPDATE,
-      include: [{ model: RefineSource, as: "sources" }],
-    });
-    if (!entry) throw new Error("Refine not found.");
+    const entry = await lockRefine(t, refineId);
     if (entry.status !== "DRAFT") throw new Error(`Refine is ${entry.status} and cannot be posted.`);
+    await writeRefineStock(t, entry, actorId);
+    return reload(entry.id, t);
+  }, Transaction.ISOLATION_LEVELS.READ_COMMITTED);
+}
 
-    const sources = entry.sources || [];
-    if (sources.length === 0) throw new Error("Refine has no source lots to consume.");
+async function writeRefineStock(t: Transaction, entry: RefineEntry, actorId: string) {
+  const wasDraft = entry.status === "DRAFT";
+  const sources = await RefineSource.findAll({ where: { refineId: entry.id }, transaction: t });
+  if (sources.length === 0) throw new Error("Refine has no source lots to consume.");
 
-    const backedByItem = await stockBackedFineByExchangeItemId(sources, t);
-    const outBuckets = new Map<string, Decimal>();
-    for (const source of sources) {
-      const fine = backedByItem.get(source.exchangeItemId) || new Decimal(0);
-      if (fine.lte(0)) continue;
-      const key = `${source.metalId}:${source.purityId}`;
-      outBuckets.set(key, (outBuckets.get(key) || new Decimal(0)).plus(fine));
-    }
+  const backedByItem = await stockBackedFineByExchangeItemId(sources, t);
+  const outBuckets = new Map<string, Decimal>();
+  for (const source of sources) {
+    const fine = backedByItem.get(source.exchangeItemId) || new Decimal(0);
+    if (fine.lte(0)) continue;
+    const key = `${source.metalId}:${source.purityId}`;
+    outBuckets.set(key, (outBuckets.get(key) || new Decimal(0)).plus(fine));
+  }
 
-    for (const [key, required] of outBuckets) {
-      const [metalId, purityId] = key.split(":");
-      await assertSufficientStock(t, metalId, purityId, required);
-    }
+  for (const [key, required] of outBuckets) {
+    const [metalId, purityId] = key.split(":");
+    await assertSufficientStock(t, metalId, purityId, required);
+  }
 
-    const metal = await Metal.findByPk(entry.metalId, {
-      include: [{ model: Purity, as: "purities" }],
-      transaction: t,
-    });
-    if (!metal) throw new Error("Metal not found.");
-    const metalPlain = metal.get({ plain: true }) as {
-      id: string;
-      code: string;
-      purities?: PurityRow[];
-    };
-    const outMetalId = entry.outputMetalId || entry.metalId;
-    let outPurityId = entry.outputPurityId || "";
-    if (!outPurityId) {
-      outPurityId = defaultRefinedPurityId(metalPlain.purities || [], metalPlain.code);
-    }
-    if (!outPurityId) throw new Error("Select output purity for refined bullion stock.");
-    await assertPurityActive(t, outPurityId, outMetalId);
+  const metal = await Metal.findByPk(entry.metalId, {
+    include: [{ model: Purity, as: "purities" }],
+    transaction: t,
+  });
+  if (!metal) throw new Error("Metal not found.");
+  const metalPlain = metal.get({ plain: true }) as {
+    id: string;
+    code: string;
+    purities?: PurityRow[];
+  };
+  const outMetalId = entry.outputMetalId || entry.metalId;
+  let outPurityId = entry.outputPurityId || "";
+  if (!outPurityId) {
+    outPurityId = defaultRefinedPurityId(metalPlain.purities || [], metalPlain.code);
+  }
+  if (!outPurityId) throw new Error("Select output purity for refined bullion stock.");
+  await assertPurityActive(t, outPurityId, outMetalId);
 
-    const inFine = new Decimal(entry.inFine.toString());
-    if (inFine.lte(0)) throw new Error("In Fine must be positive to post.");
+  const inFine = new Decimal(entry.inFine.toString());
+  if (inFine.lte(0)) throw new Error("In Fine must be positive to post.");
 
-    for (const [key, weight] of outBuckets) {
-      const [metalId, purityId] = key.split(":");
-      await StockMovement.create(
-        {
-          metalId,
-          purityId,
-          movementType: "REFINE_OUT",
-          weightGrams: weight.negated().toFixed(4),
-          refineId: entry.id,
-          createdById: actorId,
-          reference: `Refine ${entry.voucherNumber} raw out`,
-        },
-        { transaction: t },
-      );
-    }
-
+  for (const [key, weight] of outBuckets) {
+    const [metalId, purityId] = key.split(":");
     await StockMovement.create(
       {
-        metalId: outMetalId,
-        purityId: outPurityId,
-        movementType: "REFINE_IN",
-        weightGrams: inFine.toFixed(4),
+        metalId,
+        purityId,
+        movementType: "REFINE_OUT",
+        weightGrams: weight.negated().toFixed(4),
         refineId: entry.id,
         createdById: actorId,
-        reference: `Refine ${entry.voucherNumber} recovered in`,
+        reference: `Refine ${entry.voucherNumber} raw out`,
       },
       { transaction: t },
     );
+  }
 
-    if (!entry.outputPurityId) {
-      entry.outputPurityId = outPurityId;
-    }
-    if (!entry.outputMetalId) {
-      entry.outputMetalId = outMetalId;
-    }
-    entry.status = "POSTED";
-    await entry.save({ transaction: t });
-
-    await writeAudit(t, {
-      action: "POST",
-      entityType: "Refine",
-      entityId: entry.id,
-      actorId,
-      metalId: entry.metalId,
+  await StockMovement.create(
+    {
+      metalId: outMetalId,
       purityId: outPurityId,
-      prevState: { status: "DRAFT" },
-      nextState: {
-        status: "POSTED",
-        inFine: inFine.toFixed(4),
-        outFine: String(entry.outFine),
-        actualFine: entry.actualFine != null ? String(entry.actualFine) : null,
-      },
-      description: `Refine posted: ${entry.voucherNumber}`,
-    });
+      movementType: "REFINE_IN",
+      weightGrams: inFine.toFixed(4),
+      refineId: entry.id,
+      createdById: actorId,
+      reference: `Refine ${entry.voucherNumber} recovered in`,
+    },
+    { transaction: t },
+  );
 
-    return reload(entry.id, t);
+  if (!entry.outputPurityId) {
+    entry.outputPurityId = outPurityId;
+  }
+  if (!entry.outputMetalId) {
+    entry.outputMetalId = outMetalId;
+  }
+  entry.status = "POSTED";
+  await entry.save({ transaction: t });
+
+  if (wasDraft) await writeAudit(t, {
+    action: "POST",
+    entityType: "Refine",
+    entityId: entry.id,
+    actorId,
+    metalId: entry.metalId,
+    purityId: outPurityId,
+    prevState: { status: "DRAFT" },
+    nextState: {
+      status: "POSTED",
+      inFine: inFine.toFixed(4),
+      outFine: String(entry.outFine),
+      actualFine: entry.actualFine != null ? String(entry.actualFine) : null,
+    },
+    description: `Refine posted: ${entry.voucherNumber}`,
   });
+}
+
+async function reverseRefineStock(
+  t: Transaction,
+  entry: RefineEntry,
+  actorId: string,
+  action: "Edit" | "Delete",
+) {
+  const rows = await StockMovement.findAll({
+    where: { refineId: entry.id, movementType: ["REFINE_OUT", "REFINE_IN", "REFINE_OUT_CANCEL", "REFINE_IN_CANCEL"] },
+    transaction: t,
+  });
+  const balances = new Map<string, {
+    metalId: string;
+    purityId: string;
+    net: Decimal;
+    movementType: "REFINE_OUT_CANCEL" | "REFINE_IN_CANCEL";
+  }>();
+  for (const row of rows) {
+    const movementType = row.movementType.startsWith("REFINE_OUT") ? "REFINE_OUT_CANCEL" : "REFINE_IN_CANCEL";
+    const key = [row.metalId, row.purityId, movementType].join("|");
+    balances.set(key, {
+      metalId: row.metalId,
+      purityId: row.purityId,
+      movementType,
+      net: (balances.get(key)?.net || new Decimal(0)).plus(row.weightGrams),
+    });
+  }
+  // Return raw stock first because both legs can use the same bucket.
+  for (const direction of ["REFINE_OUT_CANCEL", "REFINE_IN_CANCEL"] as const) {
+    for (const { metalId, purityId, net, movementType } of balances.values()) {
+      if (direction !== movementType || net.isZero()) continue;
+      if (net.gt(0)) await assertSufficientStock(t, metalId, purityId, net);
+      await StockMovement.create({
+        metalId,
+        purityId,
+        movementType,
+        weightGrams: net.negated().toFixed(4),
+        refineId: entry.id,
+        createdById: actorId,
+        reference: `${action} reverse refine ${entry.voucherNumber}`,
+      }, { transaction: t });
+    }
+  }
 }
 
 export async function cancelRefine(
@@ -649,7 +741,6 @@ export async function cancelRefine(
   refineId: string,
   reason: string,
 ) {
-  if (actorRole !== "ADMIN") throw new UnauthorizedError("cancel refine");
   if (!reason?.trim()) throw new Error("Cancellation reason is required.");
   await ensureRefineSchema();
   return runTransaction(async (t) => {
@@ -659,32 +750,10 @@ export async function cancelRefine(
     });
     if (!entry) throw new Error("Refine not found.");
     if (entry.status === "CANCELLED") throw new Error("Refine is already cancelled.");
-
-    if (entry.status === "POSTED") {
-      const movements = await StockMovement.findAll({
-        where: {
-          refineId: entry.id,
-          movementType: ["REFINE_OUT", "REFINE_IN"],
-        },
-        transaction: t,
-      });
-      for (const movement of movements) {
-        const cancelType =
-          movement.movementType === "REFINE_OUT" ? "REFINE_OUT_CANCEL" : "REFINE_IN_CANCEL";
-        await StockMovement.create(
-          {
-            metalId: movement.metalId,
-            purityId: movement.purityId,
-            movementType: cancelType,
-            weightGrams: new Decimal(movement.weightGrams.toString()).negated().toFixed(4),
-            refineId: entry.id,
-            createdById: actorId,
-            reference: `Cancel ${movement.reference || entry.voucherNumber}`,
-          },
-          { transaction: t },
-        );
-      }
+    if (entry.status === "POSTED" && actorRole !== "ADMIN") {
+      throw new UnauthorizedError("cancel a posted refine");
     }
+    if (entry.status === "POSTED") await reverseRefineStock(t, entry, actorId, "Delete");
 
     await RefineSource.destroy({ where: { refineId: entry.id }, transaction: t });
     entry.status = "CANCELLED";
@@ -702,7 +771,7 @@ export async function cancelRefine(
       description: `Refine cancelled: ${entry.voucherNumber}`,
     });
     return reload(entry.id, t);
-  });
+  }, Transaction.ISOLATION_LEVELS.READ_COMMITTED);
 }
 
 /** Records a non-posting, manually approved P/L transfer instruction only. */

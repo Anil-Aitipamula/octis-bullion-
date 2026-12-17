@@ -4,7 +4,7 @@ import { execAddColumnSafe, runEnsureSchemaOnce } from "./ensure-schema-lock";
 
 /** Ensure payment voucherKind / expense columns (MySQL + Postgres). */
 export function ensurePaymentSchema() {
-  return runEnsureSchemaOnce("payment", async () => {
+  return runEnsureSchemaOnce("payment_v3_excessWriteOff", async () => {
     const dialect = sequelize.getDialect();
     if (dialect === "postgres") {
       const columns = await sequelize.query<{ name: string; nullable: string }>(
@@ -23,6 +23,12 @@ export function ensurePaymentSchema() {
       }
       if (!columnsByName.has("expense_subcategory")) {
         changes.push("ADD COLUMN IF NOT EXISTS expense_subcategory varchar(128)");
+      }
+      if (!columnsByName.has("write_off_amount")) {
+        changes.push("ADD COLUMN IF NOT EXISTS write_off_amount numeric(16,2) NOT NULL DEFAULT 0");
+      }
+      if (!columnsByName.has("excess_write_off_amount")) {
+        changes.push("ADD COLUMN IF NOT EXISTS excess_write_off_amount numeric(16,2) NOT NULL DEFAULT 0");
       }
       if (columnsByName.get("counterparty_id")?.nullable === "NO") {
         changes.push("ALTER COLUMN counterparty_id DROP NOT NULL");
@@ -49,6 +55,16 @@ export function ensurePaymentSchema() {
     }
     if (!names.has("expense_subcategory") && !names.has("expenseSubcategory")) {
       await execAddColumnSafe(`ALTER TABLE payment ADD COLUMN expense_subcategory VARCHAR(128) NULL`);
+    }
+    if (!names.has("write_off_amount") && !names.has("writeOffAmount")) {
+      await execAddColumnSafe(
+        `ALTER TABLE payment ADD COLUMN write_off_amount DECIMAL(16,2) NOT NULL DEFAULT 0.00`,
+      );
+    }
+    if (!names.has("excess_write_off_amount") && !names.has("excessWriteOffAmount")) {
+      await execAddColumnSafe(
+        `ALTER TABLE payment ADD COLUMN excess_write_off_amount DECIMAL(16,2) NOT NULL DEFAULT 0.00`,
+      );
     }
     const counterpartyCol = cols.find(
       (c) => c.name === "counterparty_id" || c.name === "counterpartyId",

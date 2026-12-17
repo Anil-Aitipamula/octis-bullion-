@@ -28,6 +28,7 @@ import { writeAudit } from "./audit-service";
 import { ensurePurchaseSchema } from "@/backend/db/ensure-purchase";
 import { ensurePaymentSchema } from "@/backend/db/ensure-payment";
 import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
+import { syncSavedItemNames } from "./item-name-service";
 import {
   addOverpaymentCreditInTransaction,
   applyPartyCreditInTransaction,
@@ -37,9 +38,12 @@ import {
   createPartyWriteOffInTransaction,
   reverseWriteOffsForWhereInTransaction,
 } from "./party-writeoff-service";
+import { sumDocWaivedExcess, sumDocWaivedExcessMap } from "./writeoff-helpers";
 import { resolvePartyCreditBook, type PartyCreditBook } from "@/shared/utils/party-credit-book";
 import { shopDayEnd, shopDayStart } from "@/shared/utils/dates";
 import { assertMetalActive, assertPurityActive } from "./master-service";
+import { assertDenominationAvailable } from "./denomination-service";
+import { resolveBookedForTracking } from "./counterparty-service";
 import { assertSufficientStock, UnauthorizedError } from "./stock-service";
 import {
   cancelPostedPaymentsInTransaction,
@@ -75,6 +79,8 @@ export interface CreatePurchaseInput {
   supplierName: string;
   supplierContact?: string;
   counterpartyId?: string;
+  bookedForCounterpartyId?: string;
+  bookedForName?: string;
   metalId: string;
   purityId: string;
   itemCode?: string;
@@ -243,7 +249,14 @@ async function postPurchasePaymentLegs(
 ): Promise<{ paymentStatus: InvoicePaymentStatus; vouchers: PostedPaymentVoucher[] }> {
   const total = new Decimal(opts.purchase.totalAmount || 0);
   const rawLinked = await sumLinkedPayments({ purchaseId: opts.purchase.id }, t);
-  const priorAppliedCashBank = Decimal.max(0, rawLinked.minus(opts.purchase.excessCredit || 0));
+  const priorWaived = await sumDocWaivedExcess(
+    { purchaseId: opts.purchase.id, book: "RECEIVABLE" },
+    t,
+  );
+  const priorAppliedCashBank = Decimal.max(
+    0,
+    rawLinked.minus(opts.purchase.excessCredit || 0).minus(priorWaived),
+  );
   const prevCreditUsed = new Decimal(opts.purchase.creditUsed || 0);
   const prevWriteOff = new Decimal(opts.purchase.writeOffAmount || 0);
   const alreadyPaid = priorAppliedCashBank.plus(prevCreditUsed).plus(prevWriteOff);
@@ -261,7 +274,7 @@ async function postPurchasePaymentLegs(
   const vouchers: PostedPaymentVoucher[] = [];
   const invoiceNo = opts.purchase.invoiceNumber;
 
-  if (cash.lte(0) && bank.lte(0) && creditUsed.lte(0) && writeOff.lte(0)) {
+  if (cash.lte(0) && bank.lte(0) && creditUsed.lte(0) && writeOff.lte(0) && excessWaived.lte(0)) {
     opts.purchase.paymentDone = false;
     opts.purchase.paymentMode = paymentMode;
     await opts.purchase.save({ transaction: t });
@@ -355,6 +368,12 @@ async function postPurchasePaymentLegs(
   }
 
   if (excessWaived.gt(0) && opts.purchase.counterpartyId) {
+    if (lastPaymentId) {
+      await Payment.update(
+        { excessWriteOffAmount: excessWaived.toFixed(2) },
+        { where: { id: lastPaymentId }, transaction: t },
+      );
+    }
     await createPartyWriteOffInTransaction(t, {
       counterpartyId: opts.purchase.counterpartyId,
       book: "RECEIVABLE",
@@ -362,6 +381,7 @@ async function postPurchasePaymentLegs(
       actorId: opts.actorId,
       date: opts.purchase.date,
       purchaseId: opts.purchase.id,
+      paymentId: lastPaymentId,
       reference: invoiceNo,
       reason: `Overpayment excess waived on ${invoiceNo}`,
     });
@@ -382,6 +402,7 @@ export async function createPurchase(
   _actorRole: Role,
   input: CreatePurchaseInput
 ) {
+  await ensurePurchaseSchema();
   const isUnfixed = input.rateType === "UNFIXED";
   const weight = new Decimal(input.weightGrams);
   const rate = input.ratePerGram ? new Decimal(input.ratePerGram) : new Decimal(0);
@@ -401,16 +422,22 @@ export async function createPurchase(
   const deliveryDone = Boolean(input.deliveryDone);
   const paymentStatus: InvoicePaymentStatus = input.paymentStatus || "PENDING";
 
-  return runTransaction(async (t) => {
+  const created = await runTransaction(async (t) => {
     // Validate metal/purity are active (must hold for new transactions)
     await assertMetalActive(t, input.metalId);
     await assertPurityActive(t, input.purityId, input.metalId);
+    await assertDenominationAvailable(t, input.denominationId?.trim(), input.metalId, input.purityId);
 
     const invoiceNumber = await resolveVoucherNumber(
       VOUCHER_PREFIX.PURCHASE,
       input.invoiceNumber,
       input.date,
       { transaction: t },
+    );
+    const bookedFor = await resolveBookedForTracking(
+      t,
+      input.bookedForCounterpartyId,
+      input.bookedForName,
     );
 
     const purchase = await Purchase.create(
@@ -420,6 +447,8 @@ export async function createPurchase(
         supplierName: input.supplierName,
         supplierContact: input.supplierContact || null,
         counterpartyId: input.counterpartyId || null,
+        bookedForCounterpartyId: bookedFor.bookedForCounterpartyId,
+        bookedForName: bookedFor.bookedForName,
         metalId: input.metalId,
         purityId: input.purityId,
         itemCode: input.itemCode?.trim() || null,
@@ -472,6 +501,8 @@ export async function createPurchase(
 
     return purchase.get({ plain: true });
   });
+  await syncSavedItemNames([input.itemName], actorId);
+  return created;
 }
 
 /**
@@ -511,15 +542,21 @@ export async function createAndPostPurchase(
     waiveExcess: input.waiveExcess,
   }).paymentMode;
 
-  return runTransaction(async (t) => {
+  const result = await runTransaction(async (t) => {
     await assertMetalActive(t, input.metalId);
     await assertPurityActive(t, input.purityId, input.metalId);
+    await assertDenominationAvailable(t, input.denominationId?.trim(), input.metalId, input.purityId);
 
     const invoiceNumber = await resolveVoucherNumber(
       VOUCHER_PREFIX.PURCHASE,
       input.invoiceNumber,
       input.date,
       { transaction: t },
+    );
+    const bookedFor = await resolveBookedForTracking(
+      t,
+      input.bookedForCounterpartyId,
+      input.bookedForName,
     );
 
     const purchase = await Purchase.create(
@@ -529,6 +566,8 @@ export async function createAndPostPurchase(
         supplierName: input.supplierName,
         supplierContact: input.supplierContact || null,
         counterpartyId: input.counterpartyId || null,
+        bookedForCounterpartyId: bookedFor.bookedForCounterpartyId,
+        bookedForName: bookedFor.bookedForName,
         metalId: input.metalId,
         purityId: input.purityId,
         itemCode: input.itemCode?.trim() || null,
@@ -594,6 +633,8 @@ export async function createAndPostPurchase(
       include: [
         { model: Metal, as: "metal" },
         { model: Purity, as: "purity" },
+        { model: Counterparty, as: "counterparty" },
+        { model: Counterparty, as: "bookedForCounterparty", attributes: ["id", "name", "phone", "type"] },
       ],
       transaction: t,
     });
@@ -603,6 +644,8 @@ export async function createAndPostPurchase(
       paymentStatus,
     };
   });
+  await syncSavedItemNames([input.itemName], actorId);
+  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -856,6 +899,7 @@ export async function getPurchase(id: string) {
       { model: Metal, as: "metal" },
       { model: Purity, as: "purity" },
       { model: Counterparty, as: "counterparty" },
+      { model: Counterparty, as: "bookedForCounterparty", attributes: ["id", "name", "phone", "type"] },
       { model: User, as: "createdBy" },
     ],
   });
@@ -881,6 +925,7 @@ export async function listPurchases(opts?: {
       { model: Metal, as: "metal" },
       { model: Purity, as: "purity" },
       { model: Counterparty, as: "counterparty" },
+      { model: Counterparty, as: "bookedForCounterparty", attributes: ["id", "name", "phone", "type"] },
       { model: User, as: "createdBy", attributes: ["id", "name", "email"] },
       { model: User, as: "fixedBy", attributes: ["id", "name", "email"] },
     ],
@@ -942,6 +987,8 @@ export interface UpdatePurchaseInput {
   supplierName?: string;
   supplierContact?: string | null;
   counterpartyId?: string | null;
+  bookedForCounterpartyId?: string | null;
+  bookedForName?: string | null;
   metalId?: string;
   purityId?: string;
   itemCode?: string | null;
@@ -981,7 +1028,7 @@ export async function updatePurchase(
   await ensurePurchaseSchema();
   await ensurePaymentSchema();
   await ensurePartyCreditSchema();
-  return runTransaction(async (t) => {
+  const result = await runTransaction(async (t) => {
     const purchase = await Purchase.findByPk(purchaseId, {
       transaction: t,
       lock: t.LOCK.UPDATE,
@@ -998,7 +1045,7 @@ export async function updatePurchase(
       input.metalId != null || input.purityId != null || input.weightGrams != null;
     let stockReposted = false;
 
-    if (input.invoiceNumber != null) {
+    if (input.invoiceNumber != null && input.invoiceNumber.trim() !== purchase.invoiceNumber) {
       purchase.invoiceNumber = await resolveVoucherNumber(
         VOUCHER_PREFIX.PURCHASE,
         input.invoiceNumber,
@@ -1013,6 +1060,19 @@ export async function updatePurchase(
     }
     if (input.counterpartyId !== undefined) {
       purchase.counterpartyId = input.counterpartyId || null;
+    }
+    if (input.bookedForCounterpartyId !== undefined || input.bookedForName !== undefined) {
+      const bookedFor = await resolveBookedForTracking(
+        t,
+        input.bookedForCounterpartyId !== undefined
+          ? input.bookedForCounterpartyId
+          : purchase.bookedForCounterpartyId,
+        input.bookedForCounterpartyId !== undefined && input.bookedForName === undefined
+          ? undefined
+          : input.bookedForName,
+      );
+      purchase.bookedForCounterpartyId = bookedFor.bookedForCounterpartyId;
+      purchase.bookedForName = bookedFor.bookedForName;
     }
     if (input.paymentMode != null) purchase.paymentMode = input.paymentMode;
     if (input.notes !== undefined) purchase.notes = input.notes?.trim() || null;
@@ -1043,7 +1103,13 @@ export async function updatePurchase(
     }
     if (input.paymentDone != null) {
       const rawPaid = await sumLinkedPayments({ purchaseId: purchase.id }, t);
-      const paid = Decimal.max(0, rawPaid.minus(purchase.excessCredit || 0)).plus(purchase.creditUsed || 0);
+      const waivedOnDoc = await sumDocWaivedExcess(
+        { purchaseId: purchase.id, book: "RECEIVABLE" },
+        t,
+      );
+      const paid = Decimal.max(0, rawPaid.minus(purchase.excessCredit || 0).minus(waivedOnDoc))
+        .plus(purchase.creditUsed || 0)
+        .plus(purchase.writeOffAmount || 0);
       const total = new Decimal(purchase.totalAmount || 0);
       if (input.paymentDone) {
         if (total.gt(0) && paid.plus(0.009).lt(total)) {
@@ -1072,7 +1138,13 @@ export async function updatePurchase(
     if (input.itemCode !== undefined) purchase.itemCode = input.itemCode?.trim() || null;
     if (input.itemName !== undefined) purchase.itemName = input.itemName?.trim() || null;
     if (input.denominationId !== undefined) {
-      purchase.denominationId = input.denominationId?.trim() || null;
+      const nextDenomination = input.denominationId?.trim() || null;
+      if (nextDenomination !== purchase.denominationId) {
+        await assertDenominationAvailable(
+          t, nextDenomination, input.metalId || purchase.metalId, input.purityId || purchase.purityId,
+        );
+      }
+      purchase.denominationId = nextDenomination;
     }
 
     // Metal / purity / weight: draft any staff; posted ADMIN with stock reverse→repost
@@ -1126,17 +1198,20 @@ export async function updatePurchase(
 
     // Rate: locked forever once FIXED
     if (input.ratePerGram != null) {
+      const rate = new Decimal(input.ratePerGram || 0);
       if (rateLocked || purchase.rateStatus === "FIXED") {
-        throw new Error("Rate is already fixed and cannot be changed.");
-      }
-      const rate = new Decimal(input.ratePerGram);
-      if (purchase.rateType === "FIXED" && rate.lessThanOrEqualTo(0)) {
-        throw new Error("Rate must be positive.");
-      }
-      if (rate.lessThan(0)) throw new Error("Rate cannot be negative.");
-      purchase.ratePerGram = rate.toString();
-      if (purchase.rateStatus === "UNFIXED") {
-        purchase.provisionalRate = rate.greaterThan(0) ? rate.toString() : null;
+        if (!rate.eq(new Decimal(purchase.ratePerGram || 0))) {
+          throw new Error("Rate is already fixed and cannot be changed.");
+        }
+      } else {
+        if (purchase.rateType === "FIXED" && rate.lessThanOrEqualTo(0)) {
+          throw new Error("Rate must be positive.");
+        }
+        if (rate.lessThan(0)) throw new Error("Rate cannot be negative.");
+        purchase.ratePerGram = rate.toString();
+        if (purchase.rateStatus === "UNFIXED") {
+          purchase.provisionalRate = rate.greaterThan(0) ? rate.toString() : null;
+        }
       }
     }
 
@@ -1158,10 +1233,32 @@ export async function updatePurchase(
     });
     purchase.makingCharge = bill.makingCharge;
     purchase.wastage = bill.wastage;
-    purchase.discountAmount = bill.discountAmount,
+    purchase.discountAmount = bill.discountAmount;
     purchase.gstPct = bill.gstPct;
     purchase.gstAmount = bill.gstAmount;
     purchase.totalAmount = bill.totalAmount;
+
+    const existingWriteOff = new Decimal(purchase.writeOffAmount || 0);
+    if (existingWriteOff.gt(0)) {
+      const rawLinked = await sumLinkedPayments({ purchaseId: purchase.id }, t);
+      const waivedOnDoc = await sumDocWaivedExcess(
+        { purchaseId: purchase.id, book: "RECEIVABLE" },
+        t,
+      );
+      const appliedCashBank = Decimal.max(
+        0,
+        rawLinked.minus(purchase.excessCredit || 0).minus(waivedOnDoc),
+      );
+      const maxWriteOff = Decimal.max(
+        0,
+        new Decimal(purchase.totalAmount || 0)
+          .minus(appliedCashBank)
+          .minus(purchase.creditUsed || 0),
+      );
+      if (existingWriteOff.gt(maxWriteOff)) {
+        purchase.writeOffAmount = maxWriteOff.toFixed(2);
+      }
+    }
 
     await purchase.save({ transaction: t });
 
@@ -1175,7 +1272,8 @@ export async function updatePurchase(
       new Decimal(input.cashAmount || 0).gt(0) ||
       new Decimal(input.bankAmount || 0).gt(0) ||
       new Decimal(input.creditUsed || 0).gt(0) ||
-      new Decimal(input.writeOffAmount || 0).gt(0);
+      new Decimal(input.writeOffAmount || 0).gt(0) ||
+      Boolean(input.waiveExcess);
     if (hasSettlement) {
       const legs = await postPurchasePaymentLegs(t, {
         actorId,
@@ -1232,7 +1330,9 @@ export async function updatePurchase(
         { model: Metal, as: "metal" },
         { model: Purity, as: "purity" },
         { model: Counterparty, as: "counterparty" },
+        { model: Counterparty, as: "bookedForCounterparty", attributes: ["id", "name", "phone", "type"] },
         { model: User, as: "createdBy", attributes: ["id", "name", "email"] },
+        { model: User, as: "fixedBy", attributes: ["id", "name", "email"] },
       ],
       transaction: t,
     });
@@ -1241,6 +1341,14 @@ export async function updatePurchase(
       paymentVouchers,
     };
   });
+  if (input.itemName !== undefined) {
+    await syncSavedItemNames([input.itemName], actorId);
+  }
+  const [summarized] = await attachPurchasePaymentSummaries([result.purchase]);
+  return {
+    purchase: summarized,
+    paymentVouchers: result.paymentVouchers,
+  };
 }
 
 export async function updatePurchaseFulfillment(
@@ -1350,16 +1458,20 @@ export async function attachPurchasePaymentSummaries<
       paymentStatus: InvoicePaymentStatus;
       creditUsed: string;
       excessCredit: string;
+      excessWaived: string;
       writeOffAmount: string;
     }
   >
 > {
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
-  const payments = await Payment.findAll({
-    where: { linkedPurchaseId: { [Op.in]: ids }, status: "POSTED" },
-    attributes: ["linkedPurchaseId", "amount"],
-  });
+  const [payments, waivedMap] = await Promise.all([
+    Payment.findAll({
+      where: { linkedPurchaseId: { [Op.in]: ids }, status: "POSTED" },
+      attributes: ["linkedPurchaseId", "amount"],
+    }),
+    sumDocWaivedExcessMap("purchaseId", ids, "RECEIVABLE"),
+  ]);
   const paidMap = new Map<string, Decimal>();
   for (const p of payments) {
     const id = p.linkedPurchaseId!;
@@ -1369,8 +1481,12 @@ export async function attachPurchasePaymentSummaries<
     const rawPaid = paidMap.get(row.id) || new Decimal(0);
     const creditUsedDec = new Decimal(row.creditUsed || 0);
     const excessCreditDec = new Decimal(row.excessCredit || 0);
+    const excessWaivedDec = waivedMap.get(row.id) || new Decimal(0);
     const writeOffDec = new Decimal(row.writeOffAmount || 0);
-    const appliedCashBank = Decimal.max(0, rawPaid.minus(excessCreditDec));
+    const appliedCashBank = Decimal.max(
+      0,
+      rawPaid.minus(excessCreditDec).minus(excessWaivedDec),
+    );
     const amountPaid = appliedCashBank.plus(creditUsedDec).plus(writeOffDec).toFixed(2);
     const paymentStatus = paymentStatusFromAmounts(row.totalAmount, amountPaid);
     return {
@@ -1379,6 +1495,7 @@ export async function attachPurchasePaymentSummaries<
       paymentStatus,
       creditUsed: creditUsedDec.toFixed(2),
       excessCredit: excessCreditDec.toFixed(2),
+      excessWaived: excessWaivedDec.toFixed(2),
       writeOffAmount: writeOffDec.toFixed(2),
     };
   });

@@ -101,6 +101,8 @@ export function MonthGrid({
               key={day.toISOString()}
               type="button"
               disabled={isDisabled}
+              aria-label={format(day, "dd MMMM yyyy")}
+              aria-pressed={Boolean(isSelected)}
               onClick={() => !isDisabled && onSelectDay(day)}
               className={cn(
                 "h-8 w-8 rounded-md text-xs font-medium transition-colors",

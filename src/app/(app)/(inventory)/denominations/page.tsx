@@ -51,6 +51,7 @@ export default async function DenominationsPage() {
       id: p.id,
       label: p.label,
       fineness: p.fineness.toString(),
+      isActive: p.isActive,
     })),
   }));
 

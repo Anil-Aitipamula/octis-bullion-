@@ -167,17 +167,12 @@ export function mapSaleToTaxInvoice(opts: {
     const weight = num(item.weightGrams);
     const metalBits = [item.metalName, item.purityLabel].filter(Boolean).join(" ");
     const name = (item.itemName || "").trim() || metalBits || "Bullion";
-    const code = (item.itemCode || "").trim();
-    const codePart = code
-      ? ` (${code}${metalBits && item.itemName ? ` · ${metalBits}` : ""})`
-      : metalBits && item.itemName
-        ? ` (${metalBits})`
-        : "";
+    const descSuffix = metalBits && item.itemName ? ` (${metalBits})` : "";
     const amount = billing.subtotal.gt(0)
       ? billing.subtotal.toNumber()
       : num(item.totalAmount);
     lines.push({
-      description: `${name}${codePart}`.trim(),
+      description: `${name}${descSuffix}`.trim(),
       pcs: Math.max(1, Math.round(num(item.quantity) || 1)),
       hsn: hsnForMetal(item.itemName || item.metalName || item.metalCode),
       rate: num(item.ratePerGram),
@@ -266,10 +261,8 @@ export function mapPurchaseToTaxInvoice(opts: {
   const split = gstPrintSplit(billing.gstPct, billing.gstAmount);
   const metalBits = [opts.metalName, opts.purityLabel].filter(Boolean).join(" ");
   const name = (opts.itemName || "").trim() || metalBits || "Bullion";
-  const code = (opts.itemCode || "").trim();
   const description = [
     name,
-    code ? `(${code})` : null,
     metalBits && opts.itemName ? metalBits : null,
   ]
     .filter(Boolean)
@@ -348,9 +341,7 @@ export function mapExchangeToTaxInvoice(opts: {
     const fine = num(item.fineWeight);
     const touch = num(item.actualTouch || item.touch);
     const name = (item.itemName || "").trim() || opts.metalName || "Exchange metal";
-    const code = (item.itemCode || "").trim();
     const bits = [
-      code ? `(${code})` : null,
       touch > 0 ? `@ ${touch.toFixed(2)}%` : null,
       fine > 0 ? `Fine ${fine.toFixed(3)}g` : null,
     ]

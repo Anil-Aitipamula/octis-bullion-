@@ -33,6 +33,8 @@ export async function createSaleDraftAction(formData: unknown) {
       buyerName: parsed.buyerName,
       buyerContact: parsed.buyerContact,
       counterpartyId: parsed.counterpartyId || undefined,
+      bookedForCounterpartyId: parsed.bookedForCounterpartyId || undefined,
+      bookedForName: parsed.bookedForName || undefined,
       metalId: parsed.metalId,
       purityId: parsed.purityId,
       weightGrams: parsed.weightGrams,
@@ -84,6 +86,8 @@ export async function createAndPostSaleAction(formData: unknown) {
       buyerName: parsed.buyerName,
       buyerContact: parsed.buyerContact,
       counterpartyId: parsed.counterpartyId || undefined,
+      bookedForCounterpartyId: parsed.bookedForCounterpartyId || undefined,
+      bookedForName: parsed.bookedForName || undefined,
       metalId: parsed.metalId,
       purityId: parsed.purityId,
       weightGrams: parsed.weightGrams,
@@ -141,12 +145,28 @@ export async function updateSaleAction(formData: unknown) {
   try {
     const user = await requireUser();
     const parsed = UpdateSaleSchema.parse(formData);
-    const { id, fulfillmentKey, ...rest } = parsed;
+    const {
+      id,
+      fulfillmentKey,
+      cashAmount,
+      bankAmount,
+      creditUsed,
+      creditBook,
+      writeOffAmount,
+      bankAccountId,
+      ...rest
+    } = parsed;
     const fulfillment =
       fulfillmentKey != null ? flagsFromFulfillmentKey(fulfillmentKey) : {};
 
     const updated = await updateSale(user.id, user.role, id, {
       ...rest,
+      cashAmount: cashAmount ?? undefined,
+      bankAmount: bankAmount ?? undefined,
+      creditUsed: creditUsed ?? undefined,
+      creditBook: creditBook ?? undefined,
+      writeOffAmount: writeOffAmount ?? undefined,
+      bankAccountId: bankAccountId ?? undefined,
       ...fulfillment,
     });
 

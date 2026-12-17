@@ -27,7 +27,13 @@ import {
   createDenomination,
   calculateDenominationBreakdown,
   getDenominationRateBoard,
+  listDenominations,
+  updateDenomination,
+  assertDenominationAvailable,
 } from "../../src/backend/services/denomination-service";
+import { ensurePurityRow, ensureStandardPurities } from "../../src/backend/services/ensure-standard-purities";
+import { setPurityActive } from "../../src/backend/services/master-service";
+import { defaultPurityId, findPurityRow } from "../../src/shared/purity/match";
 import {
   calculatePhysicalBalance,
   recordCashClosing,
@@ -298,6 +304,39 @@ describe("Bullion — P1 Advanced Trading & Operational Modules", () => {
       expect(bar100?.premiumAmount).toBe(1800);
       expect(bar100?.totalAmount).toBe(801800);
       expect(bar100?.effectiveRatePerGram).toBe(8018);
+    });
+
+    it("keeps disabled coins and purities out of transaction selections", async () => {
+      const filters = { metalId: goldMetal.id, purityId: gold24k.id, isActive: true };
+      const catalogue = await listDenominations(filters);
+      const coin = catalogue.find((row) => row.type === "COIN")!;
+      const bar = catalogue.find((row) => row.type === "BAR")!;
+
+      await updateDenomination(testUser.id, "ADMIN", { id: coin.id, isActive: false });
+      try {
+        expect((await listDenominations(filters)).map((row) => row.id)).not.toContain(coin.id);
+        await expect(sequelize.transaction((t) =>
+          assertDenominationAvailable(t, coin.id, goldMetal.id, gold24k.id),
+        )).rejects.toThrow("Select an available coin or bar");
+        const board = await getDenominationRateBoard(goldMetal.id, gold24k.id, 8000);
+        expect(board.items.map((row) => row.id)).not.toContain(coin.id);
+      } finally {
+        await updateDenomination(testUser.id, "ADMIN", { id: coin.id, isActive: true });
+      }
+
+      await setPurityActive(testUser.id, "ADMIN", gold24k.id, false);
+      try {
+        const inactivePurity = await gold24k.reload();
+        expect(defaultPurityId([inactivePurity], "GOLD")).toBe("");
+        expect(findPurityRow([inactivePurity], "24K", "GOLD")).toBeUndefined();
+        await expect(ensurePurityRow(goldMetal.id, "24K")).rejects.toThrow("disabled in Settings");
+        await ensureStandardPurities();
+        expect((await gold24k.reload()).isActive).toBe(false);
+        expect(await listDenominations(filters)).toHaveLength(0);
+        expect((await listDenominations({ metalId: goldMetal.id })).map((row) => row.id)).toContain(bar.id);
+      } finally {
+        await setPurityActive(testUser.id, "ADMIN", gold24k.id, true);
+      }
     });
   });
 

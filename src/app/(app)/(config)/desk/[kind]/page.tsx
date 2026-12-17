@@ -29,7 +29,7 @@ export default async function DeskPage({
   const [rows, parties, metals, sales] = await Promise.all([
     listOperationalRecords(kind, { q: query.q, status: query.status, dateFrom, dateTo }),
     Counterparty.findAll({ where: { isActive: true }, attributes: ["id", "name"], order: [["name", "ASC"]] }),
-    Metal.findAll({ where: { isActive: true }, include: [{ model: Purity, as: "purities" }], order: [["name", "ASC"]] }),
+    Metal.findAll({ where: { isActive: true }, include: [{ model: Purity, as: "purities", where: { isActive: true }, required: false }], order: [["name", "ASC"]] }),
     kind === "order" ? Sale.findAll({ where: { status: "POSTED" }, attributes: ["id", "invoiceNumber", "counterpartyId", "weightGrams"], order: [["date", "DESC"]], limit: 40 }) : Promise.resolve([]),
   ]);
   const notes: Record<string, string> = {

@@ -40,6 +40,11 @@ import {
   reverseCreditForWhereInTransaction,
   type PartyCreditBook,
 } from "./party-credit-service";
+import {
+  createDocWriteOffInTransaction,
+  reverseWriteOffsForWhereInTransaction,
+  sumDocWaivedExcess,
+} from "./writeoff-helpers";
 
 export interface CreatePaymentInput {
   type: "PAYMENT_MADE" | "PAYMENT_RECEIVED";
@@ -51,6 +56,7 @@ export interface CreatePaymentInput {
   referenceNumber?: string | null;
   linkedPurchaseId?: string | null;
   linkedSaleId?: string | null;
+  writeOffAmount?: number | string | null;
   cashDenominations?: CashDenominationBreakdown | null;
   notes?: string | null;
   createdById: string;
@@ -270,12 +276,24 @@ export async function createPaymentInTransaction(
   let linkedSale: Sale | null = null;
   let linkedPurchase: Purchase | null = null;
   let priorLinkedPaid = new Decimal(0);
+  let priorWaivedExcess = new Decimal(0);
   let priorCustomerOpen = new Decimal(0);
   let priorVendorOpen = new Decimal(0);
+  const rawWriteOff = new Decimal(input.writeOffAmount || 0).toDecimalPlaces(2);
+  if (!rawWriteOff.isFinite() || rawWriteOff.lt(0)) {
+    throw new Error("Write-off amount cannot be negative.");
+  }
+  if (rawWriteOff.gt(0) && (voucherKind !== VOUCHER_KIND.PARTY || (!input.linkedSaleId && !input.linkedPurchaseId))) {
+    throw new Error("Link a sale or purchase bill to apply a bill-wise write-off.");
+  }
+  if ((input.linkedSaleId && input.type !== "PAYMENT_RECEIVED") ||
+      (input.linkedPurchaseId && input.type !== "PAYMENT_MADE")) {
+    throw new Error("Link a receipt to a sale or a payment to a purchase.");
+  }
 
   if (input.linkedPurchaseId) {
     linkedPurchase = await Purchase.findByPk(input.linkedPurchaseId, {
-      attributes: ["id", "invoiceNumber", "status", "totalAmount", "creditUsed", "excessCredit"],
+      attributes: ["id", "invoiceNumber", "status", "totalAmount", "creditUsed", "excessCredit", "writeOffAmount"],
       transaction: t,
       lock: t.LOCK.UPDATE,
     });
@@ -283,12 +301,16 @@ export async function createPaymentInTransaction(
     if (linkedPurchase.status === "CANCELLED") throw new Error("Cannot post a payment against a cancelled purchase.");
     if (!input.skipCreditTracking) {
       priorLinkedPaid = await sumLinkedPayments({ purchaseId: linkedPurchase.id }, t);
+      priorWaivedExcess = await sumDocWaivedExcess(
+        { purchaseId: linkedPurchase.id, book: "RECEIVABLE" },
+        t,
+      );
     }
   }
 
   if (input.linkedSaleId) {
     linkedSale = await Sale.findByPk(input.linkedSaleId, {
-      attributes: ["id", "invoiceNumber", "status", "totalAmount", "creditUsed", "excessCredit"],
+      attributes: ["id", "invoiceNumber", "status", "totalAmount", "creditUsed", "excessCredit", "writeOffAmount"],
       transaction: t,
       lock: t.LOCK.UPDATE,
     });
@@ -296,6 +318,47 @@ export async function createPaymentInTransaction(
     if (linkedSale.status === "CANCELLED") throw new Error("Cannot post a receipt against a cancelled sale.");
     if (!input.skipCreditTracking) {
       priorLinkedPaid = await sumLinkedPayments({ saleId: linkedSale.id }, t);
+      priorWaivedExcess = await sumDocWaivedExcess(
+        { saleId: linkedSale.id, book: "PAYABLE" },
+        t,
+      );
+    }
+  }
+
+  let effectiveWriteOff = new Decimal(0);
+  let effectiveExcessWriteOff = new Decimal(0);
+  if (rawWriteOff.gt(0)) {
+    const invoice = linkedSale ?? linkedPurchase;
+    if (!invoice) throw new Error("Link a sale or purchase bill to apply a bill-wise write-off.");
+    const priorApplied = Decimal.max(
+      0,
+      priorLinkedPaid.minus(invoice.excessCredit || 0).minus(priorWaivedExcess),
+    )
+      .plus(invoice.creditUsed || 0)
+      .plus(invoice.writeOffAmount || 0);
+    const remainingDue = Decimal.max(0, new Decimal(invoice.totalAmount || 0).minus(priorApplied));
+    const shortfall = Decimal.max(0, remainingDue.minus(amountDec)).toDecimalPlaces(2);
+    const rawExcess = Decimal.max(0, amountDec.minus(remainingDue)).toDecimalPlaces(2);
+    const excessAmt = rawExcess.gt(0.009) ? rawExcess : new Decimal(0);
+
+    if (shortfall.gt(0)) {
+      if (rawWriteOff.gt(shortfall.plus(0.009))) {
+        throw new Error(
+          `Write-off (₹${rawWriteOff.toFixed(2)}) cannot exceed the remaining unpaid balance on ${invoice.invoiceNumber} (₹${shortfall.toFixed(2)}).`,
+        );
+      }
+      effectiveWriteOff = Decimal.min(rawWriteOff, shortfall).toDecimalPlaces(2);
+    } else if (excessAmt.gt(0)) {
+      if (rawWriteOff.gt(excessAmt.plus(0.009))) {
+        throw new Error(
+          `Write-off (₹${rawWriteOff.toFixed(2)}) cannot exceed overpayment excess on ${invoice.invoiceNumber} (₹${excessAmt.toFixed(2)}).`,
+        );
+      }
+      effectiveExcessWriteOff = Decimal.min(rawWriteOff, excessAmt).toDecimalPlaces(2);
+    } else {
+      throw new Error(
+        `Write-off cannot be applied because ${invoice.invoiceNumber} has no remaining balance or overpayment excess.`,
+      );
     }
   }
 
@@ -307,21 +370,80 @@ export async function createPaymentInTransaction(
     !input.linkedPurchaseId &&
     !input.referenceNumber?.startsWith("EX-")
   ) {
-    const [salesSum, purchasesSum, receivedSum, madeSum] = await Promise.all([
+    const [
+      salesSum,
+      salesWriteOffSum,
+      purchasesSum,
+      purchasesWriteOffSum,
+      receivedSum,
+      madeSum,
+      standaloneRecWriteOffSum,
+      standalonePayWriteOffSum,
+      saleExcessPayableWaivedSum,
+      purchaseExcessReceivableWaivedSum,
+    ] = await Promise.all([
       Sale.sum("totalAmount", { where: { counterpartyId: counterparty.id, status: "POSTED" }, transaction: t }),
+      Sale.sum("writeOffAmount", { where: { counterpartyId: counterparty.id, status: "POSTED" }, transaction: t }),
       Purchase.sum("totalAmount", { where: { counterpartyId: counterparty.id, status: "POSTED" }, transaction: t }),
+      Purchase.sum("writeOffAmount", { where: { counterpartyId: counterparty.id, status: "POSTED" }, transaction: t }),
       Payment.sum("amount", { where: { counterpartyId: counterparty.id, type: "PAYMENT_RECEIVED", status: "POSTED" }, transaction: t }),
       Payment.sum("amount", { where: { counterpartyId: counterparty.id, type: "PAYMENT_MADE", status: "POSTED" }, transaction: t }),
+      PartyWriteOff.sum("amount", {
+        where: {
+          counterpartyId: counterparty.id,
+          book: "RECEIVABLE",
+          saleId: null,
+          purchaseId: null,
+          exchangeId: null,
+          status: "POSTED",
+        },
+        transaction: t,
+      }),
+      PartyWriteOff.sum("amount", {
+        where: {
+          counterpartyId: counterparty.id,
+          book: "PAYABLE",
+          saleId: null,
+          purchaseId: null,
+          exchangeId: null,
+          status: "POSTED",
+        },
+        transaction: t,
+      }),
+      PartyWriteOff.sum("amount", {
+        where: {
+          counterpartyId: counterparty.id,
+          book: "PAYABLE",
+          saleId: { [Op.ne]: null },
+          status: "POSTED",
+        },
+        transaction: t,
+      }),
+      PartyWriteOff.sum("amount", {
+        where: {
+          counterpartyId: counterparty.id,
+          book: "RECEIVABLE",
+          purchaseId: { [Op.ne]: null },
+          status: "POSTED",
+        },
+        transaction: t,
+      }),
     ]);
     priorCustomerOpen = Decimal.max(
       0,
       new Decimal(salesSum || 0)
+        .minus(salesWriteOffSum || 0)
+        .minus(standaloneRecWriteOffSum || 0)
+        .plus(saleExcessPayableWaivedSum || 0)
         .plus(counterparty.openingDebit || 0)
         .minus(receivedSum || 0),
     );
     priorVendorOpen = Decimal.max(
       0,
       new Decimal(purchasesSum || 0)
+        .minus(purchasesWriteOffSum || 0)
+        .minus(standalonePayWriteOffSum || 0)
+        .plus(purchaseExcessReceivableWaivedSum || 0)
         .plus(counterparty.openingCredit || 0)
         .minus(madeSum || 0),
     );
@@ -345,6 +467,8 @@ export async function createPaymentInTransaction(
       referenceNumber: input.referenceNumber?.trim() || null,
       linkedPurchaseId: input.linkedPurchaseId || null,
       linkedSaleId: input.linkedSaleId || null,
+      writeOffAmount: effectiveWriteOff.toFixed(2),
+      excessWriteOffAmount: effectiveExcessWriteOff.toFixed(2),
       cashDenominations: input.cashDenominations || null,
       voucherKind,
       expenseCategory: isShopExpense ? input.expenseCategory!.trim() : null,
@@ -374,11 +498,35 @@ export async function createPaymentInTransaction(
 
   if (!input.skipCreditTracking && voucherKind === VOUCHER_KIND.PARTY && counterparty) {
     if (input.type === "PAYMENT_RECEIVED" && linkedSale) {
-      const priorApplied = Decimal.max(0, priorLinkedPaid.minus(linkedSale.excessCredit || 0)).plus(
-        linkedSale.creditUsed || 0,
-      );
+      if (effectiveWriteOff.gt(0)) {
+        linkedSale.writeOffAmount = new Decimal(linkedSale.writeOffAmount || 0)
+          .plus(effectiveWriteOff)
+          .toFixed(2);
+        await linkedSale.save({ transaction: t });
+      }
+      if (effectiveExcessWriteOff.gt(0)) {
+        await createDocWriteOffInTransaction(t, {
+          counterpartyId: counterparty.id,
+          book: "PAYABLE",
+          amount: effectiveExcessWriteOff,
+          actorId: input.createdById,
+          date: payment.date,
+          saleId: linkedSale.id,
+          paymentId: payment.id,
+          reason: `Overpayment excess waived on ${linkedSale.invoiceNumber}`,
+        });
+      }
+      const priorApplied = Decimal.max(
+        0,
+        priorLinkedPaid.minus(linkedSale.excessCredit || 0).minus(priorWaivedExcess),
+      )
+        .plus(linkedSale.creditUsed || 0)
+        .plus(linkedSale.writeOffAmount || 0);
       const remainingDue = Decimal.max(0, new Decimal(linkedSale.totalAmount || 0).minus(priorApplied));
-      const excess = amountDec.minus(remainingDue).toDecimalPlaces(2);
+      const excess = Decimal.max(
+        0,
+        amountDec.minus(remainingDue).minus(effectiveExcessWriteOff),
+      ).toDecimalPlaces(2);
       if (excess.gt(0.009)) {
         linkedSale.excessCredit = new Decimal(linkedSale.excessCredit || 0).plus(excess).toFixed(2);
         await linkedSale.save({ transaction: t });
@@ -394,11 +542,35 @@ export async function createPaymentInTransaction(
         });
       }
     } else if (input.type === "PAYMENT_MADE" && linkedPurchase) {
-      const priorApplied = Decimal.max(0, priorLinkedPaid.minus(linkedPurchase.excessCredit || 0)).plus(
-        linkedPurchase.creditUsed || 0,
-      );
+      if (effectiveWriteOff.gt(0)) {
+        linkedPurchase.writeOffAmount = new Decimal(linkedPurchase.writeOffAmount || 0)
+          .plus(effectiveWriteOff)
+          .toFixed(2);
+        await linkedPurchase.save({ transaction: t });
+      }
+      if (effectiveExcessWriteOff.gt(0)) {
+        await createDocWriteOffInTransaction(t, {
+          counterpartyId: counterparty.id,
+          book: "RECEIVABLE",
+          amount: effectiveExcessWriteOff,
+          actorId: input.createdById,
+          date: payment.date,
+          purchaseId: linkedPurchase.id,
+          paymentId: payment.id,
+          reason: `Overpayment excess waived on ${linkedPurchase.invoiceNumber}`,
+        });
+      }
+      const priorApplied = Decimal.max(
+        0,
+        priorLinkedPaid.minus(linkedPurchase.excessCredit || 0).minus(priorWaivedExcess),
+      )
+        .plus(linkedPurchase.creditUsed || 0)
+        .plus(linkedPurchase.writeOffAmount || 0);
       const remainingDue = Decimal.max(0, new Decimal(linkedPurchase.totalAmount || 0).minus(priorApplied));
-      const excess = amountDec.minus(remainingDue).toDecimalPlaces(2);
+      const excess = Decimal.max(
+        0,
+        amountDec.minus(remainingDue).minus(effectiveExcessWriteOff),
+      ).toDecimalPlaces(2);
       if (excess.gt(0.009)) {
         linkedPurchase.excessCredit = new Decimal(linkedPurchase.excessCredit || 0).plus(excess).toFixed(2);
         await linkedPurchase.save({ transaction: t });
@@ -598,8 +770,12 @@ export async function refreshInvoicePaymentDoneFlag(
         attributes: ["amount"],
         transaction: t,
       });
+      const waived = await sumDocWaivedExcess(
+        { purchaseId: linkedPurchaseId, book: "RECEIVABLE" },
+        t,
+      );
       const paid = rows.reduce((sum, row) => sum.plus(row.amount || 0), new Decimal(0));
-      const applied = Decimal.max(0, paid.minus(purchase.excessCredit || 0))
+      const applied = Decimal.max(0, paid.minus(purchase.excessCredit || 0).minus(waived))
         .plus(purchase.creditUsed || 0)
         .plus(purchase.writeOffAmount || 0);
       const total = new Decimal(purchase.totalAmount || 0);
@@ -622,8 +798,9 @@ export async function refreshInvoicePaymentDoneFlag(
         attributes: ["amount"],
         transaction: t,
       });
+      const waived = await sumDocWaivedExcess({ saleId: linkedSaleId, book: "PAYABLE" }, t);
       const paid = rows.reduce((sum, row) => sum.plus(row.amount || 0), new Decimal(0));
-      const applied = Decimal.max(0, paid.minus(sale.excessCredit || 0))
+      const applied = Decimal.max(0, paid.minus(sale.excessCredit || 0).minus(waived))
         .plus(sale.creditUsed || 0)
         .plus(sale.writeOffAmount || 0);
       const total = new Decimal(sale.totalAmount || 0);
@@ -682,8 +859,7 @@ export async function editPayment(
     const currentTime = original.updatedAt.getTime();
     const expectedTime = expectedUpdatedAt.getTime();
     const sameVersion = currentTime === expectedTime ||
-      (sequelize.getDialect() === "mysql" && currentTime % 1000 === 0 &&
-        Math.floor(currentTime / 1000) === Math.floor(expectedTime / 1000));
+      Math.floor(currentTime / 1000) === Math.floor(expectedTime / 1000);
     if (!sameVersion) {
       throw new Error("This voucher has changed. Reopen it before saving.");
     }
@@ -699,10 +875,15 @@ export async function editPayment(
     if (referenceNumber !== original.referenceNumber && (fromExchange || referenceNumber?.startsWith("EX-"))) {
       throw new Error("Exchange references are managed by the Exchange voucher.");
     }
+    const nextWriteOff = new Decimal(input.writeOffAmount || 0).toDecimalPlaces(2);
+    const originalTotalWriteOff = new Decimal(original.writeOffAmount || 0)
+      .plus(original.excessWriteOffAmount || 0)
+      .toDecimalPlaces(2);
     const financialChange =
       input.type !== original.type ||
       (input.counterpartyId || null) !== original.counterpartyId ||
       !amount.eq(original.amount) ||
+      !nextWriteOff.eq(originalTotalWriteOff) ||
       shopCalendarDay(date) !== shopCalendarDay(new Date(original.date)) ||
       input.paymentMode !== original.paymentMode ||
       (input.bankAccountId || null) !== original.bankAccountId ||
@@ -759,6 +940,7 @@ export async function editPayment(
       ? await PartyCreditEntry.findOne({
           where: { paymentId: original.id, entryType: "OVERPAYMENT" },
           attributes: ["creditBook"],
+          order: [["createdAt", "DESC"]],
           transaction: t,
         })
       : null;
@@ -770,11 +952,26 @@ export async function editPayment(
       date,
       linkedCreditBook: originalCredit?.creditBook,
     });
+    const rewrittenBankCount = await BankLedger.count({
+      where: { paymentId: rewritten.id },
+      transaction: t,
+    });
+    if (rewrittenBankCount > 0) {
+      // Remove the net-zero posting/reversal pair on original.id before promoting the replacement bank row.
+      await BankLedger.destroy({
+        where: { paymentId: original.id },
+        transaction: t,
+      });
+    }
     await BankLedger.update(
       { paymentId: original.id },
       { where: { paymentId: rewritten.id }, transaction: t },
     );
     await PartyCreditEntry.update(
+      { paymentId: original.id },
+      { where: { paymentId: rewritten.id }, transaction: t },
+    );
+    await PartyWriteOff.update(
       { paymentId: original.id },
       { where: { paymentId: rewritten.id }, transaction: t },
     );
@@ -789,6 +986,8 @@ export async function editPayment(
       referenceNumber: rewritten.referenceNumber,
       linkedPurchaseId: rewritten.linkedPurchaseId,
       linkedSaleId: rewritten.linkedSaleId,
+      writeOffAmount: rewritten.writeOffAmount,
+      excessWriteOffAmount: rewritten.excessWriteOffAmount,
       cashDenominations: rewritten.cashDenominations,
       voucherKind: rewritten.voucherKind,
       expenseCategory: rewritten.expenseCategory,
@@ -867,6 +1066,14 @@ export async function cancelPayment(
   return await runTransaction(async (t) => {
     const payment = await Payment.findByPk(paymentId, { transaction: t, lock: t.LOCK.UPDATE });
     if (!payment) throw new Error("Payment record not found");
+    const settlement = await PartySettlement.findOne({
+      where: { linkedPaymentId: payment.id, status: "POSTED" },
+      attributes: ["settlementNumber"],
+      transaction: t,
+    });
+    if (settlement) {
+      throw new Error(`Delete and reverse settlement ${settlement.settlementNumber} from the Settlements register.`);
+    }
 
     return reversePaymentInTransaction(t, payment, cancelledById, reason);
   });
@@ -896,10 +1103,19 @@ async function reversePaymentInTransaction(
     { transaction: t }
   );
   if (payment.bankAccountId) {
-    const posting = correction
-      ? await BankLedger.findOne({ where: { paymentId: payment.id, entryType: "POSTING" }, transaction: t })
+    const existingReversal = correction
+      ? await BankLedger.findOne({
+          where: { paymentId: payment.id, entryType: "REVERSAL" },
+          attributes: ["id"],
+          transaction: t,
+        })
       : null;
-    if (!correction || posting) {
+    const posting = await BankLedger.findOne({
+      where: { paymentId: payment.id, entryType: "POSTING" },
+      order: [["createdAt", "DESC"]],
+      transaction: t,
+    });
+    if ((!correction || posting) && !existingReversal) {
       const direction = posting?.direction ?? (payment.type === "PAYMENT_RECEIVED" ? "CREDIT" : "DEBIT");
       await BankLedger.create({
         bankAccountId: posting?.bankAccountId ?? payment.bankAccountId,
@@ -912,13 +1128,27 @@ async function reversePaymentInTransaction(
     }
   }
 
-  // Reconcile store/vendor credit tied to this payment
+  const paymentWriteOff = new Decimal(payment.writeOffAmount || 0).toDecimalPlaces(2);
+  await reverseWriteOffsForWhereInTransaction(t, { paymentId: payment.id }, cancelledById, reason);
+
+  // Reconcile store/vendor credit and bill-wise write-off tied to this payment
   if (payment.linkedSaleId && payment.counterpartyId) {
     const sale = await Sale.findByPk(payment.linkedSaleId, { transaction: t, lock: t.LOCK.UPDATE });
     if (sale) {
+      if (paymentWriteOff.gt(0)) {
+        sale.writeOffAmount = Decimal.max(
+          0,
+          new Decimal(sale.writeOffAmount || 0).minus(paymentWriteOff),
+        ).toFixed(2);
+        await sale.save({ transaction: t });
+      }
+      const waivedOnDoc = await sumDocWaivedExcess({ saleId: sale.id, book: "PAYABLE" }, t);
       const prevExcess = new Decimal(sale.excessCredit || 0).toDecimalPlaces(2);
       const remaining = await sumLinkedPayments({ saleId: sale.id }, t);
-      const rawSettled = remaining.plus(sale.creditUsed || 0);
+      const rawSettled = remaining
+        .minus(waivedOnDoc)
+        .plus(sale.creditUsed || 0)
+        .plus(sale.writeOffAmount || 0);
       const nextExcess = Decimal.max(0, rawSettled.minus(sale.totalAmount || 0)).toDecimalPlaces(2);
       const delta = prevExcess.minus(nextExcess).toDecimalPlaces(2);
       if (delta.gt(0.009)) {
@@ -938,9 +1168,20 @@ async function reversePaymentInTransaction(
   } else if (payment.linkedPurchaseId && payment.counterpartyId) {
     const purchase = await Purchase.findByPk(payment.linkedPurchaseId, { transaction: t, lock: t.LOCK.UPDATE });
     if (purchase) {
+      if (paymentWriteOff.gt(0)) {
+        purchase.writeOffAmount = Decimal.max(
+          0,
+          new Decimal(purchase.writeOffAmount || 0).minus(paymentWriteOff),
+        ).toFixed(2);
+        await purchase.save({ transaction: t });
+      }
+      const waivedOnDoc = await sumDocWaivedExcess({ purchaseId: purchase.id, book: "RECEIVABLE" }, t);
       const prevExcess = new Decimal(purchase.excessCredit || 0).toDecimalPlaces(2);
       const remaining = await sumLinkedPayments({ purchaseId: purchase.id }, t);
-      const rawSettled = remaining.plus(purchase.creditUsed || 0);
+      const rawSettled = remaining
+        .minus(waivedOnDoc)
+        .plus(purchase.creditUsed || 0)
+        .plus(purchase.writeOffAmount || 0);
       const nextExcess = Decimal.max(0, rawSettled.minus(purchase.totalAmount || 0)).toDecimalPlaces(2);
       const delta = prevExcess.minus(nextExcess).toDecimalPlaces(2);
       if (delta.gt(0.009)) {
@@ -1033,6 +1274,7 @@ async function deductLinkedCreditForReversal(
       entryType: { [Op.in]: ["OVERPAYMENT", "REVERSAL"] },
     },
     attributes: ["creditBook", "amount", "paymentId", "entryType"],
+    order: [["createdAt", "DESC"]],
     transaction: t,
   });
   const originalBook = entries.find((entry) =>
@@ -1431,6 +1673,19 @@ export async function getPartyOutstanding(counterpartyId: string): Promise<Party
       ratePerGram: p.ratePerGram != null ? String(p.ratePerGram) : null,
       ...invoiceSettlement(p.id, p.paymentMode),
     });
+    const invWriteOff = new Decimal(p.writeOffAmount || 0);
+    if (invWriteOff.gt(0)) {
+      recentTransactions.push({
+        id: `purchase-writeoff-${p.id}`,
+        date: p.date,
+        type: "WRITE_OFF",
+        typeLabel: ledgerTypeLabel("WRITE_OFF"),
+        reference: `${p.invoiceNumber} · Bill write-off`,
+        amount: invWriteOff,
+        status: "POSTED",
+        ...blankDetail,
+      });
+    }
   });
 
   sales.forEach((s) => {
@@ -1447,6 +1702,19 @@ export async function getPartyOutstanding(counterpartyId: string): Promise<Party
       ratePerGram: s.ratePerGram != null ? String(s.ratePerGram) : null,
       ...invoiceSettlement(s.id, s.paymentMode),
     });
+    const invWriteOff = new Decimal(s.writeOffAmount || 0);
+    if (invWriteOff.gt(0)) {
+      recentTransactions.push({
+        id: `sale-writeoff-${s.id}`,
+        date: s.date,
+        type: "WRITE_OFF",
+        typeLabel: ledgerTypeLabel("WRITE_OFF"),
+        reference: `${s.invoiceNumber} · Bill write-off`,
+        amount: invWriteOff,
+        status: "POSTED",
+        ...blankDetail,
+      });
+    }
   });
 
   function paymentLedgerType(

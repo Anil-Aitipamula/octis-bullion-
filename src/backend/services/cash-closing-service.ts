@@ -217,10 +217,18 @@ export async function recordCashClosing(
 /**
  * List recent cash closings
  */
-export async function listCashClosings(limit = 30) {
+export async function listCashClosings(limit = 30, dates?: { from: string; to: string }) {
+  const { from, to } = dates || {};
   return CashClosing.findAll({
     order: [["closingDate", "DESC"], ["createdAt", "DESC"]],
-    limit,
+    ...(from || to ? {
+      where: {
+        closingDate: {
+          ...(from ? { [Op.gte]: from } : {}),
+          ...(to ? { [Op.lte]: to } : {}),
+        },
+      },
+    } : { limit }),
     include: [
       {
         model: User,

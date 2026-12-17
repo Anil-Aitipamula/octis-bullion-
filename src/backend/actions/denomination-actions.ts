@@ -20,6 +20,12 @@ import {
 import { sanitizeErrorMessage } from "@/shared/utils/errors";
 import { serializeForClient } from "@/shared/utils/serialize";
 
+function revalidateDenominationPaths() {
+  for (const path of ["/denominations", "/settings", "/rates", "/purchases", "/sales"]) {
+    revalidatePath(path);
+  }
+}
+
 export async function listDenominationsAction(filters?: {
   metalId?: string;
   purityId?: string;
@@ -50,9 +56,7 @@ export async function createDenominationAction(formData: unknown) {
       isActive: parsed.isActive,
     });
 
-    revalidatePath("/denominations");
-    revalidatePath("/settings");
-    revalidatePath("/rates");
+    revalidateDenominationPaths();
     return { success: true, data: serializeForClient(denom) };
   } catch (err: unknown) {
     return { success: false, error: sanitizeErrorMessage(err, "Failed to create denomination") };
@@ -75,9 +79,7 @@ export async function updateDenominationAction(formData: unknown) {
       isActive: parsed.isActive,
     });
 
-    revalidatePath("/denominations");
-    revalidatePath("/settings");
-    revalidatePath("/rates");
+    revalidateDenominationPaths();
     return { success: true, data: serializeForClient(denom) };
   } catch (err: unknown) {
     return { success: false, error: sanitizeErrorMessage(err, "Failed to update denomination") };
@@ -91,9 +93,7 @@ export async function deleteDenominationAction(formData: unknown) {
 
     await deleteDenomination(user.id, user.role, parsed.id);
 
-    revalidatePath("/denominations");
-    revalidatePath("/settings");
-    revalidatePath("/rates");
+    revalidateDenominationPaths();
     return { success: true };
   } catch (err: unknown) {
     return { success: false, error: sanitizeErrorMessage(err, "Failed to delete denomination") };
@@ -144,7 +144,7 @@ export async function seedStandardDenominationsAction() {
   try {
     const user = await requireAdmin();
     const count = await seedStandardDenominations(user.id);
-    revalidatePath("/denominations");
+    revalidateDenominationPaths();
     return { success: true, count };
   } catch (err: unknown) {
     return { success: false, error: sanitizeErrorMessage(err, "Failed to seed denominations") };

@@ -19,6 +19,17 @@ import {
 import { sanitizeErrorMessage } from "@/shared/utils/errors";
 import { serializeForClient } from "@/shared/utils/serialize";
 
+function revalidateMasterSelections() {
+  for (const path of [
+    "/masters", "/settings", "/purchases", "/sales", "/exchanges", "/refines",
+    "/denominations", "/rates", "/rate-blocks", "/settlements", "/counter",
+    "/stock", "/stock-inventory", "/adjustments", "/stock-closing",
+  ]) {
+    revalidatePath(path);
+  }
+  revalidatePath("/desk/[kind]", "page");
+}
+
 export async function createMetalAction(formData: unknown) {
   try {
     const admin = await requireAdmin();
@@ -57,7 +68,7 @@ export async function toggleMetalActiveAction(metalId: string, isActive: boolean
   try {
     const admin = await requireAdmin();
     const metal = await setMetalActive(admin.id, admin.role, metalId, isActive);
-    revalidatePath("/masters");
+    revalidateMasterSelections();
     return { success: true, data: serializeForClient(metal) };
   } catch (err: unknown) {
     return { success: false, error: sanitizeErrorMessage(err, "Failed to change metal status") };
@@ -107,7 +118,7 @@ export async function togglePurityActiveAction(purityId: string, isActive: boole
   try {
     const admin = await requireAdmin();
     const purity = await setPurityActive(admin.id, admin.role, purityId, isActive);
-    revalidatePath("/masters");
+    revalidateMasterSelections();
     return { success: true, data: serializeForClient(purity) };
   } catch (err: unknown) {
     return { success: false, error: sanitizeErrorMessage(err, "Failed to change purity status") };

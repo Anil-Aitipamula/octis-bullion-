@@ -3,17 +3,27 @@ import { ReportsChrome } from "@/frontend/components/reports/reports-chrome";
 import { listStockMovements } from "@/backend/services/stock-service";
 import { getAllMetals } from "@/backend/services/master-service";
 import { requireUser } from "@/backend/auth/session";
+import { resolveDateRange, shopDayEnd, shopDayStart } from "@/shared/utils/dates";
 import { TransactionsClient } from "./transactions-client";
 
 export const metadata = {
   title: "Stock Ledger — Bullion Reports",
 };
 
-export default async function TransactionsPage() {
+export default async function TransactionsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ dateFrom?: string; dateTo?: string; period?: string }>;
+}) {
   await requireUser();
+  const { from, to } = resolveDateRange(await searchParams);
 
   const [movements, metals] = await Promise.all([
-    listStockMovements({ limit: 200 }),
+    listStockMovements({
+      startDate: from ? shopDayStart(from) : undefined,
+      endDate: to ? shopDayEnd(to) : undefined,
+      limit: from || to ? null : 200,
+    }),
     getAllMetals(true),
   ]);
 

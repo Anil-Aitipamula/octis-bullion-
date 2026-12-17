@@ -68,7 +68,7 @@ export function CashClosingClient({
   userName,
 }: Props) {
   const router = useRouter();
-  const [closings, setClosings] = useState<SerializedClosing[]>(initialClosings);
+  const closings = initialClosings;
   const { dateFrom, dateTo } = useUrlDateRange();
   const visibleClosings = useMemo(
     () => closings.filter((c) => inDateRange(c.closingDate, dateFrom, dateTo)),

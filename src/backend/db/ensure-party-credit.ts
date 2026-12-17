@@ -21,7 +21,7 @@ async function ensureColumn(table: string, name: string, mysqlDdl: string, postg
 }
 
 export function ensurePartyCreditSchema(): Promise<void> {
-  return runEnsureSchemaOnce("partyCredit_v2_writeOff", async () => {
+  return runEnsureSchemaOnce("partyCredit_v3_paymentId", async () => {
     const postgres = sequelize.getDialect() === "postgres";
     if (postgres) {
       await sequelize.query(`
@@ -56,6 +56,7 @@ export function ensurePartyCreditSchema(): Promise<void> {
           "saleId" varchar(191),
           "purchaseId" varchar(191),
           "exchangeId" varchar(191),
+          "paymentId" varchar(191),
           reason varchar(255),
           status varchar(16) NOT NULL DEFAULT 'POSTED',
           "cancelledAt" timestamptz,
@@ -101,6 +102,7 @@ export function ensurePartyCreditSchema(): Promise<void> {
           saleId VARCHAR(191) NULL,
           purchaseId VARCHAR(191) NULL,
           exchangeId VARCHAR(191) NULL,
+          paymentId VARCHAR(191) NULL,
           reason VARCHAR(255) NULL,
           status ENUM('POSTED','CANCELLED') NOT NULL DEFAULT 'POSTED',
           cancelledAt DATETIME NULL,
@@ -117,6 +119,8 @@ export function ensurePartyCreditSchema(): Promise<void> {
 
     await ensureColumn("counterparty", "storeCreditBalance", "DECIMAL(16,2) NOT NULL DEFAULT 0.00", "numeric(16,2) NOT NULL DEFAULT 0");
     await ensureColumn("counterparty", "vendorCreditBalance", "DECIMAL(16,2) NOT NULL DEFAULT 0.00", "numeric(16,2) NOT NULL DEFAULT 0");
+
+    await ensureColumn("party_write_off", "paymentId", "VARCHAR(191) NULL", "varchar(191)");
 
     for (const table of ["sale", "purchase", "exchange_entry"]) {
       await ensureColumn(table, "creditUsed", "DECIMAL(16,2) NOT NULL DEFAULT 0.00", "numeric(16,2) NOT NULL DEFAULT 0");

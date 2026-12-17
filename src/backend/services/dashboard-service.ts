@@ -258,7 +258,11 @@ export async function getDashboardSnapshot(filters: DashboardFilters = {}): Prom
       order: [["date", "DESC"], ["createdAt", "DESC"]],
       limit: 5,
     }),
-    listStockMovements({ limit: 6 }),
+    listStockMovements({
+      limit: 6,
+      startDate: dateFrom ? shopDayStart(dateFrom) : undefined,
+      endDate: dateTo ? shopDayEnd(dateTo) : undefined,
+    }),
     getShopMoneyBalances(),
   ]);
 

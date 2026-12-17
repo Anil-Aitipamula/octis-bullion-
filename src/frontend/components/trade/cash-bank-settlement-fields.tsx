@@ -165,10 +165,16 @@ export function CashBankSettlementFields({
 
   const showBankPicker = settlement.bank.gt(0);
   const showCreditBox = availableCreditDec.gt(0) && Boolean(onCreditUsedChange);
+  const isExcessMode = settlement.remainingBeforeWriteOff.lte(0) && settlement.rawExcess.gt(0);
   const showWriteOffBox =
     Boolean(onWriteOffAmountChange) &&
-    (settlement.remainingBeforeWriteOff.gt(0) || settlement.writeOff.gt(0));
+    (settlement.maxWriteOff.gt(0) || settlement.appliedWriteOff.gt(0));
   const hasExcess = settlement.excessCredit.gt(0) || settlement.excessWaived.gt(0);
+  const creditBookTitle = excessLabel.toLowerCase().includes("vendor")
+    ? "Vendor Credit"
+    : "Store Credit";
+  const displayedWriteOffInput =
+    writeOffAmount || (isExcessMode && waiveExcess ? settlement.rawExcess.toFixed(2) : "");
 
   const fieldClass = compact ? "input-gold input-gold-sm min-w-0" : "input-gold w-full text-sm";
 
@@ -295,10 +301,14 @@ export function CashBankSettlementFields({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <span className="block text-[11px] font-bold text-[var(--brown)]">
-                  Write-off / Waive balance
+                  {isExcessMode
+                    ? `Write-off extra paid (avoid ${creditBookTitle})`
+                    : "Write-off / Close remaining balance"}
                 </span>
                 <span className="block text-[10px] text-[var(--text-muted)]">
-                  Waive unpaid amount (no cash movement)
+                  {isExcessMode
+                    ? `Leave 0 to credit ${formatCurrency(settlement.rawExcess.toFixed(2))} to ${creditBookTitle}; enter up to ${formatCurrency(settlement.rawExcess.toFixed(2))} to write it off`
+                    : "Closes unpaid bill difference (not added to party balance or credit)"}
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
@@ -306,10 +316,11 @@ export function CashBankSettlementFields({
                 <input
                   type="text"
                   inputMode="decimal"
-                  disabled={disabled || settlement.remainingBeforeWriteOff.lte(0)}
-                  value={writeOffAmount}
+                  disabled={disabled || settlement.maxWriteOff.lte(0)}
+                  value={displayedWriteOffInput}
                   onChange={(e) => {
                     const raw = e.target.value;
+                    if (waiveExcess) onWaiveExcessChange?.(false);
                     if (raw === "" || raw === ".") {
                       onWriteOffAmountChange?.(raw);
                       return;
@@ -318,8 +329,8 @@ export function CashBankSettlementFields({
                       const val = new Decimal(raw);
                       if (!val.isFinite() || val.lt(0)) return;
                       onWriteOffAmountChange?.(
-                        val.gt(settlement.remainingBeforeWriteOff)
-                          ? settlement.remainingBeforeWriteOff.toFixed(2)
+                        val.gt(settlement.maxWriteOff)
+                          ? settlement.maxWriteOff.toFixed(2)
                           : raw,
                       );
                     } catch {
@@ -329,23 +340,28 @@ export function CashBankSettlementFields({
                   placeholder="0"
                   className="input-gold h-7 w-24 text-right font-mono text-xs"
                 />
-                {settlement.balanceDue.gt(0) && (
+                {((isExcessMode && settlement.excessCredit.gt(0)) ||
+                  (!isExcessMode && settlement.balanceDue.gt(0))) && (
                   <button
                     type="button"
                     disabled={disabled}
-                    onClick={() =>
-                      onWriteOffAmountChange?.(settlement.remainingBeforeWriteOff.toFixed(2))
-                    }
+                    onClick={() => {
+                      if (waiveExcess) onWaiveExcessChange?.(false);
+                      onWriteOffAmountChange?.(settlement.maxWriteOff.toFixed(2));
+                    }}
                     className="rounded border border-[#d6b372] bg-[#fdf8f0] px-2 py-1 text-[10px] font-bold text-[#8b4513] hover:bg-[#f7ebd4] disabled:opacity-40 cursor-pointer"
                   >
-                    Waive {formatCurrency(settlement.remainingBeforeWriteOff.toFixed(2))}
+                    Write off {formatCurrency(settlement.maxWriteOff.toFixed(2))}
                   </button>
                 )}
-                {settlement.writeOff.gt(0) && (
+                {settlement.appliedWriteOff.gt(0) && (
                   <button
                     type="button"
                     disabled={disabled}
-                    onClick={() => onWriteOffAmountChange?.("")}
+                    onClick={() => {
+                      onWriteOffAmountChange?.("");
+                      if (waiveExcess) onWaiveExcessChange?.(false);
+                    }}
                     className="rounded border border-[var(--gs-border)] px-1.5 py-1 text-[10px] font-semibold text-[var(--brown)] hover:bg-white disabled:opacity-40 cursor-pointer"
                   >
                     Clear
@@ -429,43 +445,23 @@ export function CashBankSettlementFields({
             </span>
           </div>
           {hasExcess && (
-            <div
-              className={`flex flex-wrap items-center justify-between gap-2 rounded px-1.5 py-1 font-bold ${
-                settlement.excessWaived.gt(0)
-                  ? "bg-amber-50 text-amber-900"
-                  : "bg-emerald-50 text-emerald-800"
-              }`}
-            >
-              <span>
-                {settlement.excessWaived.gt(0)
-                  ? "Excess written off (not credited)"
-                  : excessLabel}
-              </span>
-              <div className="flex items-center gap-2">
-                <span className="font-mono">
-                  +
-                  {formatCurrency(
-                    (settlement.excessWaived.gt(0)
-                      ? settlement.excessWaived
-                      : settlement.excessCredit
-                    ).toFixed(2),
-                  )}
-                </span>
-                {onWaiveExcessChange && (
-                  <button
-                    type="button"
-                    disabled={disabled}
-                    onClick={() => onWaiveExcessChange(!waiveExcess)}
-                    className={`rounded border px-1.5 py-0.5 text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-40 ${
-                      waiveExcess
-                        ? "border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-50"
-                        : "border-amber-300 bg-white text-amber-800 hover:bg-amber-50"
-                    }`}
-                  >
-                    {waiveExcess ? "Keep credit" : "Write off"}
-                  </button>
-                )}
-              </div>
+            <div className="space-y-1">
+              {settlement.excessCredit.gt(0) && (
+                <div className="flex items-center justify-between gap-2 rounded bg-emerald-50 px-1.5 py-1 font-bold text-emerald-800">
+                  <span>{excessLabel}</span>
+                  <span className="font-mono">
+                    +{formatCurrency(settlement.excessCredit.toFixed(2))}
+                  </span>
+                </div>
+              )}
+              {settlement.excessWaived.gt(0) && (
+                <div className="flex items-center justify-between gap-2 rounded bg-amber-50 px-1.5 py-1 font-bold text-amber-900">
+                  <span>Excess written off (not credited)</span>
+                  <span className="font-mono">
+                    {formatCurrency(settlement.excessWaived.toFixed(2))}
+                  </span>
+                </div>
+              )}
             </div>
           )}
           <div className="flex justify-between gap-2 font-bold">

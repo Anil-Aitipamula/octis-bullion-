@@ -33,6 +33,7 @@ import {
 } from "@/backend/db";
 import { ensureSaleItemSchema } from "@/backend/db/ensure-sale-item";
 import { ensureSaleSchema } from "@/backend/db/ensure-sale";
+import { syncSavedItemNames } from "./item-name-service";
 import { ensurePaymentSchema } from "@/backend/db/ensure-payment";
 import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
 import {
@@ -44,12 +45,15 @@ import {
   createPartyWriteOffInTransaction,
   reverseWriteOffsForWhereInTransaction,
 } from "./party-writeoff-service";
+import { sumDocWaivedExcess, sumDocWaivedExcessMap } from "./writeoff-helpers";
 import { resolvePartyCreditBook, type PartyCreditBook } from "@/shared/utils/party-credit-book";
 import { shopDayEnd, shopDayStart } from "@/shared/utils/dates";
 import { writeAudit } from "./audit-service";
 import { ensureOperationalSchema } from "@/backend/db/ensure-operational";
 import { reverseOrderFulfilmentsForSale } from "./order-fulfilment";
 import { assertMetalActive, assertPurityActive } from "./master-service";
+import { assertDenominationAvailable } from "./denomination-service";
+import { resolveBookedForTracking } from "./counterparty-service";
 import {
   assertSufficientStock,
   UnauthorizedError,
@@ -103,6 +107,8 @@ export interface CreateSaleInput {
   buyerName: string;
   buyerContact?: string;
   counterpartyId?: string;
+  bookedForCounterpartyId?: string;
+  bookedForName?: string;
   metalId?: string;
   purityId?: string;
   /** Passed as string to preserve Decimal precision */
@@ -335,10 +341,11 @@ export async function createSale(
   const lines = prepareLines(input, isUnfixed);
   const header = headerFromLines(lines);
 
-  return runTransaction(async (t) => {
+  const created = await runTransaction(async (t) => {
     for (const line of lines) {
       await assertMetalActive(t, line.metalId);
       await assertPurityActive(t, line.purityId, line.metalId);
+      await assertDenominationAvailable(t, line.denominationId, line.metalId, line.purityId);
     }
 
     const invoiceNumber = await resolveVoucherNumber(
@@ -346,6 +353,11 @@ export async function createSale(
       input.invoiceNumber,
       input.date,
       { transaction: t },
+    );
+    const bookedFor = await resolveBookedForTracking(
+      t,
+      input.bookedForCounterpartyId,
+      input.bookedForName,
     );
 
     const sale = await Sale.create(
@@ -355,6 +367,8 @@ export async function createSale(
         buyerName: input.buyerName,
         buyerContact: input.buyerContact || null,
         counterpartyId: input.counterpartyId || null,
+        bookedForCounterpartyId: bookedFor.bookedForCounterpartyId,
+        bookedForName: bookedFor.bookedForName,
         metalId: header.metalId,
         purityId: header.purityId,
         weightGrams: header.weightGrams,
@@ -417,6 +431,8 @@ export async function createSale(
 
     return sale.get({ plain: true });
   });
+  await syncSavedItemNames(lines.map((l) => l.itemName), actorId);
+  return created;
 }
 
 /**
@@ -444,10 +460,11 @@ export async function createAndPostSale(
     waiveExcess: input.waiveExcess,
   }).paymentMode;
 
-  return runTransaction(async (t) => {
+  const result = await runTransaction(async (t) => {
     for (const line of lines) {
       await assertMetalActive(t, line.metalId);
       await assertPurityActive(t, line.purityId, line.metalId);
+      await assertDenominationAvailable(t, line.denominationId, line.metalId, line.purityId);
     }
 
     const invoiceNumber = await resolveVoucherNumber(
@@ -455,6 +472,11 @@ export async function createAndPostSale(
       input.invoiceNumber,
       input.date,
       { transaction: t },
+    );
+    const bookedFor = await resolveBookedForTracking(
+      t,
+      input.bookedForCounterpartyId,
+      input.bookedForName,
     );
 
     const sale = await Sale.create(
@@ -464,6 +486,8 @@ export async function createAndPostSale(
         buyerName: input.buyerName,
         buyerContact: input.buyerContact || null,
         counterpartyId: input.counterpartyId || null,
+        bookedForCounterpartyId: bookedFor.bookedForCounterpartyId,
+        bookedForName: bookedFor.bookedForName,
         metalId: header.metalId,
         purityId: header.purityId,
         weightGrams: header.weightGrams,
@@ -550,6 +574,8 @@ export async function createAndPostSale(
       include: [
         { model: Metal, as: "metal" },
         { model: Purity, as: "purity" },
+        { model: Counterparty, as: "counterparty" },
+        { model: Counterparty, as: "bookedForCounterparty", attributes: ["id", "name", "phone", "type"] },
       ],
       transaction: t,
     });
@@ -560,6 +586,8 @@ export async function createAndPostSale(
       paymentStatus,
     };
   });
+  await syncSavedItemNames(lines.map((l) => l.itemName), actorId);
+  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -628,6 +656,25 @@ export async function postSale(
 
     // Post invoice. Stock out only when delivery is done.
     sale.status = "POSTED";
+    const existingWriteOff = new Decimal(sale.writeOffAmount || 0);
+    if (existingWriteOff.gt(0)) {
+      const rawLinked = await sumLinkedPayments({ saleId: sale.id }, t);
+      const waivedOnDoc = await sumDocWaivedExcess({ saleId: sale.id, book: "PAYABLE" }, t);
+      const appliedCashBank = Decimal.max(
+        0,
+        rawLinked.minus(sale.excessCredit || 0).minus(waivedOnDoc),
+      );
+      const maxWriteOff = Decimal.max(
+        0,
+        new Decimal(sale.totalAmount || 0)
+          .minus(appliedCashBank)
+          .minus(sale.creditUsed || 0),
+      );
+      if (existingWriteOff.gt(maxWriteOff)) {
+        sale.writeOffAmount = maxWriteOff.toFixed(2);
+      }
+    }
+
     await sale.save({ transaction: t });
 
     if (!sale.deliveryDone) {
@@ -782,6 +829,25 @@ async function cancelSaleInStatus(
     sale.cancelReason = cancelReason;
     sale.cancelledAt = new Date();
     if (deletingDraft) sale.deliveryDone = false;
+    const existingWriteOff = new Decimal(sale.writeOffAmount || 0);
+    if (existingWriteOff.gt(0)) {
+      const rawLinked = await sumLinkedPayments({ saleId: sale.id }, t);
+      const waivedOnDoc = await sumDocWaivedExcess({ saleId: sale.id, book: "PAYABLE" }, t);
+      const appliedCashBank = Decimal.max(
+        0,
+        rawLinked.minus(sale.excessCredit || 0).minus(waivedOnDoc),
+      );
+      const maxWriteOff = Decimal.max(
+        0,
+        new Decimal(sale.totalAmount || 0)
+          .minus(appliedCashBank)
+          .minus(sale.creditUsed || 0),
+      );
+      if (existingWriteOff.gt(maxWriteOff)) {
+        sale.writeOffAmount = maxWriteOff.toFixed(2);
+      }
+    }
+
     await sale.save({ transaction: t });
 
     await cancelPostedPaymentsInTransaction(t, actorId, cancelReason, {
@@ -842,12 +908,14 @@ async function cancelSaleInStatus(
 
 export async function getSale(id: string) {
   await ensureSaleItemSchema();
+  await ensureSaleSchema();
   await ensurePartyCreditSchema();
   const sale = await Sale.findByPk(id, {
     include: [
       { model: Metal, as: "metal" },
       { model: Purity, as: "purity" },
       { model: Counterparty, as: "counterparty" },
+      { model: Counterparty, as: "bookedForCounterparty", attributes: ["id", "name", "phone", "type"] },
       { model: User, as: "createdBy" },
       { model: SaleItem, as: "items", include: itemInclude },
     ],
@@ -862,6 +930,7 @@ export async function listSales(opts?: {
   status?: TransactionStatus;
 }) {
   await ensureSaleItemSchema();
+  await ensureSaleSchema();
   await ensurePartyCreditSchema();
   const where: any = {};
   if (opts?.status) where.status = opts.status;
@@ -872,6 +941,7 @@ export async function listSales(opts?: {
       { model: Metal, as: "metal" },
       { model: Purity, as: "purity" },
       { model: Counterparty, as: "counterparty" },
+      { model: Counterparty, as: "bookedForCounterparty", attributes: ["id", "name", "phone", "type"] },
       { model: User, as: "createdBy", attributes: ["id", "name", "email"] },
       { model: User, as: "fixedBy", attributes: ["id", "name", "email"] },
       { model: SaleItem, as: "items", include: itemInclude },
@@ -976,6 +1046,25 @@ export async function fixSaleRate(
     sale.fixedAt = new Date();
     sale.fixedById = actorId;
     sale.fixingNotes = fixingNotes?.trim() || null;
+    const existingWriteOff = new Decimal(sale.writeOffAmount || 0);
+    if (existingWriteOff.gt(0)) {
+      const rawLinked = await sumLinkedPayments({ saleId: sale.id }, t);
+      const waivedOnDoc = await sumDocWaivedExcess({ saleId: sale.id, book: "PAYABLE" }, t);
+      const appliedCashBank = Decimal.max(
+        0,
+        rawLinked.minus(sale.excessCredit || 0).minus(waivedOnDoc),
+      );
+      const maxWriteOff = Decimal.max(
+        0,
+        new Decimal(sale.totalAmount || 0)
+          .minus(appliedCashBank)
+          .minus(sale.creditUsed || 0),
+      );
+      if (existingWriteOff.gt(maxWriteOff)) {
+        sale.writeOffAmount = maxWriteOff.toFixed(2);
+      }
+    }
+
     await sale.save({ transaction: t });
 
     await writeAudit(t, {
@@ -1009,6 +1098,25 @@ export async function setSalePendingInvoice(
     }
     const previous = sale.pendingInvoice;
     sale.pendingInvoice = pendingInvoice;
+    const existingWriteOff = new Decimal(sale.writeOffAmount || 0);
+    if (existingWriteOff.gt(0)) {
+      const rawLinked = await sumLinkedPayments({ saleId: sale.id }, t);
+      const waivedOnDoc = await sumDocWaivedExcess({ saleId: sale.id, book: "PAYABLE" }, t);
+      const appliedCashBank = Decimal.max(
+        0,
+        rawLinked.minus(sale.excessCredit || 0).minus(waivedOnDoc),
+      );
+      const maxWriteOff = Decimal.max(
+        0,
+        new Decimal(sale.totalAmount || 0)
+          .minus(appliedCashBank)
+          .minus(sale.creditUsed || 0),
+      );
+      if (existingWriteOff.gt(maxWriteOff)) {
+        sale.writeOffAmount = maxWriteOff.toFixed(2);
+      }
+    }
+
     await sale.save({ transaction: t });
 
     await writeAudit(t, {
@@ -1034,12 +1142,17 @@ export interface UpdateSaleServiceInput {
   buyerName?: string;
   buyerContact?: string | null;
   counterpartyId?: string | null;
+  bookedForCounterpartyId?: string | null;
+  bookedForName?: string | null;
   metalId?: string;
   purityId?: string;
+  itemName?: string | null;
   weightGrams?: string;
   ratePerGram?: string;
   makingCharge?: string | null;
   wastage?: string | null;
+  otherCharges?: string | null;
+  discountAmount?: string | null;
   gstPct?: string | null;
   gstAmount?: string | null;
   rateType?: "FIXED" | "UNFIXED";
@@ -1183,7 +1296,11 @@ async function postSaleReceiptLegsInTransaction(
 ): Promise<{ paymentStatus: InvoicePaymentStatus; vouchers: PostedPaymentVoucher[] }> {
   const total = new Decimal(opts.sale.totalAmount || 0);
   const rawLinked = await sumLinkedPayments({ saleId: opts.sale.id }, t);
-  const priorAppliedCashBank = Decimal.max(0, rawLinked.minus(opts.sale.excessCredit || 0));
+  const priorWaived = await sumDocWaivedExcess({ saleId: opts.sale.id, book: "PAYABLE" }, t);
+  const priorAppliedCashBank = Decimal.max(
+    0,
+    rawLinked.minus(opts.sale.excessCredit || 0).minus(priorWaived),
+  );
   const prevCreditUsed = new Decimal(opts.sale.creditUsed || 0);
   const prevWriteOff = new Decimal(opts.sale.writeOffAmount || 0);
   const alreadyPaid = priorAppliedCashBank.plus(prevCreditUsed).plus(prevWriteOff);
@@ -1201,7 +1318,7 @@ async function postSaleReceiptLegsInTransaction(
   const vouchers: PostedPaymentVoucher[] = [];
   const invoiceNo = opts.sale.invoiceNumber;
 
-  if (cash.lte(0) && bank.lte(0) && creditUsed.lte(0) && writeOff.lte(0)) {
+  if (cash.lte(0) && bank.lte(0) && creditUsed.lte(0) && writeOff.lte(0) && excessWaived.lte(0)) {
     opts.sale.paymentMode = paymentMode;
     await opts.sale.save({ transaction: t });
     return { paymentStatus, vouchers };
@@ -1293,6 +1410,12 @@ async function postSaleReceiptLegsInTransaction(
   }
 
   if (excessWaived.gt(0) && opts.sale.counterpartyId) {
+    if (lastPaymentId) {
+      await Payment.update(
+        { excessWriteOffAmount: excessWaived.toFixed(2) },
+        { where: { id: lastPaymentId }, transaction: t },
+      );
+    }
     await createPartyWriteOffInTransaction(t, {
       counterpartyId: opts.sale.counterpartyId,
       book: "PAYABLE",
@@ -1300,6 +1423,7 @@ async function postSaleReceiptLegsInTransaction(
       actorId: opts.actorId,
       date: opts.sale.date,
       saleId: opts.sale.id,
+      paymentId: lastPaymentId,
       reference: invoiceNo,
       reason: `Overpayment excess waived on ${invoiceNo}`,
     });
@@ -1322,7 +1446,7 @@ export async function updateSale(
   await ensureSaleSchema();
   await ensurePaymentSchema();
   await ensurePartyCreditSchema();
-  return runTransaction(async (t) => {
+  const result = await runTransaction(async (t) => {
     const sale = await Sale.findByPk(saleId, {
       transaction: t,
       lock: t.LOCK.UPDATE,
@@ -1341,10 +1465,13 @@ export async function updateSale(
       order: [["lineNumber", "ASC"]],
     });
     const multiItem = items.length > 1;
+    if (items.length !== 1 && (input.otherCharges !== undefined || input.discountAmount !== undefined)) {
+      throw new Error("Discount and other charge corrections require a single-item sale.");
+    }
     const wantsMetalEdit =
       input.metalId != null || input.purityId != null || input.weightGrams != null;
 
-    if (input.invoiceNumber != null) {
+    if (input.invoiceNumber != null && input.invoiceNumber.trim() !== sale.invoiceNumber) {
       sale.invoiceNumber = await resolveVoucherNumber(
         VOUCHER_PREFIX.SALE,
         input.invoiceNumber,
@@ -1360,13 +1487,29 @@ export async function updateSale(
     if (input.counterpartyId !== undefined) {
       sale.counterpartyId = input.counterpartyId || null;
     }
+    if (input.bookedForCounterpartyId !== undefined || input.bookedForName !== undefined) {
+      const bookedFor = await resolveBookedForTracking(
+        t,
+        input.bookedForCounterpartyId !== undefined
+          ? input.bookedForCounterpartyId
+          : sale.bookedForCounterpartyId,
+        input.bookedForCounterpartyId !== undefined && input.bookedForName === undefined
+          ? undefined
+          : input.bookedForName,
+      );
+      sale.bookedForCounterpartyId = bookedFor.bookedForCounterpartyId;
+      sale.bookedForName = bookedFor.bookedForName;
+    }
     if (input.paymentMode != null) sale.paymentMode = input.paymentMode;
     if (input.notes !== undefined) sale.notes = input.notes?.trim() || null;
     if (input.pendingInvoice != null) sale.pendingInvoice = input.pendingInvoice;
 
     if (input.paymentDone != null) {
       const rawPaid = await sumLinkedPayments({ saleId: sale.id }, t);
-      const paid = Decimal.max(0, rawPaid.minus(sale.excessCredit || 0)).plus(sale.creditUsed || 0);
+      const waivedOnDoc = await sumDocWaivedExcess({ saleId: sale.id, book: "PAYABLE" }, t);
+      const paid = Decimal.max(0, rawPaid.minus(sale.excessCredit || 0).minus(waivedOnDoc))
+        .plus(sale.creditUsed || 0)
+        .plus(sale.writeOffAmount || 0);
       const total = new Decimal(sale.totalAmount || 0);
       if (input.paymentDone) {
         if (total.gt(0) && paid.plus(0.009).lt(total)) {
@@ -1458,20 +1601,23 @@ export async function updateSale(
     }
 
     if (input.ratePerGram != null) {
+      const rate = new Decimal(input.ratePerGram || 0);
       if (rateLocked || sale.rateStatus === "FIXED") {
-        throw new Error("Rate is already fixed and cannot be changed.");
-      }
-      if (multiItem) {
-        throw new Error("Multi-item sales keep per-line rates. Use Fix Rate only for single-line unfixed sales.");
-      }
-      const rate = new Decimal(input.ratePerGram);
-      if (sale.rateType === "FIXED" && rate.lessThanOrEqualTo(0)) {
-        throw new Error("Rate must be positive.");
-      }
-      if (rate.lessThan(0)) throw new Error("Rate cannot be negative.");
-      sale.ratePerGram = rate.toString();
-      if (sale.rateStatus === "UNFIXED") {
-        sale.provisionalRate = rate.greaterThan(0) ? rate.toString() : null;
+        if (!rate.eq(new Decimal(sale.ratePerGram || 0))) {
+          throw new Error("Rate is already fixed and cannot be changed.");
+        }
+      } else {
+        if (multiItem) {
+          throw new Error("Multi-item sales keep per-line rates. Use Fix Rate only for single-line unfixed sales.");
+        }
+        if (sale.rateType === "FIXED" && rate.lessThanOrEqualTo(0)) {
+          throw new Error("Rate must be positive.");
+        }
+        if (rate.lessThan(0)) throw new Error("Rate cannot be negative.");
+        sale.ratePerGram = rate.toString();
+        if (sale.rateStatus === "UNFIXED") {
+          sale.provisionalRate = rate.greaterThan(0) ? rate.toString() : null;
+        }
       }
     }
 
@@ -1508,8 +1654,8 @@ export async function updateSale(
         ratePerGram: rate,
         makingCharge: making,
         wastage: input.wastage !== undefined ? input.wastage : line?.wastage,
-        otherCharges: line?.otherCharges,
-        discountAmount: line?.discountAmount,
+        otherCharges: input.otherCharges !== undefined ? input.otherCharges : line?.otherCharges,
+        discountAmount: input.discountAmount !== undefined ? input.discountAmount : line?.discountAmount,
         gstPct: line?.gstPct,
         gstAmount:
           input.gstAmount !== undefined
@@ -1520,12 +1666,17 @@ export async function updateSale(
       });
       sale.totalAmount = billing.lineTotal.toFixed(2);
       if (line) {
+        if (input.itemName !== undefined) {
+          line.itemName = input.itemName?.trim() || null;
+        }
         line.metalId = sale.metalId;
         line.purityId = sale.purityId;
         line.weightGrams = sale.weightGrams;
         line.ratePerGram = sale.ratePerGram;
         line.makingCharge = sale.makingCharge;
         line.wastage = billing.wastage.gt(0) ? billing.wastage.toFixed(2) : null;
+        line.otherCharges = billing.otherCharges.gt(0) ? billing.otherCharges.toFixed(2) : null;
+        line.discountAmount = billing.discountAmount.gt(0) ? billing.discountAmount.toFixed(2) : null;
         line.gstPct = billing.gstPct.gt(0) ? billing.gstPct.toFixed(2) : null;
         line.gstAmount = billing.gstAmount.gt(0) ? billing.gstAmount.toFixed(2) : null;
         line.totalAmount = billing.lineTotal.toFixed(2);
@@ -1533,6 +1684,25 @@ export async function updateSale(
       }
     } else if (input.makingCharge !== undefined) {
       // Header making display only — do not rewrite multi-line totals from header MC
+    }
+
+    const existingWriteOff = new Decimal(sale.writeOffAmount || 0);
+    if (existingWriteOff.gt(0)) {
+      const rawLinked = await sumLinkedPayments({ saleId: sale.id }, t);
+      const waivedOnDoc = await sumDocWaivedExcess({ saleId: sale.id, book: "PAYABLE" }, t);
+      const appliedCashBank = Decimal.max(
+        0,
+        rawLinked.minus(sale.excessCredit || 0).minus(waivedOnDoc),
+      );
+      const maxWriteOff = Decimal.max(
+        0,
+        new Decimal(sale.totalAmount || 0)
+          .minus(appliedCashBank)
+          .minus(sale.creditUsed || 0),
+      );
+      if (existingWriteOff.gt(maxWriteOff)) {
+        sale.writeOffAmount = maxWriteOff.toFixed(2);
+      }
     }
 
     await sale.save({ transaction: t });
@@ -1547,7 +1717,8 @@ export async function updateSale(
       new Decimal(input.cashAmount || 0).gt(0) ||
       new Decimal(input.bankAmount || 0).gt(0) ||
       new Decimal(input.creditUsed || 0).gt(0) ||
-      new Decimal(input.writeOffAmount || 0).gt(0);
+      new Decimal(input.writeOffAmount || 0).gt(0) ||
+      Boolean(input.waiveExcess);
     if (hasSettlement) {
       const legs = await postSaleReceiptLegsInTransaction(t, {
         actorId,
@@ -1603,6 +1774,11 @@ export async function updateSale(
       include: [
         { model: Metal, as: "metal" },
         { model: Purity, as: "purity" },
+        { model: Counterparty, as: "counterparty" },
+        { model: Counterparty, as: "bookedForCounterparty", attributes: ["id", "name", "phone", "type"] },
+        { model: User, as: "createdBy", attributes: ["id", "name", "email"] },
+        { model: User, as: "fixedBy", attributes: ["id", "name", "email"] },
+        { model: SaleItem, as: "items", include: itemInclude },
       ],
       transaction: t,
     });
@@ -1611,6 +1787,14 @@ export async function updateSale(
       paymentVouchers,
     };
   });
+  if (input.itemName !== undefined) {
+    await syncSavedItemNames([input.itemName], actorId);
+  }
+  const [summarized] = await attachSalePaymentSummaries([result.sale]);
+  return {
+    sale: summarized,
+    paymentVouchers: result.paymentVouchers,
+  };
 }
 
 /** Update payment × delivery fulfillment flags (independent of ledger status). */
@@ -1672,16 +1856,20 @@ export async function attachSalePaymentSummaries<
       paymentStatus: InvoicePaymentStatus;
       creditUsed: string;
       excessCredit: string;
+      excessWaived: string;
       writeOffAmount: string;
     }
   >
 > {
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
-  const payments = await Payment.findAll({
-    where: { linkedSaleId: { [Op.in]: ids }, status: "POSTED" },
-    attributes: ["linkedSaleId", "amount"],
-  });
+  const [payments, waivedMap] = await Promise.all([
+    Payment.findAll({
+      where: { linkedSaleId: { [Op.in]: ids }, status: "POSTED" },
+      attributes: ["linkedSaleId", "amount"],
+    }),
+    sumDocWaivedExcessMap("saleId", ids, "PAYABLE"),
+  ]);
   const paidMap = new Map<string, Decimal>();
   for (const p of payments) {
     const id = p.linkedSaleId!;
@@ -1691,8 +1879,12 @@ export async function attachSalePaymentSummaries<
     const rawPaid = paidMap.get(row.id) || new Decimal(0);
     const creditUsedDec = new Decimal(row.creditUsed || 0);
     const excessCreditDec = new Decimal(row.excessCredit || 0);
+    const excessWaivedDec = waivedMap.get(row.id) || new Decimal(0);
     const writeOffDec = new Decimal(row.writeOffAmount || 0);
-    const appliedCashBank = Decimal.max(0, rawPaid.minus(excessCreditDec));
+    const appliedCashBank = Decimal.max(
+      0,
+      rawPaid.minus(excessCreditDec).minus(excessWaivedDec),
+    );
     const amountPaid = appliedCashBank.plus(creditUsedDec).plus(writeOffDec).toFixed(2);
     return {
       ...row,
@@ -1700,6 +1892,7 @@ export async function attachSalePaymentSummaries<
       paymentStatus: paymentStatusFromAmounts(row.totalAmount, amountPaid),
       creditUsed: creditUsedDec.toFixed(2),
       excessCredit: excessCreditDec.toFixed(2),
+      excessWaived: excessWaivedDec.toFixed(2),
       writeOffAmount: writeOffDec.toFixed(2),
     };
   });

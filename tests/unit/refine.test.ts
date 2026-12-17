@@ -198,7 +198,7 @@ describe("refine master", () => {
     ).toBe(1);
   });
 
-  it("PURCHASE refine posts REFINE_OUT of A.Fine and REFINE_IN; cancel reverses", async () => {
+  it("posts, edits, and reverses a purchase refine without reversing the original movements twice", async () => {
     const exchange = await saveExchange(testUser.id, "ADMIN", {
       voucherNumber: `EX-RF-BUY-${Date.now()}`,
       date: new Date(),
@@ -223,7 +223,7 @@ describe("refine master", () => {
     await postExchange(testUser.id, "ADMIN", exchange.id);
 
     const itemId = exchange.items?.[0]?.id!;
-    const draft = await saveRefine(testUser.id, "ADMIN", {
+    const refineInput = {
       voucherNumber: `RF-BUY-${Date.now()}`,
       date: new Date(),
       metalId: gold.id,
@@ -239,7 +239,8 @@ describe("refine master", () => {
       outputMetalId: gold.id,
       outputPurityId: gold24k?.id || goldPurity.id,
       sourceExchangeItemIds: [itemId],
-    });
+    };
+    const draft = await saveRefine(testUser.id, "ADMIN", refineInput);
     ids.push(draft.id);
 
     const posted = await postRefine(testUser.id, "ADMIN", draft.id);
@@ -255,12 +256,23 @@ describe("refine master", () => {
     expect(new Decimal(outs[0].weightGrams).toFixed(4)).toBe("-8.0000");
     expect(new Decimal(ins[0].weightGrams).toFixed(4)).toBe("7.8000");
 
+    const edited = await saveRefine(testUser.id, "ADMIN", {
+      ...refineInput,
+      id: draft.id,
+      inFine: "7.6000",
+    });
+    expect(edited.status).toBe("POSTED");
+    expect(new Decimal(edited.inFine).toFixed(4)).toBe("7.6000");
+
     await cancelRefine(testUser.id, "ADMIN", draft.id, "Test reverse purchase refine");
-    expect(
-      await StockMovement.count({
-        where: { refineId: draft.id, movementType: ["REFINE_OUT_CANCEL", "REFINE_IN_CANCEL"] },
-      }),
-    ).toBe(2);
+    const movements = await StockMovement.findAll({ where: { refineId: draft.id } });
+    for (const kinds of [["REFINE_OUT", "REFINE_OUT_CANCEL"], ["REFINE_IN", "REFINE_IN_CANCEL"]]) {
+      const net = movements.filter((row) => kinds.includes(row.movementType))
+        .reduce((sum, row) => sum.plus(row.weightGrams), new Decimal(0));
+      expect(net.isZero()).toBe(true);
+    }
+    const pool = await getAvailableUnrefinedStock(gold.id);
+    expect(pool.sourceExchangeItemIds).toContain(itemId);
   });
 
   it("keeps non-posting P/L transfer memos", async () => {

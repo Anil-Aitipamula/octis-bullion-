@@ -9,9 +9,10 @@ import type { CurrentStockReportResult, CurrentStockReportRow } from "@/backend/
 
 interface CurrentStockViewProps {
   report: CurrentStockReportResult;
+  filteredByDate?: boolean;
 }
 
-export function CurrentStockView({ report }: CurrentStockViewProps) {
+export function CurrentStockView({ report, filteredByDate }: CurrentStockViewProps) {
   const { summary, rows } = report;
 
   const handleExport = (format: ReportExportFormat) => {
@@ -63,7 +64,7 @@ export function CurrentStockView({ report }: CurrentStockViewProps) {
       tone: "success" as const,
     },
     {
-      label: "Cumulative Purchase Valuation",
+      label: filteredByDate ? "Purchase Value in Range" : "Cumulative Purchase Valuation",
       value: formatCurrency(summary.totalPurchaseValuation.toString()),
       subtitle: `Sales realized: ${formatCurrency(summary.totalSalesRealized.toString())}`,
       icon: ShoppingCart,

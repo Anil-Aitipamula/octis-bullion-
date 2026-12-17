@@ -11,6 +11,7 @@ import {
 import { requireUser } from "@/backend/auth/session";
 import { ensureSaleSchema } from "@/backend/db/ensure-sale";
 import { ensureSaleItemSchema } from "@/backend/db/ensure-sale-item";
+import { listItemNames } from "@/backend/services/item-name-service";
 import { Metal, Purity, RateBlock, Sale } from "@/backend/db";
 import { SalesClient } from "./sales-client";
 
@@ -28,7 +29,7 @@ export default async function SalesPage() {
     console.error("seedStandardDenominations failed", err);
   }
 
-  const [salesRaw, metals, counterparties, rateBlocks, bankAccounts, denominations] =
+  const [salesRaw, metals, counterparties, rateBlocks, bankAccounts, denominations, itemNames] =
     await Promise.all([
       listSales(),
       getAllMetals(true),
@@ -46,6 +47,7 @@ export default async function SalesPage() {
         console.error("listDenominations failed", err);
         return [];
       }),
+      listItemNames(true),
     ]);
   const sales = await attachSalePaymentSummaries(salesRaw);
 
@@ -88,6 +90,8 @@ export default async function SalesPage() {
     buyerName: s.buyerName,
     buyerContact: s.buyerContact,
     counterpartyId: s.counterpartyId,
+    bookedForCounterpartyId: (s as { bookedForCounterpartyId?: string | null }).bookedForCounterpartyId || null,
+    bookedForName: (s as { bookedForName?: string | null }).bookedForName || null,
     metalId: s.metalId,
     purityId: s.purityId,
     weightGrams: s.weightGrams.toString(),
@@ -96,6 +100,7 @@ export default async function SalesPage() {
     amountPaid: s.amountPaid,
     creditUsed: s.creditUsed,
     excessCredit: s.excessCredit,
+    writeOffAmount: s.writeOffAmount,
     paymentStatus: s.paymentStatus,
     paymentMode: s.paymentMode,
     pendingInvoice: Boolean(s.pendingInvoice),
@@ -115,6 +120,13 @@ export default async function SalesPage() {
     metal: s.metal ? { id: s.metal.id, name: s.metal.name, code: s.metal.code } : { id: s.metalId, name: "", code: "" },
     purity: s.purity ? { id: s.purity.id, label: s.purity.label, fineness: s.purity.fineness.toString() } : { id: s.purityId, label: "", fineness: "0" },
     counterparty: s.counterparty ? { id: s.counterparty.id, name: s.counterparty.name, phone: s.counterparty.phone } : null,
+    bookedForCounterparty: (s as { bookedForCounterparty?: { id: string; name: string; phone?: string | null } | null }).bookedForCounterparty
+      ? {
+          id: (s as { bookedForCounterparty: { id: string; name: string; phone?: string | null } }).bookedForCounterparty.id,
+          name: (s as { bookedForCounterparty: { id: string; name: string; phone?: string | null } }).bookedForCounterparty.name,
+          phone: (s as { bookedForCounterparty: { id: string; name: string; phone?: string | null } }).bookedForCounterparty.phone ?? null,
+        }
+      : null,
     createdBy: s.createdBy ? { id: s.createdBy.id, name: s.createdBy.name, email: s.createdBy.email } : { id: s.createdById, name: "System", email: "" },
     fixedBy: (s as any).fixedBy ? { id: (s as any).fixedBy.id, name: (s as any).fixedBy.name, email: (s as any).fixedBy.email } : null,
     items: (s.items || []).map((item) => ({
@@ -186,6 +198,7 @@ export default async function SalesPage() {
             weightGrams: String(d.weightGrams),
             premiumAmount: String(d.premiumAmount ?? "0"),
           }))}
+          initialItemNames={itemNames}
           userRole={user.role}
         />
       </Suspense>

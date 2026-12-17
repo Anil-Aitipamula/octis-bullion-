@@ -2,6 +2,7 @@ import Link from "next/link";
 import { PageHeader } from "@/frontend/components/layout/page-header";
 import { requireUser } from "@/backend/auth/session";
 import { listCounterparties } from "@/backend/services/counterparty-service";
+import { listItemNames } from "@/backend/services/item-name-service";
 import { Metal, Purity } from "@/backend/db";
 import { CounterForm } from "./counter-form";
 
@@ -9,9 +10,10 @@ export const metadata = { title: "Billing Counter — Bullion" };
 
 export default async function CounterPage() {
   await requireUser();
-  const [counterparties, metals] = await Promise.all([
+  const [counterparties, metals, itemNames] = await Promise.all([
     listCounterparties({ isActive: true }),
     Metal.findAll({ where: { isActive: true }, include: [{ model: Purity, as: "purities", where: { isActive: true }, required: false }] }),
+    listItemNames(true),
   ]);
 
   const mapParty = (c: (typeof counterparties)[number]) => ({
@@ -41,6 +43,7 @@ export default async function CounterPage() {
       <CounterForm
         customers={customers}
         parties={parties}
+        initialItemNames={itemNames}
         metals={metals.map((metal) => ({
           id: metal.id,
           name: metal.name,

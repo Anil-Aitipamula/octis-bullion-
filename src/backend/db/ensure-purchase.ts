@@ -4,7 +4,7 @@ import { execAddColumnSafe, runEnsureSchemaOnce } from "./ensure-schema-lock";
 
 /** Ensure purchase payment/delivery/MC columns exist (MySQL + Postgres). */
 export function ensurePurchaseSchema() {
-  return runEnsureSchemaOnce("purchase", async () => {
+  return runEnsureSchemaOnce("purchase_v2_bookedFor", async () => {
     const postgres = sequelize.getDialect() === "postgres";
     const columns: Array<{ name: string; mysql: string; postgres: string }> = [
       { name: "paymentDone", mysql: "TINYINT(1) NOT NULL DEFAULT 0", postgres: "boolean NOT NULL DEFAULT false" },
@@ -17,6 +17,8 @@ export function ensurePurchaseSchema() {
       { name: "itemCode", mysql: "VARCHAR(100) NULL", postgres: "varchar(100)" },
       { name: "itemName", mysql: "VARCHAR(191) NULL", postgres: "varchar(191)" },
       { name: "denominationId", mysql: "VARCHAR(191) NULL", postgres: "varchar(191)" },
+      { name: "bookedForCounterpartyId", mysql: "VARCHAR(191) NULL", postgres: "varchar(191)" },
+      { name: "bookedForName", mysql: "VARCHAR(191) NULL", postgres: "varchar(191)" },
     ];
 
     const existingRows = (await sequelize.query(

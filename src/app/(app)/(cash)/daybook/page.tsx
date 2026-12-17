@@ -8,7 +8,7 @@ import { ensurePurchaseSchema } from "@/backend/db/ensure-purchase";
 import { ensureSaleSchema } from "@/backend/db/ensure-sale";
 import { ensureExchangeSchema } from "@/backend/db/ensure-exchange";
 import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
-import { shopCalendarDay, shopDayEnd, shopDayStart } from "@/shared/utils/dates";
+import { resolveDateRange, shopDayEnd, shopDayStart } from "@/shared/utils/dates";
 import { formatCurrency, formatGrams } from "@/shared/utils/helpers";
 
 export const metadata = { title: "Daybook — Bullion Reports" };
@@ -16,7 +16,7 @@ export const metadata = { title: "Daybook — Bullion Reports" };
 export default async function DaybookPage({
   searchParams,
 }: {
-  searchParams: Promise<{ date?: string; dateFrom?: string; dateTo?: string }>;
+  searchParams: Promise<{ date?: string; dateFrom?: string; dateTo?: string; period?: string }>;
 }) {
   await requireUser();
   await Promise.all([
@@ -26,18 +26,23 @@ export default async function DaybookPage({
     ensurePartyCreditSchema(),
   ]);
   const query = await searchParams;
-  const today = shopCalendarDay(new Date());
-  const dateFrom = query.dateFrom || query.date || today;
-  const dateTo = query.dateTo || query.date || today;
-  const start = shopDayStart(dateFrom);
-  const end = shopDayEnd(dateTo);
+  const { from: dateFrom, to: dateTo } = resolveDateRange({
+    ...query,
+    dateFrom: query.dateFrom || (!query.period && !query.dateTo ? query.date : undefined),
+    dateTo: query.dateTo || (!query.period && !query.dateFrom ? query.date : undefined),
+  }, "today");
   const { Op } = await import("sequelize");
-  const range = { [Op.gte]: start, [Op.lte]: end };
+  const range = dateFrom || dateTo ? {
+    date: {
+      ...(dateFrom ? { [Op.gte]: shopDayStart(dateFrom) } : {}),
+      ...(dateTo ? { [Op.lte]: shopDayEnd(dateTo) } : {}),
+    },
+  } : {};
   const [purchases, sales, payments, exchanges] = await Promise.all([
-    Purchase.findAll({ where: { status: "POSTED", date: range }, order: [["date", "ASC"]] }),
-    Sale.findAll({ where: { status: "POSTED", date: range }, order: [["date", "ASC"]] }),
-    Payment.findAll({ where: { status: "POSTED", date: range }, order: [["date", "ASC"]] }),
-    ExchangeEntry.findAll({ where: { status: "POSTED", date: range }, order: [["date", "ASC"]] }),
+    Purchase.findAll({ where: { status: "POSTED", ...range }, order: [["date", "ASC"]] }),
+    Sale.findAll({ where: { status: "POSTED", ...range }, order: [["date", "ASC"]] }),
+    Payment.findAll({ where: { status: "POSTED", ...range }, order: [["date", "ASC"]] }),
+    ExchangeEntry.findAll({ where: { status: "POSTED", ...range }, order: [["date", "ASC"]] }),
   ]);
   const rows = [
     ...purchases.map((row) => ({
@@ -73,7 +78,9 @@ export default async function DaybookPage({
       weight: formatGrams(String(row.fineWeight || row.grossWeight)),
     })),
   ];
-  const rangeLabel = dateFrom === dateTo ? dateFrom : `${dateFrom} to ${dateTo}`;
+  const rangeLabel = dateFrom || dateTo
+    ? dateFrom === dateTo ? dateFrom : [dateFrom, dateTo].filter(Boolean).join(" to ")
+    : "all dates";
 
   return (
     <ReportsChrome

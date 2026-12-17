@@ -27,6 +27,8 @@ function mapCreateInput(parsed: ReturnType<typeof CreatePurchaseSchema.parse>) {
     supplierName: parsed.supplierName,
     supplierContact: parsed.supplierContact,
     counterpartyId: parsed.counterpartyId || undefined,
+    bookedForCounterpartyId: parsed.bookedForCounterpartyId || undefined,
+    bookedForName: parsed.bookedForName || undefined,
     metalId: parsed.metalId,
     purityId: parsed.purityId,
     itemCode: parsed.itemCode,
@@ -35,6 +37,7 @@ function mapCreateInput(parsed: ReturnType<typeof CreatePurchaseSchema.parse>) {
     weightGrams: parsed.weightGrams,
     ratePerGram: parsed.ratePerGram || "0",
     makingCharge: parsed.makingCharge || undefined,
+    wastage: parsed.wastage || undefined,
     discountAmount: parsed.discountAmount || undefined,
     gstPct: parsed.gstPct || undefined,
     gstAmount: parsed.gstAmount || undefined,
@@ -171,12 +174,28 @@ export async function updatePurchaseAction(formData: unknown) {
   try {
     const user = await requireUser();
     const parsed = UpdatePurchaseSchema.parse(formData);
-    const { id, fulfillmentKey, ...rest } = parsed;
+    const {
+      id,
+      fulfillmentKey,
+      cashAmount,
+      bankAmount,
+      creditUsed,
+      creditBook,
+      writeOffAmount,
+      bankAccountId,
+      ...rest
+    } = parsed;
     const fulfillment =
       fulfillmentKey != null ? flagsFromFulfillmentKey(fulfillmentKey) : {};
 
     const updated = await updatePurchase(user.id, user.role, id, {
       ...rest,
+      cashAmount: cashAmount ?? undefined,
+      bankAmount: bankAmount ?? undefined,
+      creditUsed: creditUsed ?? undefined,
+      creditBook: creditBook ?? undefined,
+      writeOffAmount: writeOffAmount ?? undefined,
+      bankAccountId: bankAccountId ?? undefined,
       ...fulfillment,
     });
 

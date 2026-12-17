@@ -22,8 +22,8 @@ export default async function ItemHistoryPage({ searchParams }: { searchParams: 
         <button className="rounded-lg border border-[var(--border-primary)] px-3 text-xs font-bold">Search</button>
       </form>
       <div className="grid gap-4 lg:grid-cols-2">
-        <List title="Sales" rows={sales.map((row) => `${row.itemName || row.itemCode || "Item"} · ${row.weightGrams} g · rate ${row.ratePerGram}`)} />
-        <List title="Exchanges" rows={exchanges.map((row) => `${row.itemName || row.itemCode || "Item"} · gross ${row.grossWeight} g · fine ${row.fineWeight || "—"}`)} />
+        <List title="Sales" rows={sales.map((row) => `${row.itemName || "Item"} · ${row.weightGrams} g · rate ${row.ratePerGram}`)} />
+        <List title="Exchanges" rows={exchanges.map((row) => `${row.itemName || "Item"} · gross ${row.grossWeight} g · fine ${row.fineWeight || "—"}`)} />
       </div>
     </div>
   );

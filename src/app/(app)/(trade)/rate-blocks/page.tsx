@@ -94,6 +94,7 @@ export default async function RateBlocksPage() {
       id: p.id,
       label: p.label,
       fineness: p.fineness != null ? String(p.fineness) : "0",
+      isActive: p.isActive,
     })),
   }));
 

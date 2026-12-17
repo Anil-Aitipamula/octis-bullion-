@@ -34,6 +34,12 @@ export type CashBankSettlement = {
   appliedToInvoice: Decimal;
   /** Remaining invoice balance before write-off (helpful for 1-click "Waive due") */
   remainingBeforeWriteOff: Decimal;
+  /** Raw overpayment beyond remaining invoice due before any excess write-off */
+  rawExcess: Decimal;
+  /** Maximum amount allowed in Write-off box (remaining due OR overpayment excess) */
+  maxWriteOff: Decimal;
+  /** Total write-off applied across either shortfall or overpayment excess */
+  appliedWriteOff: Decimal;
   /** Overpayment beyond remaining invoice due → credited to party store/vendor credit (0 if waived) */
   excessCredit: Decimal;
   /** Overpayment beyond remaining invoice due that was waived instead of credited */
@@ -82,13 +88,25 @@ export function calculateCashBankSettlement(opts: {
   const remainingBeforeCashBank = Decimal.max(remainingBeforeCredit.minus(effectiveCredit), 0).toDecimalPlaces(2);
 
   const appliedToInvoice = Decimal.min(amountPaid, remainingBeforeCashBank).toDecimalPlaces(2);
-  const rawExcess = amountPaid.minus(remainingBeforeCashBank).toDecimalPlaces(2);
-  const excessAmount = rawExcess.gt(0.009) ? rawExcess : new Decimal(0);
-  const excessCredit = opts.waiveExcess ? new Decimal(0) : excessAmount;
-  const excessWaived = opts.waiveExcess ? excessAmount : new Decimal(0);
+  const rawExcessRaw = amountPaid.minus(remainingBeforeCashBank).toDecimalPlaces(2);
+  const rawExcess = rawExcessRaw.gt(0.009) ? rawExcessRaw : new Decimal(0);
 
   const remainingBeforeWriteOff = Decimal.max(remainingBeforeCashBank.minus(appliedToInvoice), 0).toDecimalPlaces(2);
-  const writeOff = Decimal.min(rawWriteOff, remainingBeforeWriteOff).toDecimalPlaces(2);
+  const isShortfall = remainingBeforeWriteOff.gt(0);
+  const writeOff = isShortfall
+    ? Decimal.min(rawWriteOff, remainingBeforeWriteOff).toDecimalPlaces(2)
+    : new Decimal(0);
+  const excessWaived =
+    !isShortfall && rawExcess.gt(0)
+      ? rawWriteOff.gt(0)
+        ? Decimal.min(rawWriteOff, rawExcess).toDecimalPlaces(2)
+        : opts.waiveExcess
+          ? rawExcess
+          : new Decimal(0)
+      : new Decimal(0);
+  const excessCredit = Decimal.max(rawExcess.minus(excessWaived), 0).toDecimalPlaces(2);
+  const maxWriteOff = isShortfall ? remainingBeforeWriteOff : rawExcess;
+  const appliedWriteOff = writeOff.plus(excessWaived).toDecimalPlaces(2);
 
   const totalPaid = alreadyPaid.plus(creditUsed).plus(amountPaid).plus(writeOff).toDecimalPlaces(2);
   const balanceDue = Decimal.max(remainingBeforeWriteOff.minus(writeOff), 0).toDecimalPlaces(2);
@@ -103,6 +121,9 @@ export function calculateCashBankSettlement(opts: {
     amountPaid,
     appliedToInvoice,
     remainingBeforeWriteOff,
+    rawExcess,
+    maxWriteOff,
+    appliedWriteOff,
     excessCredit,
     excessWaived,
     alreadyPaid,
@@ -164,10 +185,20 @@ export function validateCashBankSettlement(opts: {
       `Applied credit (₹${settlement.creditUsed.toFixed(2)}) cannot exceed remaining balance due (₹${remainingBeforeCredit.toFixed(2)}).`,
     );
   }
-  if (rawWriteOff.gt(settlement.remainingBeforeWriteOff.plus(0.009))) {
-    throw new Error(
-      `Write-off (₹${rawWriteOff.toFixed(2)}) cannot exceed remaining unpaid balance (₹${settlement.remainingBeforeWriteOff.toFixed(2)}).`,
-    );
+  if (settlement.remainingBeforeWriteOff.gt(0)) {
+    if (rawWriteOff.gt(settlement.remainingBeforeWriteOff.plus(0.009))) {
+      throw new Error(
+        `Write-off (₹${rawWriteOff.toFixed(2)}) cannot exceed remaining unpaid balance (₹${settlement.remainingBeforeWriteOff.toFixed(2)}).`,
+      );
+    }
+  } else if (settlement.rawExcess.gt(0)) {
+    if (rawWriteOff.gt(settlement.rawExcess.plus(0.009))) {
+      throw new Error(
+        `Write-off (₹${rawWriteOff.toFixed(2)}) cannot exceed overpayment excess (₹${settlement.rawExcess.toFixed(2)}).`,
+      );
+    }
+  } else if (rawWriteOff.gt(0.009)) {
+    throw new Error("Write-off cannot be applied because there is no unpaid balance or overpayment excess.");
   }
   return settlement;
 }

@@ -17,6 +17,7 @@ export interface PartyWriteOffAttributes {
   saleId?: string | null;
   purchaseId?: string | null;
   exchangeId?: string | null;
+  paymentId?: string | null;
   reason?: string | null;
   status: "POSTED" | "CANCELLED";
   cancelledAt?: Date | null;
@@ -32,6 +33,7 @@ export type PartyWriteOffCreationAttributes = Optional<
   | "saleId"
   | "purchaseId"
   | "exchangeId"
+  | "paymentId"
   | "reason"
   | "status"
   | "cancelledAt"
@@ -53,6 +55,7 @@ export class PartyWriteOff
   declare saleId: string | null;
   declare purchaseId: string | null;
   declare exchangeId: string | null;
+  declare paymentId: string | null;
   declare reason: string | null;
   declare status: "POSTED" | "CANCELLED";
   declare cancelledAt: Date | null;
@@ -100,6 +103,10 @@ PartyWriteOff.init(
       allowNull: true,
     },
     exchangeId: {
+      type: DataTypes.STRING(191),
+      allowNull: true,
+    },
+    paymentId: {
       type: DataTypes.STRING(191),
       allowNull: true,
     },
