@@ -29,7 +29,7 @@ export function SettingsModalFrame({
       role="presentation"
     >
       <div
-        className={`relative w-full ${maxWidthClassName} rounded-2xl border border-[var(--gs-border)] bg-[#fefdfb] p-6 shadow-2xl`}
+        className={`relative max-h-[min(92vh,calc(100dvh-2rem))] w-full ${maxWidthClassName} overflow-y-auto rounded-2xl border border-[var(--gs-border)] bg-[#fefdfb] p-6 shadow-2xl`}
         onClick={(event) => event.stopPropagation()}
         role="dialog"
         aria-modal="true"

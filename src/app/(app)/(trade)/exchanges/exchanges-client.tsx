@@ -1266,7 +1266,7 @@ export function ExchangesClient({
     const showMoney = showPurchase || showSell || sellDue || purchaseDue || voucherCharges.gt(0);
 
     return (
-      <div className="-mx-1 flex min-h-[calc(100dvh-7rem)] flex-col rounded-2xl border border-[var(--gs-border)] bg-[#fefdfb]">
+      <div className="-mx-1 flex min-h-[calc(100dvh-7rem)] flex-col rounded-2xl border border-[var(--gs-border)] bg-[#fefdfb] lg:h-[calc(100dvh-7rem)] lg:overflow-hidden">
         <form
           className="flex min-h-0 flex-1 flex-col"
           onSubmit={(event) => {

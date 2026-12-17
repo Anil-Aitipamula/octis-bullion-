@@ -1589,7 +1589,7 @@ function NewPurchaseModal({
 
   return (
     <div className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="flex max-h-[min(95vh,calc(100dvh-2rem))] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[var(--gs-border)] bg-[#fefdfb] shadow-2xl">
+      <div className="flex max-h-[min(95vh,calc(100dvh-2rem))] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--gs-border)] bg-[#fefdfb] shadow-2xl">
         <div className="flex flex-shrink-0 items-center justify-between gap-3 border-b border-[var(--gs-border)] bg-[var(--cream-dark)]/30 px-5 py-4">
           <div className="min-w-0">
             <h3 className="text-xl font-bold text-[var(--text-primary)]">New Purchase</h3>
@@ -1771,7 +1771,7 @@ function NewPurchaseModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             <div className="min-w-0">
               <label className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
                 Weight (Grams)
@@ -1952,7 +1952,7 @@ function NewPurchaseModal({
           </div>
         </div>
 
-        <div className="flex flex-shrink-0 flex-col gap-2 border-t border-[var(--gs-border)] px-5 py-4 sm:flex-row sm:justify-end">
+        <div className="flex flex-shrink-0 flex-col gap-2 border-t border-[var(--gs-border)] bg-[#fefdfb] px-5 py-4 sm:flex-row sm:justify-end">
           <button
             type="button"
             onClick={onClose}
@@ -2340,7 +2340,7 @@ function EditPurchaseModal({
 
   return (
     <div className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="flex max-h-[min(95vh,calc(100dvh-2rem))] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[var(--gs-border)] bg-[#fefdfb] shadow-2xl">
+      <div className="flex max-h-[min(95vh,calc(100dvh-2rem))] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--gs-border)] bg-[#fefdfb] shadow-2xl">
         <div className="flex flex-shrink-0 items-center justify-between gap-3 border-b border-[var(--gs-border)] bg-[var(--cream-dark)]/30 px-5 py-4">
           <div className="min-w-0">
             <h3 className="text-xl font-bold text-[var(--text-primary)]">{readOnly ? "View Purchase" : "Edit Purchase"}</h3>
@@ -2353,7 +2353,8 @@ function EditPurchaseModal({
           </span>
         </div>
 
-        <fieldset disabled={readOnly} className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto px-5 py-4 text-xs">
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5 py-4 text-xs">
+          <fieldset disabled={readOnly} className="m-0 min-w-0 space-y-3 border-0 p-0">
           {readOnly && (
             <div className="space-y-1 rounded-xl border border-[var(--gs-border)] p-3">
               <p className="font-semibold">{purchase.supplierName}{purchase.supplierContact ? ` · ${purchase.supplierContact}` : ""}</p>
@@ -2556,7 +2557,7 @@ function EditPurchaseModal({
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             <div className="min-w-0">
               <label className="mb-1 block text-xs font-bold uppercase" style={{ color: "#8b4513" }}>
                 Weight (Grams)
@@ -2700,9 +2701,10 @@ function EditPurchaseModal({
               Fix Rate
             </button>
           )}
-        </fieldset>
+          </fieldset>
+        </div>
 
-        <div className="flex flex-shrink-0 flex-col gap-2 border-t border-[var(--gs-border)] px-5 py-4">
+        <div className="flex flex-shrink-0 flex-col gap-2 border-t border-[var(--gs-border)] bg-[#fefdfb] px-5 py-4">
           {formError && (
             <div className="flex items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700">
               <span>{formError}</span>
@@ -2791,7 +2793,7 @@ function FixRateModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-      <div className="w-full max-w-md bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl p-6 shadow-2xl space-y-4">
+      <div className="max-h-[min(92vh,calc(100dvh-2rem))] w-full max-w-md overflow-y-auto bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl p-6 shadow-2xl space-y-4">
         <div className="flex items-center justify-between border-b border-[var(--border-primary)] pb-3">
           <h3 className="text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
             <Pin className="w-4 h-4 text-amber-500" />

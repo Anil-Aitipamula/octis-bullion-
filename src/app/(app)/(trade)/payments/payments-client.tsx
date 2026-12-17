@@ -1287,9 +1287,9 @@ export function PaymentsClient({
             role="dialog"
             aria-modal="true"
             aria-labelledby="payment-voucher-title"
-            className="bg-[var(--bg-card)] border border-[var(--gs-border)] rounded-2xl w-full max-w-xl max-h-[90vh] overflow-y-auto p-6 space-y-5"
+            className="flex max-h-[min(92vh,calc(100dvh-2rem))] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)] shadow-2xl"
           >
-            <div className="flex items-center justify-between pb-3 border-b border-[var(--gs-border)]">
+            <div className="flex flex-shrink-0 items-center justify-between border-b border-[var(--gs-border)] bg-[var(--cream-dark)]/25 px-6 py-4">
               <div className="flex items-center gap-2">
                 <div
                   className={`w-8 h-8 rounded-lg flex items-center justify-center ${
@@ -1328,6 +1328,7 @@ export function PaymentsClient({
               </button>
             </div>
 
+            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5">
             {/* Direction — party vouchers only (no expense/capital kind tabs in modal) */}
             {voucherKind === VOUCHER_KIND.PARTY && (
               <div className="grid grid-cols-2 gap-2 p-1 rounded-xl border border-[var(--gs-border)] bg-[var(--cream)] text-xs font-semibold">
@@ -1886,6 +1887,7 @@ export function PaymentsClient({
                 </button>
               </div>
             </form>
+            </div>
           </div>
         </div>
       )}
@@ -1893,8 +1895,8 @@ export function PaymentsClient({
       {/* ==================== PARTY OUTSTANDING / LEDGER MODAL ==================== */}
       {(partyLedger || loadingLedger) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fadeIn">
-          <div className="max-h-[90vh] w-full max-w-6xl space-y-5 overflow-y-auto rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)] p-6">
-            <div className="flex items-center justify-between border-b border-[var(--gs-border)] pb-3">
+          <div className="flex max-h-[min(92vh,calc(100dvh-2rem))] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)] shadow-2xl">
+            <div className="flex flex-shrink-0 items-center justify-between border-b border-[var(--gs-border)] bg-[var(--cream-dark)]/25 px-6 py-4">
               <div>
                 <h3 className="flex items-center gap-2 text-base font-bold text-[var(--brown)]">
                   <Building className="h-4 w-4 text-[var(--gs-primary)]" />
@@ -1913,6 +1915,8 @@ export function PaymentsClient({
                 <X className="h-5 w-5" />
               </button>
             </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
 
             {loadingLedger ? (
               <div className="flex items-center justify-center gap-2 py-12 text-xs text-[var(--brown-light)]">
@@ -2030,6 +2034,7 @@ export function PaymentsClient({
                 </div>
               </div>
             ) : null}
+            </div>
           </div>
         </div>
       )}

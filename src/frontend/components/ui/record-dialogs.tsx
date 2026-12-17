@@ -51,9 +51,9 @@ export function RecordDetailsDialog({
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/60" />
         <DialogContent
           aria-describedby={undefined}
-          className="fixed left-1/2 top-1/2 z-50 max-h-[90vh] w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)] p-5"
+          className="fixed left-1/2 top-1/2 z-50 flex max-h-[min(90vh,calc(100dvh-2rem))] w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)] shadow-2xl"
         >
-          <div className="mb-4 flex items-center justify-between gap-3">
+          <div className="flex flex-shrink-0 items-center justify-between gap-3 border-b border-[var(--gs-border)] bg-[var(--cream-dark)]/25 px-5 py-4">
             <DialogTitle className="font-bold text-[var(--brown)]">
               {title}
             </DialogTitle>
@@ -64,21 +64,31 @@ export function RecordDetailsDialog({
               <X size={16} />
             </DialogPrimitive.Close>
           </div>
-          <dl className="grid gap-3 sm:grid-cols-2">
-            {fields.map(([label, value]) => (
-              <div
-                key={label}
-                className="min-w-0 border-t border-[var(--gs-border)] pt-2"
-              >
-                <dt className="text-xs font-semibold text-[var(--brown-light)]">
-                  {label}
-                </dt>
-                <dd className="whitespace-pre-wrap break-words text-sm text-[var(--text-primary)]">
-                  {value == null || value === "" ? "—" : value}
-                </dd>
-              </div>
-            ))}
-          </dl>
+          <div className="min-h-0 flex-1 overflow-y-auto p-5">
+            <dl className="grid gap-3 sm:grid-cols-2">
+              {fields.map(([label, value], idx) => (
+                <div
+                  key={`${label}-${idx}`}
+                  className="min-w-0 border-t border-[var(--gs-border)] pt-2 first:border-t-0 first:pt-0 sm:[&:nth-child(2)]:border-t-0 sm:[&:nth-child(2)]:pt-0"
+                >
+                  <dt className="text-xs font-semibold text-[var(--brown-light)]">
+                    {label}
+                  </dt>
+                  <dd className="whitespace-pre-wrap break-words text-sm text-[var(--text-primary)]">
+                    {value == null || value === "" ? "—" : value}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+          <div className="flex flex-shrink-0 justify-end border-t border-[var(--gs-border)] bg-[var(--bg-card)] px-5 py-3">
+            <DialogPrimitive.Close
+              type="button"
+              className="rounded-xl border border-[var(--gs-border)] px-4 py-1.5 text-xs font-bold text-[var(--brown)] hover:bg-[var(--cream-dark)]"
+            >
+              Close
+            </DialogPrimitive.Close>
+          </div>
         </DialogContent>
       </DialogPrimitive.Portal>
     </Dialog>
@@ -109,7 +119,7 @@ export function DeleteRecordDialog({
     >
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/60" />
-        <DialogContent className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)] p-5">
+        <DialogContent className="fixed left-1/2 top-1/2 z-50 max-h-[min(90vh,calc(100dvh-2rem))] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)] p-5 shadow-2xl">
           <DialogTitle className="flex items-center gap-2 font-bold text-red-600">
             <Trash2 size={16} />
             {posted ? "Delete and reverse" : "Delete draft"} {record}

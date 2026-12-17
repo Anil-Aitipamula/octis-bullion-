@@ -28,6 +28,7 @@ export function MonthGrid({
   onPrevMonth,
   onNextMonth,
   maxDate = null,
+  className,
 }: {
   month: Date;
   selected?: Date | null;
@@ -37,6 +38,7 @@ export function MonthGrid({
   onPrevMonth: () => void;
   onNextMonth: () => void;
   maxDate?: Date | null;
+  className?: string;
 }) {
   const max = maxDate ? startOfDay(maxDate) : null;
   const days = eachDayOfInterval({
@@ -46,7 +48,7 @@ export function MonthGrid({
   const monthLabel = format(month, "MMMM yyyy");
 
   return (
-    <div className="w-[220px]">
+    <div className={cn("w-[220px] max-w-full", className)}>
       <div className="mb-2 flex items-center justify-center gap-0.5">
         <button
           type="button"
@@ -105,7 +107,7 @@ export function MonthGrid({
               aria-pressed={Boolean(isSelected)}
               onClick={() => !isDisabled && onSelectDay(day)}
               className={cn(
-                "h-8 w-8 rounded-md text-xs font-medium transition-colors",
+                "h-8 w-full min-w-0 rounded-md text-xs font-medium transition-colors",
                 !inMonth && "text-[var(--text-muted)]/40",
                 isDisabled && "cursor-not-allowed opacity-35",
                 inMonth &&

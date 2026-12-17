@@ -68,6 +68,7 @@ export function DateRangeCalendarPicker({
 
     if (!rangeAnchor) {
       setRangeAnchor(day);
+      applyRange(dayStr, dayStr);
       return;
     }
 
@@ -88,10 +89,9 @@ export function DateRangeCalendarPicker({
     changeOpen(false);
   }
 
-  const rangeLabel =
-    rangeAnchor ? "Choose the end date. Select the same day for one day." : hasFilter
-      ? formatDateRangeLabel(from, to)
-      : "Choose the start and end dates";
+  const rangeLabel = rangeAnchor
+    ? "Pick another day to extend the range"
+    : hasFilter ? formatDateRangeLabel(from, to) : "Pick a date";
 
   return (
     <DropdownMenu open={open} onOpenChange={changeOpen}>
@@ -112,9 +112,11 @@ export function DateRangeCalendarPicker({
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
-        className="w-auto p-3"
+        collisionPadding={8}
+        className="w-[17rem] max-w-[var(--radix-dropdown-menu-content-available-width)] max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto p-3"
       >
         <MonthGrid
+          className="w-full"
           month={month}
           selected={rangeAnchor}
           rangeFrom={rangeAnchor ? null : fromDate}

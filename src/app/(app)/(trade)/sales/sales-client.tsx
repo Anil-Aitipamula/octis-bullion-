@@ -2923,7 +2923,8 @@ function EditSaleModal({
           </span>
         </div>
 
-        <fieldset disabled={readOnly} className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto bg-[var(--cream)]/30 p-3 text-xs sm:p-4">
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-[var(--cream)]/30 p-3 text-xs sm:p-4">
+          <fieldset disabled={readOnly} className="m-0 min-w-0 space-y-3 border-0 p-0">
           {readOnly && (
             <div className={SALE_FORM_PANEL}>
               <p className="font-semibold">{sale.buyerName}{sale.buyerContact ? ` · ${sale.buyerContact}` : ""}</p>
@@ -3288,9 +3289,10 @@ function EditSaleModal({
               />
             </aside>
           </div>
-        </fieldset>
+          </fieldset>
+        </div>
 
-        <div className="flex flex-shrink-0 flex-col gap-2 border-t border-[var(--gs-border)] px-5 py-4">
+        <div className="flex flex-shrink-0 flex-col gap-2 border-t border-[var(--gs-border)] bg-[var(--bg-card)] px-5 py-4">
           {formError && (
             <div className="flex items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700">
               <span>{formError}</span>

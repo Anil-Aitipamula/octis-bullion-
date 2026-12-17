@@ -590,7 +590,7 @@ export function PartyCustomerSelectRow({
           selectedRow={selectedCustomer}
           selectedId={customerSelected ? value : ""}
           lockedByOther={partySelected}
-          lockedMessage={`Clear ${partyLabel} to choose a ${customerLabel}`}
+          lockedMessage={`Clear ${partyLabel} to pick ${customerLabel}`}
           disabled={disabled}
           required={required}
           hasSelection={Boolean(value)}
@@ -614,7 +614,7 @@ export function PartyCustomerSelectRow({
           selectedRow={selectedParty}
           selectedId={partySelected ? value : ""}
           lockedByOther={customerSelected}
-          lockedMessage={`Clear ${customerLabel} to choose a ${partyLabel}`}
+          lockedMessage={`Clear ${customerLabel} to pick ${partyLabel}`}
           disabled={disabled}
           required={required}
           hasSelection={Boolean(value)}

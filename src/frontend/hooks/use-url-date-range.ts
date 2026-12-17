@@ -51,7 +51,7 @@ export function useUrlDateRange(options?: { defaultPeriod?: DatePeriod }) {
       else params.delete("dateTo");
       params.set("period", nextPeriod ?? inferPeriod(from, to));
       const query = params.toString();
-      router.push(query ? `${pathname}?${query}` : pathname);
+      router.push(query ? `${pathname}?${query}` : pathname, { scroll: false });
     },
     [pathname, router, searchParams]
   );
