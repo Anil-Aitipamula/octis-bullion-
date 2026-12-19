@@ -582,15 +582,15 @@ export function PurchasesClient({
       {/* Compact filter row — fixed widths so .input-gold width:100% does not stack full-bleed */}
       <div className="flex flex-wrap items-center gap-2">
         <DateFilterBar className="shrink-0" />
-        <div className="relative w-52 shrink-0">
+        <div className="relative w-60 max-w-full shrink-0">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 z-10 h-3.5 w-3.5 -translate-y-1/2 text-[var(--brown-light)]" />
           <input
             type="text"
-            placeholder="Search invoice or vendor"
+            aria-label="Search invoice or vendor"
+            placeholder="Invoice or vendor"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="input-gold !w-full h-9 text-xs"
-            style={{ paddingLeft: "2rem" }}
+            className="input-gold h-9 !py-1.5"
           />
         </div>
         <select

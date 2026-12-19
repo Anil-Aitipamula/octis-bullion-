@@ -63,7 +63,7 @@ export function TableFiltersDrawer({
 }) {
   if (!open) return null;
   return (
-    <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--cream)]/55 p-3">
+    <div className="table-filters-drawer rounded-xl border border-[var(--gs-border)] bg-[var(--cream)]/55 p-3">
       <div className="mb-2.5 flex items-center justify-between gap-2">
         <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--brown)]">
           Field filters{activeCount > 0 ? ` · ${activeCount} active` : ""}
@@ -79,7 +79,7 @@ export function TableFiltersDrawer({
           </button>
         )}
       </div>
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="grid grid-cols-1 gap-2.5 min-[22.5rem]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-5">
         {children}
       </div>
     </div>
