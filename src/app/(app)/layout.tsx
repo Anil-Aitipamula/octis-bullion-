@@ -22,8 +22,8 @@ export default async function AppLayout({
   return (
     <div className="flex h-screen overflow-hidden" style={{ background: "var(--cream)" }}>
       <Sidebar user={user} />
-      <main className="flex-1 overflow-y-auto p-6 lg:p-8 main-content-bg">
-        <div className="max-w-7xl mx-auto animate-fadeIn">{children}</div>
+      <main className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pt-16 pb-4 sm:px-6 sm:pt-6 lg:p-8 main-content-bg">
+        <div className="mx-auto w-full min-w-0 max-w-7xl animate-fadeIn">{children}</div>
       </main>
     </div>
   );

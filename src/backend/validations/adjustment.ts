@@ -45,3 +45,11 @@ export const SetOpeningStockSchema = z.object({
 });
 
 export type SetOpeningStockInput = z.infer<typeof SetOpeningStockSchema>;
+
+export const UpdateOpeningStockSchema = SetOpeningStockSchema.extend({
+  id: z.string().min(1, "Opening stock is required"),
+});
+
+export const DeleteOpeningStockSchema = z.object({
+  id: z.string().min(1, "Opening stock is required"),
+});

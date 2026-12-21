@@ -3,13 +3,13 @@ import Link from "next/link";
 import { ReportsChrome } from "@/frontend/components/reports/reports-chrome";
 import { DateFilterBar } from "@/frontend/components/ui/date-filter-bar";
 import { requireUser } from "@/backend/auth/session";
-import { ExchangeEntry, Payment, Purchase, Sale } from "@/backend/db";
 import { ensurePurchaseSchema } from "@/backend/db/ensure-purchase";
 import { ensureSaleSchema } from "@/backend/db/ensure-sale";
 import { ensureExchangeSchema } from "@/backend/db/ensure-exchange";
 import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
-import { resolveDateRange, shopDayEnd, shopDayStart } from "@/shared/utils/dates";
-import { formatCurrency, formatGrams } from "@/shared/utils/helpers";
+import { getDaybookReport } from "@/backend/services/daybook-service";
+import { resolveDateRange } from "@/shared/utils/dates";
+import { formatCurrency, formatDate, formatGrams } from "@/shared/utils/helpers";
 
 export const metadata = { title: "Daybook — Bullion Reports" };
 
@@ -31,53 +31,7 @@ export default async function DaybookPage({
     dateFrom: query.dateFrom || (!query.period && !query.dateTo ? query.date : undefined),
     dateTo: query.dateTo || (!query.period && !query.dateFrom ? query.date : undefined),
   }, "today");
-  const { Op } = await import("sequelize");
-  const range = dateFrom || dateTo ? {
-    date: {
-      ...(dateFrom ? { [Op.gte]: shopDayStart(dateFrom) } : {}),
-      ...(dateTo ? { [Op.lte]: shopDayEnd(dateTo) } : {}),
-    },
-  } : {};
-  const [purchases, sales, payments, exchanges] = await Promise.all([
-    Purchase.findAll({ where: { status: "POSTED", ...range }, order: [["date", "ASC"]] }),
-    Sale.findAll({ where: { status: "POSTED", ...range }, order: [["date", "ASC"]] }),
-    Payment.findAll({ where: { status: "POSTED", ...range }, order: [["date", "ASC"]] }),
-    ExchangeEntry.findAll({ where: { status: "POSTED", ...range }, order: [["date", "ASC"]] }),
-  ]);
-  const rows = [
-    ...purchases.map((row) => ({
-      href: "/purchases",
-      kind: "Purchase",
-      ref: row.invoiceNumber,
-      party: row.supplierName,
-      amount: formatCurrency(String(row.totalAmount)),
-      weight: formatGrams(String(row.weightGrams)),
-    })),
-    ...sales.map((row) => ({
-      href: "/sales",
-      kind: "Sale",
-      ref: row.invoiceNumber,
-      party: row.buyerName,
-      amount: formatCurrency(String(row.totalAmount)),
-      weight: formatGrams(String(row.weightGrams)),
-    })),
-    ...payments.map((row) => ({
-      href: "/payments",
-      kind: row.type === "PAYMENT_RECEIVED" ? "Receipt" : "Payment",
-      ref: row.paymentNumber,
-      party: row.partyName,
-      amount: formatCurrency(String(row.amount)),
-      weight: row.paymentMode,
-    })),
-    ...exchanges.map((row) => ({
-      href: "/exchanges",
-      kind: `Exchange ${row.mode}`,
-      ref: row.voucherNumber,
-      party: row.partyName,
-      amount: "—",
-      weight: formatGrams(String(row.fineWeight || row.grossWeight)),
-    })),
-  ];
+  const report = await getDaybookReport({ dateFrom, dateTo });
   const rangeLabel = dateFrom || dateTo
     ? dateFrom === dateTo ? dateFrom : [dateFrom, dateTo].filter(Boolean).join(" to ")
     : "all dates";
@@ -106,18 +60,39 @@ export default async function DaybookPage({
           <table className="table-gold w-full text-left text-xs">
             <thead>
               <tr>
+                <th>Date</th>
                 <th>Kind</th>
                 <th>Reference</th>
                 <th>Party</th>
-                <th className="text-right">Amount</th>
+                <th className="text-right">In (+)</th>
+                <th className="text-right">Out (-)</th>
+                <th className="text-right">Running Balance</th>
                 <th className="text-right">Weight or mode</th>
               </tr>
             </thead>
             <tbody>
-              {rows.length === 0 ? (
+              {dateFrom ? (
+                <tr>
+                  <td className="whitespace-nowrap font-mono">{formatDate(dateFrom)}</td>
+                  <td>
+                    <span className="rounded-full border border-[var(--gs-border)] bg-[#fdf8f0] px-2 py-0.5 text-[10px] font-bold text-[var(--brown)]">
+                      OPENING
+                    </span>
+                  </td>
+                  <td className="font-mono">—</td>
+                  <td>Balance brought forward</td>
+                  <td className="text-right font-mono">—</td>
+                  <td className="text-right font-mono">—</td>
+                  <td className="text-right font-mono font-extrabold text-[var(--gs-primary)]">
+                    {formatCurrency(report.openingBalance)}
+                  </td>
+                  <td className="text-right font-mono">—</td>
+                </tr>
+              ) : null}
+              {report.rows.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={5}
+                    colSpan={8}
                     className="py-10 text-center text-sm font-medium"
                     style={{ color: "#c9a96e" }}
                   >
@@ -125,8 +100,9 @@ export default async function DaybookPage({
                   </td>
                 </tr>
               ) : (
-                rows.map((row) => (
-                  <tr key={`${row.kind}-${row.ref}`}>
+                report.rows.map((row) => (
+                  <tr key={row.id}>
+                    <td className="whitespace-nowrap font-mono">{formatDate(row.date)}</td>
                     <td className="font-semibold">{row.kind}</td>
                     <td>
                       <Link
@@ -137,12 +113,39 @@ export default async function DaybookPage({
                       </Link>
                     </td>
                     <td>{row.party}</td>
-                    <td className="text-right font-mono">{row.amount}</td>
-                    <td className="text-right font-mono">{row.weight}</td>
+                    <td className="text-right font-mono text-emerald-700">
+                      {Number(row.amountIn) > 0 ? `+${formatCurrency(row.amountIn)}` : "—"}
+                    </td>
+                    <td className="text-right font-mono text-amber-700">
+                      {Number(row.amountOut) > 0 ? `-${formatCurrency(row.amountOut)}` : "—"}
+                    </td>
+                    <td className="text-right font-mono font-extrabold text-[var(--gs-primary)]">
+                      {formatCurrency(row.balance)}
+                    </td>
+                    <td className="text-right font-mono">
+                      {row.kind === "Receipt" || row.kind === "Payment"
+                        ? row.weightOrMode
+                        : formatGrams(row.weightOrMode)}
+                    </td>
                   </tr>
                 ))
               )}
             </tbody>
+            {report.rows.length > 0 ? (
+              <tfoot>
+                <tr className="table-gold-sticky-foot">
+                  <td colSpan={4} className="uppercase text-[var(--brown-light)]">
+                    Period total
+                  </td>
+                  <td className="text-right font-mono">{formatCurrency(report.totals.in)}</td>
+                  <td className="text-right font-mono">{formatCurrency(report.totals.out)}</td>
+                  <td className="text-right font-mono text-[var(--gs-primary)]">
+                    {formatCurrency(report.closingBalance)}
+                  </td>
+                  <td />
+                </tr>
+              </tfoot>
+            ) : null}
           </table>
         </div>
       </div>

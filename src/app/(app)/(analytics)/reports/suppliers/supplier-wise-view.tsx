@@ -25,6 +25,11 @@ export function SupplierWiseView({ report }: SupplierWiseViewProps) {
         { header: "Contact", accessor: (r) => r.supplierContact ?? "" },
         { header: "Number of Purchases", accessor: (r) => r.purchaseCount },
         { header: "Total Weight (g)", accessor: (r) => r.totalWeightGrams.toString() },
+        { header: "Metal Value (INR)", accessor: (r) => r.metalValue.toString() },
+        { header: "Making (INR)", accessor: (r) => r.makingCharge.toString() },
+        { header: "Wastage (INR)", accessor: (r) => r.wastage.toString() },
+        { header: "Discount (INR)", accessor: (r) => r.discountAmount.toString() },
+        { header: "GST (INR)", accessor: (r) => r.gstAmount.toString() },
         { header: "Total Purchase Amount (INR)", accessor: (r) => r.totalPurchaseAmount.toString() },
         { header: "Weighted Average Rate (INR/g)", accessor: (r) => r.weightedAverageRate.toString() },
       ],
@@ -49,14 +54,14 @@ export function SupplierWiseView({ report }: SupplierWiseViewProps) {
     {
       label: "Total Purchase Value",
       value: formatCurrency(summary.totalPurchaseAmount.toString()),
-      subtitle: "Total posted supplier payables",
+      subtitle: "Metal + making + wastage − discount + GST",
       icon: ShoppingCart,
       tone: "gold" as const,
     },
     {
       label: "Overall Weighted Rate",
       value: `${formatCurrency(summary.overallWeightedAverageRate.toString())}/g`,
-      subtitle: "Total Value / Total Weight",
+      subtitle: "Metal value / total weight",
       icon: CheckCircle2,
       tone: "warm" as const,
     },
@@ -79,6 +84,11 @@ export function SupplierWiseView({ report }: SupplierWiseViewProps) {
               <th>Contact</th>
               <th className="text-center">Purchases</th>
               <th className="text-right">Total Weight</th>
+              <th className="text-right">Metal Value</th>
+              <th className="text-right">Making</th>
+              <th className="text-right">Wastage</th>
+              <th className="text-right">Discount</th>
+              <th className="text-right">GST</th>
               <th className="text-right">Total Purchase Value</th>
               <th className="text-right">Weighted Avg Rate</th>
             </tr>
@@ -86,7 +96,7 @@ export function SupplierWiseView({ report }: SupplierWiseViewProps) {
           <tbody>
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={6} className="py-10 text-center text-sm font-medium" style={{ color: "#c9a96e" }}>
+                <td colSpan={11} className="py-10 text-center text-sm font-medium" style={{ color: "#c9a96e" }}>
                   Adjust date range and filters, then click Generate Report.
                 </td>
               </tr>
@@ -103,6 +113,21 @@ export function SupplierWiseView({ report }: SupplierWiseViewProps) {
                   <td className="text-center font-mono font-semibold">{row.purchaseCount}</td>
                   <td className="text-right font-mono font-bold text-emerald-700">
                     {formatGrams(row.totalWeightGrams.toString())}
+                  </td>
+                  <td className="text-right font-mono">
+                    {formatCurrency(row.metalValue.toString())}
+                  </td>
+                  <td className="text-right font-mono">
+                    {formatCurrency(row.makingCharge.toString())}
+                  </td>
+                  <td className="text-right font-mono">
+                    {formatCurrency(row.wastage.toString())}
+                  </td>
+                  <td className="text-right font-mono">
+                    {formatCurrency(row.discountAmount.toString())}
+                  </td>
+                  <td className="text-right font-mono">
+                    {formatCurrency(row.gstAmount.toString())}
                   </td>
                   <td className="text-right font-mono font-extrabold text-[var(--gs-primary)]">
                     {formatCurrency(row.totalPurchaseAmount.toString())}
@@ -123,6 +148,21 @@ export function SupplierWiseView({ report }: SupplierWiseViewProps) {
                 <td className="text-center font-mono">{summary.totalPurchasesCount}</td>
                 <td className="text-right font-mono">
                   {formatGrams(summary.totalPurchaseWeightGrams.toString())}
+                </td>
+                <td className="text-right font-mono">
+                  {formatCurrency(summary.totalMetalValue.toString())}
+                </td>
+                <td className="text-right font-mono">
+                  {formatCurrency(summary.totalMakingCharge.toString())}
+                </td>
+                <td className="text-right font-mono">
+                  {formatCurrency(summary.totalWastage.toString())}
+                </td>
+                <td className="text-right font-mono">
+                  {formatCurrency(summary.totalDiscountAmount.toString())}
+                </td>
+                <td className="text-right font-mono">
+                  {formatCurrency(summary.totalGstAmount.toString())}
                 </td>
                 <td className="text-right font-mono text-[var(--gs-primary)]">
                   {formatCurrency(summary.totalPurchaseAmount.toString())}

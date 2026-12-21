@@ -178,6 +178,10 @@ export async function updateSaleAction(formData: unknown) {
     revalidatePath("/parties");
     revalidatePath("/outstanding");
     revalidatePath("/reports/pending-invoices");
+    revalidatePath("/reports/cash-ledger");
+    revalidatePath("/reports/bank-ledger");
+    revalidatePath("/reports/metal-ledger");
+    revalidatePath("/daybook");
     return {
       success: true,
       data: serializeForClient(updated.sale),
@@ -242,7 +246,7 @@ export async function fixSaleRateAction(formData: unknown) {
   }
 }
 
-export async function cancelSaleAction(formData: unknown) {
+export async function deleteSaleAction(formData: unknown) {
   return removeSale(formData, false);
 }
 
@@ -255,13 +259,9 @@ async function removeSale(formData: unknown, deletingDraft: boolean) {
     const user = await requireUser();
     const parsed = CancelTransactionSchema.parse(formData);
 
-    const remove = deletingDraft ? deleteSaleDraft : cancelSale;
-    const cancelled = await remove(
-      user.id,
-      user.role,
-      parsed.id,
-      parsed.reason,
-    );
+    const cancelled = deletingDraft
+      ? await deleteSaleDraft(user.id, user.role, parsed.id, parsed.reason)
+      : await cancelSale(user.id, user.role, parsed.id, parsed.reason, true);
 
     revalidatePath("/sales");
     revalidatePath("/stock");
@@ -271,8 +271,12 @@ async function removeSale(formData: unknown, deletingDraft: boolean) {
     revalidatePath("/rate-blocks");
     revalidatePath("/outstanding");
     revalidatePath("/reports/pending-invoices");
+    revalidatePath("/reports/cash-ledger");
+    revalidatePath("/reports/bank-ledger");
+    revalidatePath("/reports/metal-ledger");
+    revalidatePath("/daybook");
     return { success: true, data: serializeForClient(cancelled) };
   } catch (err: unknown) {
-    return { success: false, error: sanitizeErrorMessage(err, deletingDraft ? "Failed to delete sale draft" : "Failed to cancel sale") };
+    return { success: false, error: sanitizeErrorMessage(err, "Failed to delete sale") };
   }
 }

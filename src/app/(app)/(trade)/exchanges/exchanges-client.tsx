@@ -23,9 +23,10 @@ import {
   saveExchangeAction,
   postExchangeAction,
   deleteExchangeDraftAction,
-  cancelExchangeAction,
+  deleteExchangeAction,
   recordExchangePaymentAction,
   setExchangePendingInvoiceAction,
+  setExchangeDeliveryAction,
 } from "@/backend/actions/exchange-actions";
 import { DeleteRecordDialog, RecordAction } from "@/frontend/components/ui/record-dialogs";
 import { GsKpiCard, GsKpiGrid } from "@/frontend/components/ui/gs-kpi";
@@ -51,13 +52,15 @@ import {
 } from "@/shared/utils/table-filters";
 import { InvoicePrintDialog } from "@/frontend/components/invoices/invoice-print-dialog";
 import { mapExchangeToTaxInvoice, type TaxInvoiceBillData } from "@/shared/print/tax-invoice";
-import { calculateCashBankSettlement } from "@/shared/utils/cash-bank-settlement";
+import { appliedSettlementAfterPriceEdit, calculateCashBankSettlement } from "@/shared/utils/cash-bank-settlement";
 import {
   partyCreditLabels,
   resolvePartyCreditBook,
   type PartySelectionSide,
 } from "@/shared/utils/party-credit-book";
-import { CashBankSettlementFields } from "@/frontend/components/trade/cash-bank-settlement-fields";
+import { CashBankSettlementFields, DeliveryStatusSelect } from "@/frontend/components/trade/cash-bank-settlement-fields";
+import { CorrectRecordedSettlement } from "@/frontend/components/trade/correct-recorded-settlement";
+import type { RecordedTradeSettlement } from "@/shared/types/recorded-trade-settlement";
 import { BillStatusSelect } from "@/frontend/components/trade/bill-status-select";
 import { ItemNameField } from "@/frontend/components/ui/item-name-field";
 import type { ItemNameOption } from "@/shared/utils/item-name";
@@ -65,6 +68,7 @@ import { BillBreakupPanel, GstFields } from "@/frontend/components/trade/bill-br
 import { resolveGstAmount } from "@/shared/utils/sale-billing";
 import {
   INVOICE_PAYMENT_STATUS_OPTIONS,
+  deliveryStatusFromFlag,
   paymentStatusFromAmounts,
   type InvoiceDeliveryStatus,
   type InvoicePaymentStatus,
@@ -143,9 +147,11 @@ interface ExchangeRow {
   amountPaid?: string;
   creditUsed?: string;
   excessCredit?: string;
+  excessWaived?: string;
   settlementDue?: string;
   paymentStatus?: InvoicePaymentStatus;
   pendingInvoice: boolean;
+  deliveryDone?: boolean | null;
   status: "DRAFT" | "POSTED" | "CANCELLED";
   cancelReason: string;
   items: ItemRow[];
@@ -377,6 +383,7 @@ export function ExchangesClient({
   const [creditUsed, setCreditUsed] = useState("");
   const [creditTouched, setCreditTouched] = useState(false);
   const [writeOffAmount, setWriteOffAmount] = useState("");
+  const [correction, setCorrection] = useState<RecordedTradeSettlement | null>(null);
   const [waiveExcess, setWaiveExcess] = useState(false);
   const [availableCustomerCredit, setAvailableCustomerCredit] = useState("0");
   const [availableVendorCredit, setAvailableVendorCredit] = useState("0");
@@ -638,6 +645,7 @@ export function ExchangesClient({
     setCreditUsed("");
     setCreditTouched(false);
     setWriteOffAmount("");
+    setCorrection(null);
     setWaiveExcess(false);
     setAvailableCustomerCredit("0");
     setAvailableVendorCredit("0");
@@ -746,7 +754,8 @@ export function ExchangesClient({
     setAvailableVendorCredit("0");
     setBankAccountError(null);
     setAlreadyPaid(entry.amountPaid || "0");
-    setDeliveryStatus("DELIVERED");
+    setDeliveryStatus(deliveryStatusFromFlag(entry.deliveryDone ?? entry.status !== "CANCELLED"));
+    setCorrection(null);
     setPendingInvoice(entry.pendingInvoice);
     setError("");
     setOpen(true);
@@ -867,7 +876,8 @@ export function ExchangesClient({
       gstPct,
       gstAmount: gstAmount || resolvedGst.gstAmount.toFixed(2),
       paymentMode,
-      pendingInvoice: status === "POSTED" ? undefined : pendingInvoice,
+      pendingInvoice,
+      deliveryDone: deliveryStatus === "DELIVERED",
       bankAccountId: bankAccountId || null,
       cashAmount,
       bankAmount,
@@ -925,6 +935,27 @@ export function ExchangesClient({
   const activeExchangeCreditAvailable =
     activeExchangeCreditBook === "VENDOR" ? availableVendorCredit : availableCustomerCredit;
   const activeExchangeCreditLabels = partyCreditLabels(activeExchangeCreditBook);
+  const editingEntry = entries.find((entry) => entry.id === editingId);
+  const previouslyApplied = correction ? "0" : appliedSettlementAfterPriceEdit(settlementInvoiceTotal, {
+    ...editingEntry,
+    amountPaid: alreadyPaid,
+  });
+  const canCorrectSettlement = isAdmin && !paymentLocked && !!editingEntry &&
+    new Decimal(alreadyPaid).plus(editingEntry.excessCredit || 0).plus(editingEntry.excessWaived || 0).gt(0);
+  const paymentFieldsVisible = mode !== "EXCHANGE" || exchangeGap.kind === "shortfall" ||
+    exchangeGap.kind === "excess" || voucherCharges.gt(0) || new Decimal(settlementInvoiceTotal).gt(0) || !!correction;
+
+  function changeRecordedSettlement(next: RecordedTradeSettlement | null) {
+    setCorrection(next);
+    setCashAmount(next?.cashAmount || "");
+    setBankAmount(next?.bankAmount || "");
+    setBankAccountId(next ? next.bankAccountId : editingEntry?.bankAccountId || "");
+    setCreditUsed(next?.creditUsed || "");
+    setWriteOffAmount(next?.writeOffAmount || "");
+    setWaiveExcess(false);
+    setBankAccountError(null);
+    setError("");
+  }
 
   useEffect(() => {
     if (editingId || creditTouched) return;
@@ -941,23 +972,36 @@ export function ExchangesClient({
     () =>
       calculateCashBankSettlement({
         invoiceTotal: settlementInvoiceTotal,
-        cashAmount,
-        bankAmount,
-        creditUsed,
-        writeOffAmount,
-        waiveExcess,
-        alreadyPaid,
+        cashAmount: paymentFieldsVisible ? cashAmount : undefined,
+        bankAmount: paymentFieldsVisible ? bankAmount : undefined,
+        creditUsed: paymentFieldsVisible ? creditUsed : undefined,
+        writeOffAmount: paymentFieldsVisible ? writeOffAmount : undefined,
+        waiveExcess: paymentFieldsVisible && waiveExcess,
+        alreadyPaid: previouslyApplied,
       }),
     [
       settlementInvoiceTotal,
+      paymentFieldsVisible,
       cashAmount,
       bankAmount,
       creditUsed,
       writeOffAmount,
       waiveExcess,
-      alreadyPaid,
+      previouslyApplied,
     ],
   );
+
+  const settlementInput = {
+    cashAmount: paymentFieldsVisible ? cashAmount : undefined,
+    bankAmount: paymentFieldsVisible ? bankAmount : undefined,
+    creditUsed: liveSettlement.creditUsed.gt(0) ? liveSettlement.creditUsed.toFixed(2) : undefined,
+    creditBook: counterpartyId === editingEntry?.counterpartyId
+      ? correction?.creditBook ?? activeExchangeCreditBook
+      : activeExchangeCreditBook,
+    writeOffAmount: liveSettlement.appliedWriteOff.gt(0) ? liveSettlement.appliedWriteOff.toFixed(2) : undefined,
+    waiveExcess: paymentFieldsVisible && waiveExcess,
+    bankAccountId: bankAccountId || null,
+  };
 
   function save(postAfter: boolean) {
     if (editIndex != null || (items.length > 0 && draft.grossWeight.trim())) {
@@ -969,7 +1013,7 @@ export function ExchangesClient({
       setError("Add at least one item.");
       return;
     }
-    if (postAfter && liveSettlement.bank.gt(0) && !bankAccountId.trim()) {
+    if ((postAfter || status === "POSTED") && liveSettlement.bank.gt(0) && !bankAccountId.trim()) {
       setBankAccountError("Select a bank account for the bank settlement leg.");
       setError("Select a bank account for the bank settlement leg.");
       return;
@@ -977,6 +1021,8 @@ export function ExchangesClient({
     startTransition(async () => {
       const body = {
         ...payload(rows),
+        ...settlementInput,
+        settlementRevision: correction?.revision,
         paymentMode: postAfter ? liveSettlement.paymentMode : paymentMode,
       };
       const saved = await saveExchangeAction(body);
@@ -990,18 +1036,7 @@ export function ExchangesClient({
         router.refresh();
         return;
       }
-      const posted = await postExchangeAction(saved.data.id, {
-        cashAmount,
-        bankAmount,
-        creditUsed: liveSettlement.creditUsed.gt(0) ? liveSettlement.creditUsed.toFixed(2) : undefined,
-        creditBook: activeExchangeCreditBook,
-        writeOffAmount:
-          liveSettlement.appliedWriteOff.gt(0)
-            ? liveSettlement.appliedWriteOff.toFixed(2)
-            : undefined,
-        waiveExcess,
-        bankAccountId: bankAccountId || null,
-      });
+      const posted = await postExchangeAction(saved.data.id, settlementInput);
       if (!posted.success) {
         setEditingId(saved.data.id);
         setVoucherNumber(saved.data.voucherNumber);
@@ -1024,6 +1059,20 @@ export function ExchangesClient({
         setError(result.error || "Failed to update bill status");
         return;
       }
+      if (id === editingId) setPendingInvoice(next);
+      router.refresh();
+    });
+  }
+
+  function updateDeliveryStatus(id: string, next: InvoiceDeliveryStatus) {
+    setError("");
+    startTransition(async () => {
+      const result = await setExchangeDeliveryAction({ id, deliveryDone: next === "DELIVERED" });
+      if (!result.success) {
+        setError(result.error || "Failed to update delivery status");
+        return;
+      }
+      if (id === editingId) setDeliveryStatus(next);
       router.refresh();
     });
   }
@@ -1043,20 +1092,12 @@ export function ExchangesClient({
       setError("Select a bank account for the bank settlement leg.");
       return;
     }
+    if (isAdmin) {
+      save(false);
+      return;
+    }
     startTransition(async () => {
-      const result = await recordExchangePaymentAction({
-        exchangeId: editingId,
-        cashAmount,
-        bankAmount,
-        creditUsed: liveSettlement.creditUsed.gt(0) ? liveSettlement.creditUsed.toFixed(2) : undefined,
-        creditBook: activeExchangeCreditBook,
-        writeOffAmount:
-          liveSettlement.appliedWriteOff.gt(0)
-            ? liveSettlement.appliedWriteOff.toFixed(2)
-            : undefined,
-        waiveExcess,
-        bankAccountId: bankAccountId || null,
-      });
+      const result = await recordExchangePaymentAction({ exchangeId: editingId, ...settlementInput });
       if (!result.success) {
         setError(result.error || "Payment failed");
         return;
@@ -1163,7 +1204,7 @@ export function ExchangesClient({
       }
       if (deliveryFilter !== "ALL") {
         if (entry.status === "CANCELLED") return false;
-        const isDelivered = entry.status === "POSTED";
+        const isDelivered = entry.deliveryDone ?? entry.status === "POSTED";
         if (deliveryFilter === "DELIVERED" && !isDelivered) return false;
         if (deliveryFilter === "PENDING" && isDelivered) return false;
       }
@@ -1234,11 +1275,12 @@ export function ExchangesClient({
     <DeleteRecordDialog
       record={deleting.voucherNumber}
       posted={deleting.status === "POSTED"}
+      draft={deleting.status === "DRAFT"}
       onClose={() => setDeleting(null)}
       onDelete={async (reason) => {
         const result = deleting.status === "DRAFT"
           ? await deleteExchangeDraftAction(deleting.id, reason)
-          : await cancelExchangeAction({ id: deleting.id, reason });
+          : await deleteExchangeAction({ id: deleting.id, reason });
         if (result.success) {
           setError("");
           setOpen(false);
@@ -1892,7 +1934,17 @@ export function ExchangesClient({
                   ]}
                 />
               )}
-              {showMoney && (
+              {canCorrectSettlement && (
+                <CorrectRecordedSettlement
+                  trade="exchange"
+                  id={editingId}
+                  correction={correction}
+                  disabled={pending}
+                  onChange={changeRecordedSettlement}
+                  onError={setError}
+                />
+              )}
+              {(showMoney || correction) && (
                 <section className="space-y-2">
                   {voucherCharges.gt(0) && (
                     <p className="rounded-lg border border-[var(--gs-border)] bg-white/80 px-3 py-2 text-[11px] text-[var(--brown)]">
@@ -1907,7 +1959,7 @@ export function ExchangesClient({
                   )}
                   <CashBankSettlementFields
                     invoiceTotal={settlementInvoiceTotal}
-                    alreadyPaid={alreadyPaid}
+                    alreadyPaid={previouslyApplied}
                     deliveryStatus={deliveryStatus}
                     onDeliveryStatusChange={setDeliveryStatus}
                     cashAmount={cashAmount}
@@ -1924,7 +1976,8 @@ export function ExchangesClient({
                     }}
                     bankAccounts={bankAccounts}
                     bankAccountError={bankAccountError}
-                    availableCredit={activeExchangeCreditAvailable}
+                    availableCredit={new Decimal(activeExchangeCreditAvailable)
+                      .plus(counterpartyId === editingEntry?.counterpartyId ? correction?.creditUsed || 0 : 0).toFixed(2)}
                     creditUsed={creditUsed}
                     onCreditUsedChange={(v) => {
                       setCreditTouched(true);
@@ -1949,26 +2002,27 @@ export function ExchangesClient({
               )}
               {mode !== "EXCHANGE" && (
                 <p className="text-[11px] text-[var(--text-muted)]">
-                  Posting moves fine grams by purity. Purchase receives; Sell issues.
+                  Delivery moves metal by purity. Purchase receives metal and Sell issues metal.
                 </p>
               )}
 
               <div className="grid grid-cols-2 gap-3">
                 <label className="block min-w-0">
                   <span className={labelClass} style={labelStyle}>Delivery</span>
-                  <input
-                    aria-label="Delivery status"
-                    readOnly
-                    value={status === "POSTED" ? "Delivered" : status === "CANCELLED" ? "—" : "Pending"}
+                  <DeliveryStatusSelect
+                    value={deliveryStatus}
+                    onChange={(next) => {
+                      if (status === "POSTED") updateDeliveryStatus(editingId, next);
+                      else setDeliveryStatus(next);
+                    }}
+                    disabled={pending || paymentLocked || (status === "POSTED" && deliveryStatus === "DELIVERED" && !isAdmin)}
                     className={fieldSm}
                   />
                 </label>
                 <label className="block min-w-0">
                   <span className={labelClass} style={labelStyle}>Bill</span>
                   <BillStatusSelect
-                    pending={status === "POSTED"
-                      ? (entries.find((row) => row.id === editingId)?.pendingInvoice ?? pendingInvoice)
-                      : pendingInvoice}
+                    pending={pendingInvoice}
                     onChange={(next) => {
                       if (status === "POSTED") updateBillStatus(editingId, next);
                       else setPendingInvoice(next);
@@ -2038,7 +2092,7 @@ export function ExchangesClient({
                 Save Changes
               </button>
             )}
-            {status === "POSTED" && !paymentLocked && (
+            {status === "POSTED" && !paymentLocked && !correction && (
               <button
                 type="button"
                 disabled={pending}
@@ -2134,7 +2188,7 @@ export function ExchangesClient({
 
       <div className="flex flex-wrap items-center gap-2">
         <DateFilterBar />
-        <div className="relative w-52 shrink-0">
+        <div className="relative w-full min-w-0 sm:w-52 sm:shrink-0">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 z-10 h-3.5 w-3.5 -translate-y-1/2 text-[var(--brown-light)]" />
           <input
             type="text"
@@ -2439,20 +2493,16 @@ export function ExchangesClient({
                           </span>
                         )}
                       </td>
-                      <td className="whitespace-nowrap px-2 py-2">
+                      <td className="whitespace-nowrap px-2 py-2" onClick={(e) => e.stopPropagation()}>
                         {entry.status === "CANCELLED" ? (
                           <span className="text-[10px] font-bold text-red-600">—</span>
                         ) : (
-                          <span
-                            className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
-                              entry.status === "POSTED"
-                                ? "bg-[var(--gs-primary)]/10 text-[var(--brown)]"
-                                : "bg-[var(--cream-dark)] text-[var(--text-muted)]"
-                            }`}
-                            title="Metal posts when the exchange is posted"
-                          >
-                            {entry.status === "POSTED" ? "Delivered" : "Pending"}
-                          </span>
+                          <DeliveryStatusSelect
+                            value={deliveryStatusFromFlag(entry.deliveryDone ?? entry.status === "POSTED")}
+                            onChange={(next) => updateDeliveryStatus(entry.id, next)}
+                            disabled={pending || (entry.status === "POSTED" && entry.deliveryDone !== false && !isAdmin)}
+                            className="input-gold !w-auto min-w-0 py-1 pl-1.5 pr-1 text-[10px] font-semibold"
+                          />
                         )}
                       </td>
                       <td className="whitespace-nowrap px-2 py-2" onClick={(e) => e.stopPropagation()}>
@@ -2534,7 +2584,7 @@ export function ExchangesClient({
                               Post
                             </button>
                           )}
-                          {(entry.status === "DRAFT" || (entry.status === "POSTED" && isAdmin)) && (
+                          {(entry.status === "DRAFT" || isAdmin) && (
                             <RecordAction action="delete" label={"Delete exchange " + entry.voucherNumber} onClick={() => setDeleting(entry)} disabled={pending} />
                           )}
                         </div>

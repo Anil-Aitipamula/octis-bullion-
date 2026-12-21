@@ -36,6 +36,7 @@ async function ensureExchangeEntryColumns() {
     { name: "gstPct", mysql: "DECIMAL(5,2) NULL", postgres: "numeric(5,2)" },
     { name: "gstAmount", mysql: "DECIMAL(16,2) NULL", postgres: "numeric(16,2)" },
     { name: "pendingInvoice", mysql: "TINYINT(1) NOT NULL DEFAULT 0", postgres: "boolean NOT NULL DEFAULT false" },
+    { name: "deliveryDone", mysql: "TINYINT(1) NULL", postgres: "boolean" },
   ];
 
   for (const column of columns) {

@@ -19,11 +19,16 @@ import {
 } from "../../src/backend/db";
 import {
   cancelExchange,
+  getRecordedExchangeSettlement,
+  listExchanges,
   listPendingInvoiceExchanges,
   postExchange,
   saveExchange,
+  recordExchangePayment,
+  setExchangeDelivery,
   setExchangePendingInvoice,
 } from "../../src/backend/services/exchange-service";
+import { ExchangeCashBankSchema } from "../../src/backend/validations/exchange";
 import { createPayment } from "../../src/backend/services/payment-service";
 import { createAndPostPurchase, createPurchase, deletePurchaseDraft, listPendingInvoicePurchases, postPurchase, setPurchasePendingInvoice, updatePurchase } from "../../src/backend/services/purchase-service";
 import { createRateBlock, fulfillRateBlock } from "../../src/backend/services/rate-block-service";
@@ -335,5 +340,52 @@ describe("trade register changes", () => {
     await cancelExchange(admin.id, "ADMIN", draft.id, "Trade edit fixture");
     expect(await listPendingInvoiceExchanges(filters)).toHaveLength(0);
     await expect(setExchangePendingInvoice(admin.id, draft.id, true)).rejects.toThrow(/cancelled exchange/);
+  });
+  it("keeps Exchange delivery independent and can correct a payment and apply a write-off", async () => {
+    const input = {
+      date: new Date(), metalId: gold.id, purityId: original.id,
+      counterpartyId: party.id, partyName: party.name, mode: "PURCHASE" as const,
+      items: [{ metalId: gold.id, purityId: original.id, grossWeight: "10", fineWeight: "10" }],
+    };
+    const draft = await saveExchange(admin.id, "ADMIN", {
+      ...input, purchaseRate: "10000", purchaseReceipt: "100000", deliveryDone: false,
+    });
+    exchangeIds.push(draft.id);
+    const posted = await postExchange(admin.id, "ADMIN", draft.id, { cashAmount: "100000" });
+    expect(posted.deliveryDone).toBe(false);
+    expect(await StockMovement.count({ where: { exchangeId: posted.id } })).toBe(0);
+    const paymentWhere = { referenceNumber: `EX-${posted.id}` };
+    paymentIds.push(...(await Payment.findAll({ where: paymentWhere })).map((payment) => payment.id));
+
+    const recorded = await getRecordedExchangeSettlement(posted.id);
+    const corrected = await saveExchange(admin.id, "ADMIN", {
+      ...input, id: posted.id, voucherNumber: posted.voucherNumber, purchaseRate: "1000",
+      purchaseReceipt: "10000", cashAmount: "9500", settlementRevision: recorded.revision,
+    });
+    expect(corrected.deliveryDone).toBe(false);
+    expect(corrected.items?.[0].id).toBe(posted.items?.[0].id);
+    const payments = await Payment.findAll({ where: { ...paymentWhere, status: "POSTED" } });
+    paymentIds.push(...payments.map((payment) => payment.id));
+    expect(payments.map((payment) => new Decimal(payment.amount).toFixed(2))).toEqual(["9500.00"]);
+
+    const writeOff = ExchangeCashBankSchema.parse({ exchangeId: posted.id, writeOffAmount: "500" });
+    await recordExchangePayment(admin.id, "STAFF", posted.id, writeOff);
+    await setExchangePendingInvoice(admin.id, posted.id, true);
+    await setExchangeDelivery(admin.id, "STAFF", posted.id, true);
+    const listed = (await listExchanges()).find((row) => row.id === posted.id);
+    expect(listed).toMatchObject({ pendingInvoice: true, deliveryDone: true, paymentStatus: "PAID", writeOffAmount: "500.00" });
+    expect(await StockMovement.count({ where: { exchangeId: posted.id } })).toBe(1);
+
+    await saveExchange(admin.id, "ADMIN", {
+      ...input, id: posted.id, voucherNumber: posted.voucherNumber,
+      purchaseRate: "990", purchaseReceipt: "9900",
+    });
+    expect(await StockMovement.count({ where: { exchangeId: posted.id } })).toBe(1);
+    expect((await listExchanges()).find((row) => row.id === posted.id)?.writeOffAmount).toBe("400.00");
+
+    await cancelExchange(admin.id, "ADMIN", posted.id, "Wrong voucher", true);
+    expect((await listExchanges()).some((row) => row.id === posted.id)).toBe(false);
+    expect(await Payment.count({ where: { ...paymentWhere, status: "POSTED" } })).toBe(0);
+    expect(await StockMovement.count({ where: { exchangeId: posted.id } })).toBe(2);
   });
 });

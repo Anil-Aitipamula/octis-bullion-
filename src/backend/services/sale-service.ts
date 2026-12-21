@@ -72,9 +72,11 @@ import {
   type InvoicePaymentStatus,
 } from "@/shared/utils/invoice-settlement";
 import { validateCashBankSettlement } from "@/shared/utils/cash-bank-settlement";
-import { calculateSaleLineBilling } from "@/shared/utils/sale-billing";
+import { calculateSaleLineBilling, gstOverrideForEdit } from "@/shared/utils/sale-billing";
 import type { PostedPaymentVoucher } from "@/shared/types/payment-voucher";
-import { DRAFT_DELETION_PREFIX } from "@/shared/utils/draft-deletion";
+import { DRAFT_DELETION_PREFIX, TRADE_DELETION_PREFIX, isDeletedTrade } from "@/shared/utils/draft-deletion";
+import { clearRecordedTradeSettlement, reconcileTradePriceCorrection } from "./trade-settlement-correction";
+import type { SaleItemPriceInput } from "@/backend/validations/sale";
 // ---------------------------------------------------------------------------
 // Input Types
 // ---------------------------------------------------------------------------
@@ -755,9 +757,10 @@ export async function cancelSale(
   actorId: string,
   actorRole: Role,
   saleId: string,
-  reason: string
+  reason: string,
+  deleting = false,
 ) {
-  return cancelSaleInStatus(actorId, actorRole, saleId, reason, "POSTED");
+  return cancelSaleInStatus(actorId, actorRole, saleId, reason, "POSTED", deleting);
 }
 
 export async function deleteSaleDraft(actorId: string, actorRole: Role, saleId: string, reason: string) {
@@ -770,6 +773,7 @@ async function cancelSaleInStatus(
   saleId: string,
   reason: string,
   expectedStatus: "DRAFT" | "POSTED",
+  deleting = false,
 ) {
   const deletingDraft = expectedStatus === "DRAFT";
   if (!deletingDraft && actorRole !== "ADMIN") {
@@ -778,7 +782,8 @@ async function cancelSaleInStatus(
   if (!reason?.trim()) {
     throw new Error(deletingDraft ? "Deletion reason is required." : "Cancellation reason is required.");
   }
-  const cancelReason = deletingDraft ? DRAFT_DELETION_PREFIX + reason.trim() : reason.trim();
+  const prefix = deletingDraft ? DRAFT_DELETION_PREFIX : deleting ? TRADE_DELETION_PREFIX : "";
+  const cancelReason = prefix + reason.trim();
   await ensureSaleItemSchema();
   await ensureSaleSchema();
   await ensureOperationalSchema();
@@ -795,6 +800,19 @@ async function cancelSaleInStatus(
       throw new Error(`Sale ${saleId} not found.`);
     }
 
+    if (deleting && sale.status === "CANCELLED") {
+      if (!isDeletedTrade(sale)) {
+        const previousReason = sale.cancelReason;
+        await sale.update({ cancelReason: TRADE_DELETION_PREFIX + reason.trim() }, { transaction: t });
+        await writeAudit(t, {
+          action: "UPDATE", entityType: "Sale", entityId: saleId, actorId,
+          prevState: { cancelReason: previousReason },
+          nextState: { cancelReason: sale.cancelReason },
+          description: `Sale deleted: ${sale.invoiceNumber}`,
+        });
+      }
+      return sale.get({ plain: true });
+    }
     if (sale.status !== expectedStatus) {
       throw new Error(
         deletingDraft
@@ -895,7 +913,7 @@ async function cancelSaleInStatus(
       purityId: sale.purityId,
       prevState: { status: expectedStatus },
       nextState: { status: "CANCELLED", cancelReason },
-      description: `${deletingDraft ? "Sale draft deleted" : "Sale cancelled"}: ${sale.invoiceNumber}. Reason: ${reason.trim()}`,
+      description: `${deletingDraft ? "Sale draft deleted" : deleting ? "Sale deleted" : "Sale cancelled"}: ${sale.invoiceNumber}. Reason: ${reason.trim()}`,
     });
 
     return sale.get({ plain: true });
@@ -950,6 +968,7 @@ export async function listSales(opts?: {
   });
 
   return sales
+    .filter((sale) => !isDeletedTrade(sale))
     .map((s) => s.get({ plain: true }))
     .filter((sale) => {
       if (!opts?.metalId && !opts?.purityId) return true;
@@ -1137,6 +1156,8 @@ export async function setSalePendingInvoice(
 }
 
 export interface UpdateSaleServiceInput {
+  settlementRevision?: string;
+  itemPrices?: SaleItemPriceInput[];
   invoiceNumber?: string;
   date?: Date;
   buyerName?: string;
@@ -1456,8 +1477,14 @@ export async function updateSale(
       throw new Error("Cannot edit a cancelled sale.");
     }
 
-    const prev = sale.get({ plain: true });
+    const prev = { ...sale.get({ plain: true }) };
     const isDraft = sale.status === "DRAFT";
+    if (input.settlementRevision !== undefined) {
+      await clearRecordedTradeSettlement(t, {
+        trade: "sale", document: sale, book: "PAYABLE", actorId,
+        role: actorRole, reference: sale.invoiceNumber, revision: input.settlementRevision,
+      });
+    }
     const rateLocked = sale.rateStatus === "FIXED";
     const items = await SaleItem.findAll({
       where: { saleId: sale.id },
@@ -1465,6 +1492,7 @@ export async function updateSale(
       order: [["lineNumber", "ASC"]],
     });
     const multiItem = items.length > 1;
+    const previousItemPrices = input.itemPrices?.length ? items.map((item) => ({ ...item.get({ plain: true }) })) : undefined;
     if (items.length !== 1 && (input.otherCharges !== undefined || input.discountAmount !== undefined)) {
       throw new Error("Discount and other charge corrections require a single-item sale.");
     }
@@ -1600,24 +1628,13 @@ export async function updateSale(
       }
     }
 
-    if (input.ratePerGram != null) {
+    if (input.ratePerGram != null && !multiItem) {
       const rate = new Decimal(input.ratePerGram || 0);
-      if (rateLocked || sale.rateStatus === "FIXED") {
-        if (!rate.eq(new Decimal(sale.ratePerGram || 0))) {
-          throw new Error("Rate is already fixed and cannot be changed.");
-        }
-      } else {
-        if (multiItem) {
-          throw new Error("Multi-item sales keep per-line rates. Use Fix Rate only for single-line unfixed sales.");
-        }
-        if (sale.rateType === "FIXED" && rate.lessThanOrEqualTo(0)) {
-          throw new Error("Rate must be positive.");
-        }
-        if (rate.lessThan(0)) throw new Error("Rate cannot be negative.");
-        sale.ratePerGram = rate.toString();
-        if (sale.rateStatus === "UNFIXED") {
-          sale.provisionalRate = rate.greaterThan(0) ? rate.toString() : null;
-        }
+      if (!rate.isFinite() || rate.lt(0)) throw new Error("Rate must be a non-negative number.");
+      if (sale.rateStatus === "FIXED" && rate.lte(0)) throw new Error("Rate must be positive.");
+      sale.ratePerGram = rate.toFixed(4);
+      if (sale.rateStatus === "UNFIXED") {
+        sale.provisionalRate = rate.gt(0) ? rate.toFixed(4) : null;
       }
     }
 
@@ -1662,7 +1679,7 @@ export async function updateSale(
             ? line?.gstAmount
             : input.gstPct !== undefined
               ? undefined
-              : line?.gstAmount,
+              : line && gstOverrideForEdit(line),
       });
       sale.totalAmount = billing.lineTotal.toFixed(2);
       if (line) {
@@ -1682,27 +1699,52 @@ export async function updateSale(
         line.totalAmount = billing.lineTotal.toFixed(2);
         await line.save({ transaction: t });
       }
-    } else if (input.makingCharge !== undefined) {
-      // Header making display only — do not rewrite multi-line totals from header MC
+    } else if (input.itemPrices?.length) {
+      const byId = new Map(items.map((item) => [item.id, item]));
+      const edited = new Set<string>();
+      for (const price of input.itemPrices) {
+        const item = byId.get(price.id);
+        if (!item || edited.has(price.id)) throw new Error("Reopen the sale to load the current item lines.");
+        edited.add(price.id);
+        const rate = optionalStoredAmount(price.ratePerGram, "Rate", 4);
+        if (!rate?.gt(0)) throw new Error("Rate must be positive for each sale item.");
+        const making = optionalStoredAmount(price.makingCharge, "Making charge");
+        const wastage = optionalStoredAmount(price.wastage, "Wastage");
+        const otherCharges = optionalStoredAmount(price.otherCharges, "Other charges");
+        const discountAmount = optionalStoredAmount(price.discountAmount, "Discount");
+        const gstPct = optionalStoredAmount(price.gstPct, "GST %");
+        if (gstPct?.gt(100)) throw new Error("GST % must be between 0 and 100.");
+        const gstAmount = optionalStoredAmount(price.gstAmount, "GST amount");
+        const billing = calculateSaleLineBilling({
+          weightGrams: item.weightGrams, ratePerGram: rate, makingCharge: making,
+          wastage, otherCharges, discountAmount, gstPct, gstAmount,
+        });
+        await item.update({
+          ratePerGram: rate.toFixed(4),
+          makingCharge: making?.toFixed(2) ?? null,
+          wastage: wastage?.toFixed(2) ?? null,
+          otherCharges: otherCharges?.toFixed(2) ?? null,
+          discountAmount: discountAmount?.toFixed(2) ?? null,
+          gstPct: gstPct?.toFixed(2) ?? null,
+          gstAmount: billing.gstAmount.gt(0) ? billing.gstAmount.toFixed(2) : null,
+          totalAmount: billing.lineTotal.toFixed(2),
+        }, { transaction: t });
+      }
+      sale.ratePerGram = items[0].ratePerGram;
+      sale.totalAmount = items.reduce((sum, line) => sum.plus(line.totalAmount), new Decimal(0)).toFixed(2);
+      const making = items.reduce((sum, line) => sum.plus(line.makingCharge || 0), new Decimal(0));
+      sale.makingCharge = making.gt(0) ? making.toFixed(2) : null;
     }
 
-    const existingWriteOff = new Decimal(sale.writeOffAmount || 0);
-    if (existingWriteOff.gt(0)) {
-      const rawLinked = await sumLinkedPayments({ saleId: sale.id }, t);
-      const waivedOnDoc = await sumDocWaivedExcess({ saleId: sale.id, book: "PAYABLE" }, t);
-      const appliedCashBank = Decimal.max(
-        0,
-        rawLinked.minus(sale.excessCredit || 0).minus(waivedOnDoc),
-      );
-      const maxWriteOff = Decimal.max(
-        0,
-        new Decimal(sale.totalAmount || 0)
-          .minus(appliedCashBank)
-          .minus(sale.creditUsed || 0),
-      );
-      if (existingWriteOff.gt(maxWriteOff)) {
-        sale.writeOffAmount = maxWriteOff.toFixed(2);
-      }
+    if (input.settlementRevision === undefined && (
+      !new Decimal(prev.totalAmount).eq(sale.totalAmount) || prev.counterpartyId !== sale.counterpartyId
+    )) {
+      const corrected = await reconcileTradePriceCorrection(t, {
+        trade: "sale", document: prev, book: "PAYABLE", nextBook: "PAYABLE",
+        nextPartyId: sale.counterpartyId, total: sale.totalAmount,
+        actorId, reference: sale.invoiceNumber, date: sale.date,
+      });
+      if (corrected) sale.set(corrected);
     }
 
     await sale.save({ transaction: t });
@@ -1750,6 +1792,8 @@ export async function updateSale(
         deliveryDone: prev.deliveryDone,
         pendingInvoice: prev.pendingInvoice,
         ratePerGram: prev.ratePerGram,
+        totalAmount: prev.totalAmount,
+        itemPrices: previousItemPrices,
         metalId: prev.metalId,
         purityId: prev.purityId,
         weightGrams: prev.weightGrams,
@@ -1766,6 +1810,8 @@ export async function updateSale(
         purityId: sale.purityId,
         weightGrams: sale.weightGrams,
         stockReposted,
+        itemPrices: input.itemPrices,
+        settlementCorrected: input.settlementRevision !== undefined,
       },
       description: `Sale updated: ${sale.invoiceNumber}`,
     });

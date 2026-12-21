@@ -90,7 +90,7 @@ export function DateRangeCalendarPicker({
   }
 
   const rangeLabel = rangeAnchor
-    ? "Pick another day to extend the range"
+    ? `${rangeAnchor.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })} · pick end date or Done`
     : hasFilter ? formatDateRangeLabel(from, to) : "Pick a date";
 
   return (
@@ -112,8 +112,9 @@ export function DateRangeCalendarPicker({
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
+        sideOffset={6}
         collisionPadding={8}
-        className="w-[17rem] max-w-[var(--radix-dropdown-menu-content-available-width)] max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto p-3"
+        className="w-[min(17rem,calc(100vw-1rem))] max-h-[min(24rem,calc(100dvh-2rem))] overflow-y-auto p-3"
       >
         <MonthGrid
           className="w-full"
@@ -130,23 +131,34 @@ export function DateRangeCalendarPicker({
           {rangeLabel}
         </p>
 
-        <div className="mt-2 flex items-center justify-between gap-2 border-t border-[var(--gs-border)] pt-2">
+        <div className="mt-2 flex items-center justify-between gap-1.5 border-t border-[var(--gs-border)] pt-2">
           <button
             type="button"
-            className="h-8 rounded-lg px-2 text-xs font-semibold text-[var(--brown)] hover:bg-[var(--cream)]"
+            className="h-8 shrink-0 rounded-lg px-2 text-xs font-semibold text-[var(--brown)] hover:bg-[var(--cream)]"
             onClick={applyLastSixMonths}
           >
             6 months
           </button>
-          {(hasFilter || rangeAnchor) && (
-            <button
-              type="button"
-              className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-[var(--brown)] hover:bg-[var(--cream)]"
-              onClick={clearDates}
-            >
-              <X size={12} /> Clear
-            </button>
-          )}
+          <div className="flex items-center gap-1.5">
+            {(hasFilter || rangeAnchor) && (
+              <button
+                type="button"
+                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-[var(--brown)] hover:bg-[var(--cream)]"
+                onClick={clearDates}
+              >
+                <X size={12} /> Clear
+              </button>
+            )}
+            {rangeAnchor && (
+              <button
+                type="button"
+                className="inline-flex h-8 shrink-0 items-center rounded-lg bg-[var(--gs-primary)] px-2.5 text-xs font-semibold text-white transition-opacity hover:opacity-90"
+                onClick={() => changeOpen(false)}
+              >
+                Done
+              </button>
+            )}
+          </div>
         </div>
       </DropdownMenuContent>
     </DropdownMenu>

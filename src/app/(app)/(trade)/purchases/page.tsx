@@ -7,10 +7,6 @@ import {
 import { getAllMetals } from "@/backend/services/master-service";
 import { listCounterparties } from "@/backend/services/counterparty-service";
 import { listBankAccounts } from "@/backend/services/bank-account-service";
-import {
-  listDenominations,
-  seedStandardDenominations,
-} from "@/backend/services/denomination-service";
 import { requireUser } from "@/backend/auth/session";
 import { ensurePurchaseSchema } from "@/backend/db/ensure-purchase";
 import { listItemNames } from "@/backend/services/item-name-service";
@@ -24,14 +20,11 @@ export default async function PurchasesPage() {
   const user = await requireUser();
   await ensurePurchaseSchema();
 
-  await seedStandardDenominations(user.id);
-
-  const [purchasesRaw, metals, counterparties, bankAccounts, denominations, itemNames] = await Promise.all([
+  const [purchasesRaw, metals, counterparties, bankAccounts, itemNames] = await Promise.all([
     listPurchases(),
     getAllMetals(true),
     listCounterparties({ isActive: true }),
     listBankAccounts(false),
-    listDenominations({ isActive: true }),
     listItemNames(true),
   ]);
   const purchases = await attachPurchasePaymentSummaries(purchasesRaw);
@@ -93,6 +86,7 @@ export default async function PurchasesPage() {
     amountPaid: p.amountPaid,
     creditUsed: p.creditUsed,
     excessCredit: p.excessCredit,
+    excessWaived: p.excessWaived,
     writeOffAmount: p.writeOffAmount,
     paymentStatus: p.paymentStatus,
     paymentMode: p.paymentMode,
@@ -140,15 +134,6 @@ export default async function PurchasesPage() {
             accountName: a.accountName,
             bankName: a.bankName,
             accountReference: a.accountReference,
-          }))}
-          denominations={denominations.map((d) => ({
-            id: d.id,
-            metalId: d.metalId,
-            purityId: d.purityId,
-            type: d.type,
-            name: d.name,
-            weightGrams: String(d.weightGrams),
-            premiumAmount: String(d.premiumAmount ?? "0"),
           }))}
           initialItemNames={itemNames}
           userRole={user.role}

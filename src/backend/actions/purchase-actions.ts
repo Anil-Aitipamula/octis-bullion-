@@ -207,6 +207,10 @@ export async function updatePurchaseAction(formData: unknown) {
     revalidatePath("/customers");
     revalidatePath("/outstanding");
     revalidatePath("/reports/pending-invoices");
+    revalidatePath("/reports/cash-ledger");
+    revalidatePath("/reports/bank-ledger");
+    revalidatePath("/reports/metal-ledger");
+    revalidatePath("/daybook");
     return {
       success: true,
       data: serializeForClient(updated.purchase),
@@ -217,7 +221,7 @@ export async function updatePurchaseAction(formData: unknown) {
   }
 }
 
-export async function cancelPurchaseAction(formData: unknown) {
+export async function deletePurchaseAction(formData: unknown) {
   return removePurchase(formData, false);
 }
 
@@ -230,13 +234,9 @@ async function removePurchase(formData: unknown, deletingDraft: boolean) {
     const user = await requireUser();
     const parsed = CancelTransactionSchema.parse(formData);
 
-    const remove = deletingDraft ? deletePurchaseDraft : cancelPurchase;
-    const cancelled = await remove(
-      user.id,
-      user.role,
-      parsed.id,
-      parsed.reason,
-    );
+    const cancelled = deletingDraft
+      ? await deletePurchaseDraft(user.id, user.role, parsed.id, parsed.reason)
+      : await cancelPurchase(user.id, user.role, parsed.id, parsed.reason, true);
 
     revalidatePath("/purchases");
     revalidatePath("/stock");
@@ -247,8 +247,12 @@ async function removePurchase(formData: unknown, deletingDraft: boolean) {
     revalidatePath("/customers");
     revalidatePath("/outstanding");
     revalidatePath("/reports/pending-invoices");
+    revalidatePath("/reports/cash-ledger");
+    revalidatePath("/reports/bank-ledger");
+    revalidatePath("/reports/metal-ledger");
+    revalidatePath("/daybook");
     return { success: true, data: serializeForClient(cancelled) };
   } catch (err: unknown) {
-    return { success: false, error: sanitizeErrorMessage(err, deletingDraft ? "Failed to delete purchase draft" : "Failed to cancel purchase") };
+    return { success: false, error: sanitizeErrorMessage(err, "Failed to delete purchase") };
   }
 }

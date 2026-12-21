@@ -65,6 +65,8 @@ export const SaveExchangeSchema = z.object({
   gstPct: optionalDecimal("GST %"),
   gstAmount: optionalDecimal("GST amount"),
   pendingInvoice: z.boolean().optional(),
+  deliveryDone: z.boolean().optional(),
+  settlementRevision: z.string().optional(),
   paymentMode: z
     .enum(["CASH", "BANK_TRANSFER", "OTHER", "UPI", "RTGS_NEFT"])
     .optional()
@@ -115,14 +117,16 @@ export const ExchangeCashBankSchema = z.object({
   const cash = Number(data.cashAmount || 0);
   const bank = Number(data.bankAmount || 0);
   const credit = Number(data.creditUsed || 0);
+  const writeOff = Number(data.writeOffAmount || 0);
   if (
     (!Number.isFinite(cash) || cash <= 0) &&
     (!Number.isFinite(bank) || bank <= 0) &&
-    (!Number.isFinite(credit) || credit <= 0)
+    (!Number.isFinite(credit) || credit <= 0) &&
+    (!Number.isFinite(writeOff) || writeOff <= 0)
   ) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: "Enter a cash, bank, or credit amount.",
+      message: "Enter a cash, bank, credit, or write-off amount.",
       path: ["cashAmount"],
     });
   }
@@ -140,4 +144,9 @@ export type SaveExchangeInput = z.infer<typeof SaveExchangeSchema>;
 export const ExchangeBillStatusSchema = z.object({
   id: z.string().min(1),
   pendingInvoice: z.boolean(),
+});
+
+export const ExchangeDeliveryStatusSchema = z.object({
+  id: z.string().min(1),
+  deliveryDone: z.boolean(),
 });

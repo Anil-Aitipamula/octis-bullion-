@@ -104,10 +104,13 @@ export function TxnDatePicker({
         </DropdownMenuTrigger>
         <DropdownMenuContent
           align="end"
-          className="w-auto border-[var(--gs-border)] bg-[#fefdfb] p-3"
+          sideOffset={6}
+          collisionPadding={8}
+          className="w-[min(17rem,calc(100vw-1rem))] max-h-[min(24rem,calc(100dvh-2rem))] overflow-y-auto border-[var(--gs-border)] bg-[#fefdfb] p-3"
           onCloseAutoFocus={(e) => e.preventDefault()}
         >
           <MonthGrid
+            className="w-full"
             month={month}
             selected={selected}
             onSelectDay={selectDay}

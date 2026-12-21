@@ -41,6 +41,7 @@ import {
   createAndPostSale,
   updateSale,
 } from "../../src/backend/services/sale-service";
+import { readRecordedTradeSettlement } from "../../src/backend/services/trade-settlement-correction";
 
 const RUN_ID = `wo-reedit-${Date.now()}`;
 
@@ -686,5 +687,73 @@ describe("Bill-wise write-off, overpayment store credit, Book For tracking & re-
       }
       await Counterparty.destroy({ where: { id: partyIds } }).catch(() => {});
     }
+  });
+  it("corrects a fixed purchase and replaces its mistaken bank posting in one save", async () => {
+    const date = new Date("2026-12-14T10:00:00Z");
+    const openingA = await computeBankBalance(bankA.id);
+    const openingB = await computeBankBalance(bankB.id);
+    const { purchase } = await createAndPostPurchase(admin.id, "ADMIN", {
+      invoiceNumber: `PUR-${RUN_ID}-correction`, date, supplierName: vendor.name,
+      counterpartyId: vendor.id, metalId: goldMetal.id, purityId: purity.id,
+      weightGrams: "10", ratePerGram: "10000", rateType: "FIXED",
+      paymentMode: "BANK_TRANSFER", bankAmount: "100000", bankAccountId: bankA.id,
+    });
+    createdPurchaseIds.push(purchase.id);
+    const recorded = await readRecordedTradeSettlement({ trade: "purchase", document: purchase, book: "RECEIVABLE" });
+    expect(recorded.bankAmount).toBe("100000.00");
+    const corrected = await updatePurchase(admin.id, "ADMIN", purchase.id, {
+      ratePerGram: "1000", settlementRevision: recorded.revision, cashAmount: "6500",
+      bankAmount: "3000", bankAccountId: bankB.id, writeOffAmount: "500",
+    });
+    expect(corrected.purchase.rateStatus).toBe("FIXED");
+    expect(new Decimal(corrected.purchase.totalAmount).toFixed(2)).toBe("10000.00");
+    expect(corrected.purchase.paymentStatus).toBe("PAID");
+    expect(corrected.purchase.writeOffAmount).toBe("500.00");
+    expect((await computeBankBalance(bankA.id)).eq(openingA)).toBe(true);
+    expect((await computeBankBalance(bankB.id)).eq(openingB.minus(3000))).toBe(true);
+    const posted = await Payment.findAll({ where: { linkedPurchaseId: purchase.id, status: "POSTED" } });
+    expect(posted.map((payment) => new Decimal(payment.amount).toFixed(2)).sort()).toEqual(["3000.00", "6500.00"]);
+
+    await expect(updatePurchase(admin.id, "ADMIN", purchase.id, {
+      ratePerGram: "1", settlementRevision: recorded.revision,
+    })).rejects.toThrow(/settlement changed/i);
+    const repriced = await updatePurchase(admin.id, "ADMIN", purchase.id, { ratePerGram: "900" });
+    expect(new Decimal(repriced.purchase.totalAmount).toFixed(2)).toBe("9000.00");
+    expect(repriced.purchase.writeOffAmount).toBe("0.00");
+    expect(repriced.purchase.excessCredit).toBe("500.00");
+    expect((await computeBankBalance(bankB.id)).eq(openingB.minus(3000))).toBe(true);
+    const updated = await readRecordedTradeSettlement({ trade: "purchase", document: repriced.purchase, book: "RECEIVABLE" });
+    const cleared = await updatePurchase(admin.id, "ADMIN", purchase.id, { settlementRevision: updated.revision });
+    expect(cleared.purchase.amountPaid).toBe("0.00");
+    expect(cleared.purchase.excessCredit).toBe("0.00");
+    expect((await computeBankBalance(bankB.id)).eq(openingB)).toBe(true);
+  });
+
+  it("corrects prices per line on a posted multi-item sale and recalculates the receipt", async () => {
+    const { sale } = await createAndPostSale(admin.id, "ADMIN", {
+      date: new Date("2026-12-14T10:00:00Z"), buyerName: customer.name, counterpartyId: customer.id,
+      rateType: "FIXED", paymentMode: "CASH", deliveryDone: false, cashAmount: "100000",
+      items: [
+        { metalId: goldMetal.id, purityId: purity.id, weightGrams: "10", ratePerGram: "9000" },
+        { metalId: goldMetal.id, purityId: purity.id, weightGrams: "1", ratePerGram: "10000" },
+      ],
+    });
+    createdSaleIds.push(sale.id);
+    const lines = await SaleItem.findAll({ where: { saleId: sale.id }, order: [["lineNumber", "ASC"]] });
+    const recorded = await readRecordedTradeSettlement({ trade: "sale", document: sale, book: "PAYABLE" });
+    const corrected = await updateSale(admin.id, "ADMIN", sale.id, {
+      settlementRevision: recorded.revision,
+      cashAmount: "18000",
+      itemPrices: [{
+        id: lines[0].id, ratePerGram: "1000", makingCharge: "100", wastage: "",
+        otherCharges: "", discountAmount: "", gstPct: "10", gstAmount: "",
+      }],
+    });
+    expect(new Decimal(corrected.sale.totalAmount).toFixed(2)).toBe("21110.00");
+    expect(corrected.sale.amountPaid).toBe("18000.00");
+    expect(corrected.sale.paymentStatus).toBe("PARTIAL");
+    await lines[0].reload();
+    expect(new Decimal(lines[0].totalAmount).toFixed(2)).toBe("11110.00");
+    expect(await StockMovement.count({ where: { saleId: sale.id } })).toBe(0);
   });
 });

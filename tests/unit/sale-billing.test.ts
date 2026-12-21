@@ -22,6 +22,24 @@ describe("sale billing formula", () => {
     expect(line.lineTotal.toFixed(2)).toBe("1055.00");
   });
 
+  it("purchase total is metal plus making, and a zero rate leaves only the making charge", () => {
+    const unfixed = calculatePurchaseBilling({
+      weightGrams: "1900",
+      ratePerGram: "0",
+      makingCharge: "5850",
+    });
+    expect(unfixed.metalAmount.toFixed(2)).toBe("0.00");
+    expect(unfixed.lineTotal.toFixed(2)).toBe("5850.00");
+
+    const fixed = calculatePurchaseBilling({
+      weightGrams: "1900",
+      ratePerGram: "90",
+      makingCharge: "5850",
+    });
+    expect(fixed.metalAmount.toFixed(2)).toBe("171000.00");
+    expect(fixed.lineTotal.toFixed(2)).toBe("176850.00");
+  });
+
   it("computes GST from percent on taxable when amount blank", () => {
     const line = calculateSaleLineBilling({
       weightGrams: "10",

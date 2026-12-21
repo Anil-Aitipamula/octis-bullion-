@@ -38,6 +38,9 @@ export default async function StockInventoryPage() {
     averageSellingRate: p.averageSellingRate.toString(),
     totalSalesValue: p.totalSalesValue.toString(),
     hasOpeningStock: p.hasOpeningStock,
+    openingStockId: p.openingStockId,
+    openingEffectiveDate: p.openingEffectiveDate,
+    openingNotes: p.openingNotes,
   }));
 
   const serializedMetals = metals.map((m) => ({

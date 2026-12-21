@@ -4,10 +4,6 @@ import { attachSalePaymentSummaries, listSales } from "@/backend/services/sale-s
 import { getAllMetals } from "@/backend/services/master-service";
 import { listCounterparties } from "@/backend/services/counterparty-service";
 import { listBankAccounts } from "@/backend/services/bank-account-service";
-import {
-  listDenominations,
-  seedStandardDenominations,
-} from "@/backend/services/denomination-service";
 import { requireUser } from "@/backend/auth/session";
 import { ensureSaleSchema } from "@/backend/db/ensure-sale";
 import { ensureSaleItemSchema } from "@/backend/db/ensure-sale-item";
@@ -23,13 +19,7 @@ export default async function SalesPage() {
   const user = await requireUser();
   await Promise.all([ensureSaleSchema(), ensureSaleItemSchema()]);
 
-  try {
-    await seedStandardDenominations(user.id);
-  } catch (err) {
-    console.error("seedStandardDenominations failed", err);
-  }
-
-  const [salesRaw, metals, counterparties, rateBlocks, bankAccounts, denominations, itemNames] =
+  const [salesRaw, metals, counterparties, rateBlocks, bankAccounts, itemNames] =
     await Promise.all([
       listSales(),
       getAllMetals(true),
@@ -43,10 +33,6 @@ export default async function SalesPage() {
         order: [["createdAt", "DESC"]],
       }),
       listBankAccounts(false),
-      listDenominations({ isActive: true }).catch((err) => {
-        console.error("listDenominations failed", err);
-        return [];
-      }),
       listItemNames(true),
     ]);
   const sales = await attachSalePaymentSummaries(salesRaw);
@@ -100,6 +86,7 @@ export default async function SalesPage() {
     amountPaid: s.amountPaid,
     creditUsed: s.creditUsed,
     excessCredit: s.excessCredit,
+    excessWaived: s.excessWaived,
     writeOffAmount: s.writeOffAmount,
     paymentStatus: s.paymentStatus,
     paymentMode: s.paymentMode,
@@ -189,15 +176,6 @@ export default async function SalesPage() {
               deliveryWeight: plain.fulfilledSale?.weightGrams != null ? String(plain.fulfilledSale.weightGrams) : null,
             };
           })}
-          denominations={denominations.map((d) => ({
-            id: d.id,
-            metalId: d.metalId,
-            purityId: d.purityId,
-            type: d.type,
-            name: d.name,
-            weightGrams: String(d.weightGrams),
-            premiumAmount: String(d.premiumAmount ?? "0"),
-          }))}
           initialItemNames={itemNames}
           userRole={user.role}
         />

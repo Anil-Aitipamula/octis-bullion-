@@ -191,6 +191,9 @@ export interface DetailedStockPosition extends StockPosition {
   averageSellingRate: Decimal;
   totalSalesValue: Decimal;
   hasOpeningStock: boolean;
+  openingStockId: string | null;
+  openingEffectiveDate: string | null;
+  openingNotes: string | null;
 }
 
 interface StockDateWindow {
@@ -442,7 +445,7 @@ export async function getDetailedStockPositions(window?: StockDateWindow): Promi
       { type: QueryTypes.SELECT, replacements },
     ),
     OpeningStock.findAll({
-      attributes: ["metalId", "purityId"],
+      attributes: ["id", "metalId", "purityId", "effectiveDate", "notes"],
       raw: true,
     }),
   ]);
@@ -473,10 +476,14 @@ export async function getDetailedStockPositions(window?: StockDateWindow): Promi
     saleByBucket.set(`${row.metalId}_${row.purityId}`, row);
   }
 
-  const openingBuckets = new Set(
-    (openings as unknown as Array<{ metalId: string; purityId: string }>).map(
-      (row) => `${row.metalId}_${row.purityId}`,
-    ),
+  const openingByBucket = new Map(
+    (openings as unknown as Array<{
+      id: string;
+      metalId: string;
+      purityId: string;
+      effectiveDate: Date | string;
+      notes: string | null;
+    }>).map((row) => [`${row.metalId}_${row.purityId}`, row]),
   );
 
   return basePositions.map((pos) => {
@@ -506,7 +513,12 @@ export async function getDetailedStockPositions(window?: StockDateWindow): Promi
       totalPurchaseValue,
       averageSellingRate: avgSellingRate,
       totalSalesValue,
-      hasOpeningStock: openingBuckets.has(key),
+      hasOpeningStock: openingByBucket.has(key),
+      openingStockId: openingByBucket.get(key)?.id || null,
+      openingEffectiveDate: openingByBucket.get(key)?.effectiveDate
+        ? new Date(openingByBucket.get(key)!.effectiveDate).toISOString()
+        : null,
+      openingNotes: openingByBucket.get(key)?.notes || null,
     };
   });
 }

@@ -2,14 +2,20 @@
 
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/backend/auth/session";
-import { setOpeningStock } from "@/backend/services/opening-stock-service";
+import {
+  deleteOpeningStock,
+  setOpeningStock,
+  updateOpeningStock,
+} from "@/backend/services/opening-stock-service";
 import {
   createAdjustment,
   cancelAdjustment,
 } from "@/backend/services/adjustment-service";
 import {
   CreateAdjustmentSchema,
+  DeleteOpeningStockSchema,
   SetOpeningStockSchema,
+  UpdateOpeningStockSchema,
 } from "@/backend/validations/adjustment";
 import { CancelTransactionSchema } from "@/backend/validations/purchase";
 import { sanitizeErrorMessage } from "@/shared/utils/errors";
@@ -28,15 +34,52 @@ export async function setOpeningStockAction(formData: unknown) {
       notes: parsed.notes,
     });
 
-    revalidatePath("/stock");
-    revalidatePath("/stock-inventory");
-    revalidatePath("/exchanges");
-    revalidatePath("/sales");
-    revalidatePath("/transactions");
-    revalidatePath("/dashboard");
+    revalidateOpeningStockPaths();
     return { success: true, data: serializeForClient(opening) };
   } catch (err: unknown) {
     return { success: false, error: sanitizeErrorMessage(err, "Failed to set opening stock") };
+  }
+}
+
+function revalidateOpeningStockPaths() {
+  revalidatePath("/stock");
+  revalidatePath("/stock-inventory");
+  revalidatePath("/exchanges");
+  revalidatePath("/sales");
+  revalidatePath("/transactions");
+  revalidatePath("/dashboard");
+  revalidatePath("/reports/metal-ledger");
+  revalidatePath("/daybook");
+}
+
+export async function updateOpeningStockAction(formData: unknown) {
+  try {
+    const admin = await requireAdmin();
+    const parsed = UpdateOpeningStockSchema.parse(formData);
+    const opening = await updateOpeningStock(admin.id, admin.role, {
+      id: parsed.id,
+      metalId: parsed.metalId,
+      purityId: parsed.purityId,
+      weightGrams: parsed.weightGrams,
+      effectiveDate: parsed.effectiveDate,
+      notes: parsed.notes,
+    });
+    revalidateOpeningStockPaths();
+    return { success: true, data: serializeForClient(opening) };
+  } catch (err: unknown) {
+    return { success: false, error: sanitizeErrorMessage(err, "Failed to edit opening stock") };
+  }
+}
+
+export async function deleteOpeningStockAction(formData: unknown) {
+  try {
+    const admin = await requireAdmin();
+    const parsed = DeleteOpeningStockSchema.parse(formData);
+    const deleted = await deleteOpeningStock(admin.id, admin.role, parsed.id);
+    revalidateOpeningStockPaths();
+    return { success: true, data: serializeForClient(deleted) };
+  } catch (err: unknown) {
+    return { success: false, error: sanitizeErrorMessage(err, "Failed to delete opening stock") };
   }
 }
 

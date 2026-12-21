@@ -114,9 +114,11 @@ export default async function ExchangesPage() {
             amountPaid: (entry as { amountPaid?: string }).amountPaid || "0",
             creditUsed: (entry as { creditUsed?: string }).creditUsed || "0",
             excessCredit: (entry as { excessCredit?: string }).excessCredit || "0",
+            excessWaived: entry.excessWaived,
             settlementDue: (entry as { settlementDue?: string }).settlementDue || "0",
             paymentStatus: (entry as { paymentStatus?: "PENDING" | "PARTIAL" | "PAID" }).paymentStatus,
             pendingInvoice: entry.pendingInvoice,
+            deliveryDone: entry.deliveryDone ?? null,
             status: entry.status,
             cancelReason: entry.cancelReason || "",
             items: (entry.items || []).map((item) => ({

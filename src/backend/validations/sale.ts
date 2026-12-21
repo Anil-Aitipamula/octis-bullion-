@@ -148,7 +148,22 @@ export const UpdateSaleFulfillmentSchema = z
     message: "Provide paymentDone/deliveryDone or fulfillmentKey",
   });
 
+const SaleItemPriceSchema = z.object({
+  id: z.string().min(1),
+  ratePerGram: z.string(),
+  makingCharge: z.string(),
+  wastage: z.string(),
+  otherCharges: z.string(),
+  discountAmount: z.string(),
+  gstPct: z.string(),
+  gstAmount: z.string(),
+});
+
+export type SaleItemPriceInput = z.infer<typeof SaleItemPriceSchema>;
+
 export const UpdateSaleSchema = z.object({
+  itemPrices: z.array(SaleItemPriceSchema).optional(),
+  settlementRevision: z.string().optional(),
   id: z.string().min(1),
   invoiceNumber: z.string().min(1).optional(),
   date: z.coerce.date().optional(),

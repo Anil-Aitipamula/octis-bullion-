@@ -21,6 +21,22 @@ export function parseMoneyInput(value: string | number | Decimal | null | undefi
   }
 }
 
+export function appliedSettlementAfterPriceEdit(
+  invoiceTotal: Decimal.Value,
+  previous: {
+    amountPaid?: string | number | null;
+    creditUsed?: string | number | null;
+    excessCredit?: string | number | null;
+    excessWaived?: string | number | null;
+  },
+): string {
+  const total = new Decimal(invoiceTotal);
+  const credit = new Decimal(previous.creditUsed || 0);
+  const rawAndWriteOff = new Decimal(previous.amountPaid || 0)
+    .plus(previous.excessCredit || 0).plus(previous.excessWaived || 0).minus(credit);
+  return Decimal.max(0, Decimal.min(total, rawAndWriteOff.plus(Decimal.min(total, credit)))).toFixed(2);
+}
+
 export type CashBankSettlement = {
   cash: Decimal;
   bank: Decimal;

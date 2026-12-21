@@ -202,3 +202,9 @@ export function optionalStoredMoney(
   const n = money(value).toDecimalPlaces(2);
   return n.gt(0) ? n.toFixed(2) : null;
 }
+/** Display a saved manual GST amount while letting percentage-based GST recalculate. */
+export function gstOverrideForEdit(input: Parameters<typeof calculateSaleLineBilling>[0]): string {
+  if (input.gstAmount == null || input.gstAmount === "") return "";
+  const automatic = calculateSaleLineBilling({ ...input, gstAmount: undefined }).gstAmount;
+  return automatic.eq(input.gstAmount) ? "" : String(input.gstAmount);
+}

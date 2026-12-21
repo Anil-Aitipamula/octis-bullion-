@@ -38,6 +38,7 @@ export interface ExchangeEntryAttributes {
   excessCredit?: number | string | null;
   writeOffAmount?: number | string | null;
   pendingInvoice: boolean;
+  deliveryDone?: boolean | null;
   status: "DRAFT" | "POSTED" | "CANCELLED";
   cancelReason?: string | null;
   cancelledAt?: Date | null;
@@ -76,6 +77,7 @@ export type ExchangeEntryCreationAttributes = Optional<
   | "excessCredit"
   | "writeOffAmount"
   | "pendingInvoice"
+  | "deliveryDone"
   | "cancelReason"
   | "cancelledAt"
   | "createdAt"
@@ -116,6 +118,7 @@ export class ExchangeEntry
   declare excessCredit: number | string;
   declare writeOffAmount: number | string;
   declare pendingInvoice: boolean;
+  declare deliveryDone: boolean | null;
   declare status: "DRAFT" | "POSTED" | "CANCELLED";
   declare cancelReason: string | null;
   declare cancelledAt: Date | null;
@@ -164,6 +167,7 @@ ExchangeEntry.init(
     excessCredit: { type: DataTypes.DECIMAL(16, 2), allowNull: false, defaultValue: 0 },
     writeOffAmount: { type: DataTypes.DECIMAL(16, 2), allowNull: false, defaultValue: 0 },
     pendingInvoice: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    deliveryDone: { type: DataTypes.BOOLEAN, allowNull: true },
     status: { type: DataTypes.ENUM("DRAFT", "POSTED", "CANCELLED"), allowNull: false },
     cancelReason: { type: DataTypes.TEXT, allowNull: true },
     cancelledAt: { type: DataTypes.DATE, allowNull: true },

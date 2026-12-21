@@ -23,7 +23,7 @@ export function GsKpiCard({
   tone?: keyof typeof TONES;
 }) {
   return (
-    <div className="rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)] p-4 transition-all hover:border-[var(--gs-primary)]/40 hover:shadow-sm">
+    <div className="min-w-0 rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)] p-3 sm:p-4 transition-all hover:border-[var(--gs-primary)]/40 hover:shadow-sm">
       <div className="flex items-start gap-2.5">
         {Icon && (
           <div
@@ -36,7 +36,7 @@ export function GsKpiCard({
           <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--brown-light)]">
             {label}
           </p>
-          <p className="mt-0.5 font-mono text-xl font-bold tracking-tight text-[var(--text-primary)]">
+          <p className="mt-0.5 break-words font-mono text-lg font-bold leading-snug tracking-tight text-[var(--text-primary)] sm:text-xl">
             {value}
           </p>
           {sub != null && sub !== "" && (
@@ -59,11 +59,11 @@ export function GsKpiGrid({
 }) {
   const colClass =
     cols === 5
-      ? "grid-cols-2 sm:grid-cols-3 xl:grid-cols-5"
+      ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"
       : cols === 3
-        ? "grid-cols-2 lg:grid-cols-3"
+        ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3"
         : cols === 2
-          ? "grid-cols-2"
-          : "grid-cols-2 lg:grid-cols-4";
-  return <div className={`grid gap-3 ${colClass}`}>{children}</div>;
+          ? "grid-cols-1 sm:grid-cols-2"
+          : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4";
+  return <div className={`grid min-w-0 gap-3 ${colClass}`}>{children}</div>;
 }

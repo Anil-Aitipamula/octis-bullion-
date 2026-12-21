@@ -29,7 +29,7 @@ import {
   createSaleDraftAction,
   postSaleAction,
   createAndPostSaleAction,
-  cancelSaleAction,
+  deleteSaleAction,
   deleteSaleDraftAction,
   fixSaleRateAction,
   setSalePendingInvoiceAction,
@@ -39,7 +39,10 @@ import { getPartyDualBalanceAction } from "@/backend/actions/settlement-actions"
 import { BillStatusSelect } from "@/frontend/components/trade/bill-status-select";
 import { ItemNameField } from "@/frontend/components/ui/item-name-field";
 import type { ItemNameOption } from "@/shared/utils/item-name";
-import { DRAFT_DELETION_PREFIX } from "@/shared/utils/draft-deletion";
+import { isDeletedTrade } from "@/shared/utils/draft-deletion";
+import { CorrectRecordedSettlement } from "@/frontend/components/trade/correct-recorded-settlement";
+import type { RecordedTradeSettlement } from "@/shared/types/recorded-trade-settlement";
+import type { SaleItemPriceInput } from "@/backend/validations/sale";
 import { getPaymentsListAction } from "@/backend/actions/payment-actions";
 import { fulfillRateBlockAction } from "@/backend/actions/rate-block-actions";
 import { getAvailableStockAction } from "@/backend/actions/stock-actions";
@@ -49,6 +52,7 @@ import { isBankPurchase, paymentOptionLabel, summarizePurchases } from "@/shared
 import {
   calculateSaleBill,
   calculateSaleLineBilling,
+  gstOverrideForEdit,
 } from "@/shared/utils/sale-billing";
 import {
   deliveryStatusFromFlag,
@@ -58,17 +62,14 @@ import {
   type InvoiceDeliveryStatus,
   type InvoicePaymentStatus,
 } from "@/shared/utils/invoice-settlement";
-import { calculateCashBankSettlement } from "@/shared/utils/cash-bank-settlement";
+import { appliedSettlementAfterPriceEdit, calculateCashBankSettlement } from "@/shared/utils/cash-bank-settlement";
 import {
   partyCreditLabels,
   resolvePartyCreditBook,
   type PartySelectionSide,
 } from "@/shared/utils/party-credit-book";
 import { GsKpiCard, GsKpiGrid } from "@/frontend/components/ui/gs-kpi";
-import {
-  PartyCustomerSelectRow,
-  UnifiedPartySelect,
-} from "@/frontend/components/parties/party-customer-select-row";
+import { UnifiedPartySelect } from "@/frontend/components/parties/party-customer-select-row";
 import {
   FilterField,
   FilterRangeField,
@@ -93,16 +94,6 @@ import { useSuggestedVoucher } from "@/frontend/hooks/use-suggested-voucher";
 import { VOUCHER_PREFIX } from "@/shared/voucher/prefixes";
 import type { PaymentMode, TransactionStatus } from "@/backend/db/types";
 import { useRouter } from "next/navigation";
-
-type DenominationOption = {
-  id: string;
-  metalId: string;
-  purityId: string;
-  type: "BAR" | "COIN";
-  name: string;
-  weightGrams: string;
-  premiumAmount: string;
-};
 
 interface SaleLineView {
   id?: string;
@@ -165,6 +156,7 @@ interface SaleRow {
   amountPaid?: string;
   creditUsed?: string;
   excessCredit?: string;
+  excessWaived?: string;
   writeOffAmount?: string;
   paymentStatus?: InvoicePaymentStatus;
   paymentMode: PaymentMode;
@@ -216,7 +208,6 @@ interface SalesClientProps {
   parties: Array<{ id: string; name: string; phone?: string | null; serialNumber?: string | null; alias?: string | null }>;
   bankAccounts: Array<{ id: string; accountName: string; bankName: string; accountReference?: string }>;
   bookings: SaleBookingRow[];
-  denominations: DenominationOption[];
   initialItemNames: ItemNameOption[];
   userRole: "ADMIN" | "STAFF";
 }
@@ -228,7 +219,6 @@ export function SalesClient({
   parties,
   bankAccounts,
   bookings,
-  denominations,
   initialItemNames,
   userRole,
 }: SalesClientProps) {
@@ -276,6 +266,7 @@ export function SalesClient({
   const [cancelReason, setCancelReason] = useState("");
   const [cancelError, setCancelError] = useState<string | null>(null);
   const deletingDraft = cancellingSale?.status === "DRAFT";
+  const reversingPosted = cancellingSale?.status === "POSTED";
   const [printInvoice, setPrintInvoice] = useState<TaxInvoiceBillData | null>(null);
   const router = useRouter();
 
@@ -437,8 +428,8 @@ export function SalesClient({
         search,
       );
 
-    const deletedDraft = s.status === "CANCELLED" && s.cancelReason?.startsWith(DRAFT_DELETION_PREFIX);
-    const matchesStatus = statusFilter === "ALL" ? !deletedDraft : s.status === statusFilter;
+    if (isDeletedTrade(s)) return false;
+    const matchesStatus = statusFilter === "ALL" || s.status === statusFilter;
     const matchesMetal = metalFilter === "ALL"
       || s.metalId === metalFilter
       || (s.items || []).some((item) => item.metalId === metalFilter);
@@ -614,7 +605,7 @@ export function SalesClient({
 
       <div className="flex flex-wrap items-center gap-2">
         <DateFilterBar className="shrink-0" />
-        <div className="relative w-52 shrink-0">
+        <div className="relative w-full min-w-0 sm:w-52 sm:shrink-0">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 z-10 h-3.5 w-3.5 -translate-y-1/2 text-[var(--brown-light)]" />
           <input
             type="text"
@@ -1049,7 +1040,7 @@ export function SalesClient({
                           <XCircle className="h-3 w-3 shrink-0" />
                         )}
                         {s.status === "POSTED" ? "Posted" : s.status === "DRAFT" ? "Draft" :
-                          s.cancelReason?.startsWith(DRAFT_DELETION_PREFIX) ? "Deleted" : "Cancel"}
+                          "Cancelled"}
                       </span>
                     </td>
                     <td className="whitespace-nowrap px-2 py-2 text-right" onClick={(e) => e.stopPropagation()}>
@@ -1142,16 +1133,17 @@ export function SalesClient({
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         )}
-                        {s.status === "POSTED" && isAdmin && (
+                        {s.status !== "DRAFT" && isAdmin && (
                           <button
                             type="button"
+                            disabled={isPending}
                             onClick={() => {
                               setCancelError(null);
                               setCancellingSale(s);
                             }}
                             className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-red-500/30 bg-red-500/10 text-red-500 hover:bg-red-500/20"
-                            title="Delete and reverse sale"
-                            aria-label="Delete and reverse sale"
+                            title={s.status === "POSTED" ? "Delete and reverse sale" : "Delete sale"}
+                            aria-label={`Delete sale ${s.invoiceNumber}`}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -1174,7 +1166,6 @@ export function SalesClient({
           buyers={buyers}
           parties={parties}
           bankAccounts={bankAccounts}
-          denominations={denominations}
           itemNames={itemNames}
           onItemNamesChange={setItemNames}
           sales={sales}
@@ -1247,18 +1238,20 @@ export function SalesClient({
           >
             <h3 id="sale-cancel-title" className="text-base font-bold text-red-500 flex items-center gap-2">
               <Trash2 className="h-4 w-4" />
-              <span>{deletingDraft ? "Delete draft" : "Delete and reverse sale"} {cancellingSale.invoiceNumber}</span>
+              <span>{reversingPosted ? "Delete and reverse sale" : deletingDraft ? "Delete draft" : "Delete sale"} {cancellingSale.invoiceNumber}</span>
             </h3>
             <p className="text-xs text-[var(--text-secondary)]">
-              {deletingDraft
+              {cancellingSale.status === "CANCELLED"
+                ? "This removes the voucher from the register and records the deletion."
+                : deletingDraft
                 ? isAdmin
-                  ? "The draft will move to Cancelled history. Any linked payments or credit will be reversed."
-                  : "The draft will move to Cancelled history. An admin must delete drafts with linked payments or credit."
+                  ? "This removes the draft from the register and reverses linked payments or credit."
+                  : "This removes the draft from the register. An admin must delete drafts with linked payments or credit."
                 : `This action will return ${formatGrams(cancellingSale.weightGrams)} of stock in the ledger and reverse linked financial postings.`}
             </p>
             <div className="space-y-1">
               <label htmlFor="sale-cancel-reason" className="block text-xs font-semibold text-[var(--text-secondary)]">
-                {deletingDraft ? "Reason for deletion" : "Reason for reversal"}
+                {reversingPosted ? "Reason for reversal" : "Reason for deletion"}
               </label>
               <textarea
                 id="sale-cancel-reason"
@@ -1287,23 +1280,24 @@ export function SalesClient({
                 onClick={() => {
                   startTransition(async () => {
                     setCancelError(null);
-                    const remove = deletingDraft ? deleteSaleDraftAction : cancelSaleAction;
+                    const remove = deletingDraft ? deleteSaleDraftAction : deleteSaleAction;
                     const res = await remove({
                       id: cancellingSale.id,
                       reason: cancelReason,
                     });
                     if (res.success) {
+                      setSales((rows) => rows.filter((row) => row.id !== cancellingSale.id));
                       setCancellingSale(null);
                       setCancelReason("");
                     } else {
-                      setCancelError(res.error || (deletingDraft ? "Failed to delete draft" : "Failed to cancel sale"));
+                      setCancelError(res.error || "Failed to delete sale");
                     }
                   });
                 }}
                 className="px-4 py-2 text-xs rounded-xl bg-red-600 text-white font-semibold hover:bg-red-700 disabled:opacity-50 flex items-center gap-2"
               >
                 {isPending && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                {deletingDraft ? "Delete Draft" : "Delete and reverse"}
+                {reversingPosted ? "Delete and reverse" : "Delete"}
               </button>
             </div>
           </div>
@@ -1340,7 +1334,6 @@ function NewSaleModal({
   buyers,
   parties,
   bankAccounts,
-  denominations,
   itemNames,
   onItemNamesChange,
   sales,
@@ -1354,7 +1347,6 @@ function NewSaleModal({
   buyers: SalesClientProps["buyers"];
   parties: SalesClientProps["parties"];
   bankAccounts: SalesClientProps["bankAccounts"];
-  denominations: DenominationOption[];
   itemNames: ItemNameOption[];
   onItemNamesChange: (next: ItemNameOption[]) => void;
   sales: SaleRow[];
@@ -1610,23 +1602,6 @@ function NewSaleModal({
     calculatedWeight,
     tdsAmount,
   });
-
-  const applyDenomination = (id: string) => {
-    setDenominationId(id);
-    if (!id) return;
-    const denom = denominations.find((d) => d.id === id);
-    if (!denom) return;
-    setMetalId(denom.metalId);
-    const metal = metals.find((m) => m.id === denom.metalId);
-    if (metal) setMetalPurities(metal.purities.filter((p) => p.isActive));
-    setPurityId(denom.purityId);
-    setWeightGrams(String(denom.weightGrams));
-    setItemName(denom.name);
-    if (parseFloat(denom.premiumAmount) > 0) {
-      setMakingCharge(String(denom.premiumAmount));
-    }
-    setQuantity((q) => q || "1");
-  };
 
   const lineAmount = (line: DraftLine) =>
     calculateSaleLineBilling({
@@ -1969,13 +1944,15 @@ function NewSaleModal({
                   </div>
                 </div>
 
-                <PartyCustomerSelectRow
+                <UnifiedPartySelect
                   customers={buyers}
                   parties={parties}
                   value={selectedBuyerId}
                   onChange={handleBuyerSelect}
                   required
                   returnTo="/sales"
+                  label="Customer / Party"
+                  placeholder="Search customer or party by name, mobile, alias..."
                   fieldClassName={field}
                   labelClassName={lbl}
                   labelStyle={lblColor}
@@ -2001,7 +1978,7 @@ function NewSaleModal({
                 <h4 id="sale-entry-heading" className="text-sm font-bold text-[var(--brown)]">
                   {editingIndex == null ? "Item details" : "Editing item " + (editingIndex + 1)}
                 </h4>
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)_minmax(0,1.4fr)]">
+                <div className="grid grid-cols-2 gap-3">
                   <div className="min-w-0">
                     <label className={lbl} style={lblColor}>Metal</label>
                     <select
@@ -2034,26 +2011,6 @@ function NewSaleModal({
                       className={field}
                       required
                     />
-                  </div>
-                  <div className="min-w-0 col-span-2 sm:col-span-1">
-                    <label className={lbl} style={lblColor}>Denomination (coin / bar)</label>
-                    <select
-                      value={denominationId}
-                      onChange={(e) => applyDenomination(e.target.value)}
-                      className={field}
-                    >
-                      <option value="">Custom weight</option>
-                      {denominations
-                        .filter((d) => !metalId || d.metalId === metalId)
-                        .map((d) => (
-                          <option key={d.id} value={d.id}>
-                            {d.type} · {d.name} · {formatGrams(d.weightGrams)}
-                            {parseFloat(d.premiumAmount) > 0
-                              ? ` · +${formatCurrency(d.premiumAmount)}`
-                              : ""}
-                          </option>
-                        ))}
-                    </select>
                   </div>
                 </div>
                 <div className="flex flex-wrap items-end justify-between gap-2">
@@ -2583,6 +2540,16 @@ function NewSaleModal({
 // Edit Sale Modal (mirrors Edit Purchase)
 // ---------------------------------------------------------------------------
 
+const SALE_PRICE_FIELDS = [
+  ["ratePerGram", "Rate / g (₹)"],
+  ["makingCharge", "Making (₹)"],
+  ["wastage", "Wastage (₹)"],
+  ["otherCharges", "Other charges (₹)"],
+  ["discountAmount", "Discount (₹)"],
+  ["gstPct", "GST %"],
+  ["gstAmount", "GST amount (₹)"],
+] as const;
+
 function EditSaleModal({
   sale,
   metals,
@@ -2613,7 +2580,6 @@ function EditSaleModal({
   onFixRate?: () => void;
 }) {
   const isDraft = sale.status === "DRAFT";
-  const rateLocked = sale.rateStatus === "FIXED";
   const locked = readOnly || sale.status === "CANCELLED";
   const multiItem = (sale.items?.length || 0) > 1;
   /** Draft: any staff. Posted single-line: admin (stock reverse→repost). */
@@ -2646,7 +2612,8 @@ function EditSaleModal({
   const [otherCharges, setOtherCharges] = useState(sale.items?.[0]?.otherCharges || "");
   const [discountAmount, setDiscountAmount] = useState(sale.items?.[0]?.discountAmount || "");
   const [gstPct, setGstPct] = useState(sale.items?.[0]?.gstPct || "");
-  const [gstAmount, setGstAmount] = useState(sale.items?.[0]?.gstAmount || "");
+  const [gstAmount, setGstAmount] = useState(() => sale.items?.[0] ? gstOverrideForEdit(sale.items[0]) : "");
+  const [itemPriceEdits, setItemPriceEdits] = useState<Record<string, SaleItemPriceInput>>({});
   const [notes, setNotes] = useState(sale.notes || "");
   const [deliveryStatus, setDeliveryStatus] = useState<InvoiceDeliveryStatus>(
     deliveryStatusFromFlag(!!sale.deliveryDone),
@@ -2663,7 +2630,8 @@ function EditSaleModal({
   const [formError, setFormError] = useState<string | null>(null);
   const [bankAccountError, setBankAccountError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const alreadyPaid = sale.amountPaid || (sale.paymentDone ? sale.totalAmount : "0");
+  const [correction, setCorrection] = useState<RecordedTradeSettlement | null>(null);
+  const recordedAmount = sale.amountPaid || (sale.paymentDone ? sale.totalAmount : "0");
   const [purityPending, setPurityPending] = useState(false);
 
   useEffect(() => {
@@ -2701,9 +2669,44 @@ function EditSaleModal({
     gstPct,
     gstAmount: gstAmount.trim() === "" ? undefined : gstAmount,
   });
+  const pricedItems = multiItem ? (sale.items || []).map((line) => {
+    const id = line.id || "";
+    const edit = itemPriceEdits[id];
+    const price = edit || {
+      id,
+      ratePerGram: line.ratePerGram,
+      makingCharge: line.makingCharge || "",
+      wastage: line.wastage || "",
+      otherCharges: line.otherCharges || "",
+      discountAmount: line.discountAmount || "",
+      gstPct: line.gstPct || "",
+      gstAmount: gstOverrideForEdit(line),
+    };
+    const billing = calculateSaleLineBilling({ ...price, weightGrams: line.weightGrams });
+    const total = edit ? billing.lineTotal : new Decimal(line.totalAmount);
+    return { line, price, total, gstAmount: billing.gstAmount };
+  }) : [];
   const previewTotal = multiItem
-    ? sale.totalAmount
+    ? pricedItems.reduce((total, item) => total.plus(item.total), new Decimal(0)).toFixed(2)
     : lineBilling.lineTotal.toFixed(2);
+  const alreadyPaid = correction ? "0" : appliedSettlementAfterPriceEdit(previewTotal, {
+    ...sale,
+    amountPaid: recordedAmount,
+  });
+  const canCorrectSettlement = isAdmin && !locked && new Decimal(recordedAmount)
+    .plus(sale.excessCredit || 0).plus(sale.excessWaived || 0).gt(0);
+
+  function changeRecordedSettlement(next: RecordedTradeSettlement | null) {
+    setCorrection(next);
+    setCashAmount(next?.cashAmount || "");
+    setBankAmount(next?.bankAmount || "");
+    setBankAccountId(next?.bankAccountId || "");
+    setCreditUsed(next?.creditUsed || "");
+    setWriteOffAmount(next?.writeOffAmount || "");
+    setWaiveExcess(false);
+    setBankAccountError(null);
+    setFormError(null);
+  }
 
   const handleBuyerSelect = (
     id: string,
@@ -2802,7 +2805,9 @@ function EditSaleModal({
       purityId: canEditMetal && purityId !== sale.purityId ? purityId : undefined,
       itemName: !multiItem ? itemName.trim() || null : undefined,
       weightGrams: canEditMetal && weightGrams !== sale.weightGrams ? weightGrams : undefined,
-      ratePerGram: !rateLocked && isDraft && !multiItem ? ratePerGram : undefined,
+      ratePerGram: !multiItem && ratePerGram !== sale.ratePerGram ? ratePerGram : undefined,
+      itemPrices: multiItem ? Object.values(itemPriceEdits) : undefined,
+      settlementRevision: correction?.revision,
       makingCharge: !multiItem ? makingCharge.trim() || null : undefined,
       wastage: !multiItem ? wastage.trim() || null : undefined,
       otherCharges: sale.items?.length === 1 ? otherCharges.trim() || null : undefined,
@@ -2811,7 +2816,7 @@ function EditSaleModal({
       gstAmount: !multiItem
         ? gstAmount.trim() || (lineBilling.gstAmount.gt(0) ? lineBilling.gstAmount.toFixed(2) : null)
         : undefined,
-      paymentMode: hasSettlement ? settlement.paymentMode : undefined,
+      paymentMode: correction || hasSettlement ? settlement.paymentMode : undefined,
       notes: notes.trim() || null,
       deliveryDone: deliveryDone !== Boolean(sale.deliveryDone) ? deliveryDone : undefined,
       pendingInvoice: pendingInvoice !== Boolean(sale.pendingInvoice) ? pendingInvoice : undefined,
@@ -2822,7 +2827,9 @@ function EditSaleModal({
               cashAmount: settlement.cash.gt(0) ? settlement.cash.toFixed(2) : undefined,
               bankAmount: settlement.bank.gt(0) ? settlement.bank.toFixed(2) : undefined,
               creditUsed: settlement.creditUsed.gt(0) ? settlement.creditUsed.toFixed(2) : undefined,
-              creditBook: activeCreditBook,
+              creditBook: selectedBuyerId === sale.counterpartyId
+                ? correction?.creditBook ?? activeCreditBook
+                : activeCreditBook,
               writeOffAmount: settlement.appliedWriteOff.gt(0) ? settlement.appliedWriteOff.toFixed(2) : undefined,
               waiveExcess,
               bankAccountId: bankAccountId || undefined,
@@ -3005,16 +3012,17 @@ function EditSaleModal({
                 </div>
               </div>
 
-              <PartyCustomerSelectRow
+              <UnifiedPartySelect
                 customers={buyers}
                 parties={parties}
                 value={selectedBuyerId}
                 onChange={handleBuyerSelect}
                 disabled={locked}
                 returnTo="/sales"
+                label="Customer / Party"
+                placeholder="Search customer or party by name, mobile, alias..."
                 fieldClassName={SALE_FORM_FIELD}
                 labelClassName={SALE_FORM_LABEL}
-                partyLabel="Party"
                 labelStyle={{ color: "#8b4513" }}
               />
 
@@ -3129,16 +3137,6 @@ function EditSaleModal({
                     Unfixed (Fix Later)
                   </button>
                 </div>
-                {rateLocked && (
-                  <p className="mt-1 text-[10px] text-[var(--text-muted)]">
-                    Rate is fixed and cannot be changed.
-                  </p>
-                )}
-                {multiItem && (
-                  <p className="mt-1 text-[10px] text-[var(--text-muted)]">
-                    Multi-item invoice — metal lines are locked after create.
-                  </p>
-                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -3161,7 +3159,7 @@ function EditSaleModal({
                   <input
                     type="text"
                     value={multiItem ? "Multiple" : ratePerGram}
-                    disabled={locked || rateLocked || !isDraft || multiItem}
+                    disabled={locked || multiItem}
                     onChange={(e) => setRatePerGram(e.target.value)}
                     className={SALE_FORM_FIELD + " font-mono"}
                   />
@@ -3191,6 +3189,41 @@ function EditSaleModal({
                   />
                 </div>
               </div>
+
+              {multiItem && !readOnly && (
+                <section aria-label="Item pricing" className="space-y-2">
+                  <h4 className={SALE_FORM_LABEL}>Item pricing</h4>
+                  {pricedItems.map(({ line, price, total, gstAmount: lineGst }, index) => (
+                    <div key={price.id || index} className="space-y-2 rounded-lg border border-[var(--gs-border)] p-2.5">
+                      <div className="flex flex-wrap justify-between gap-1 text-xs font-semibold">
+                        <span>{line.itemName || line.metal?.name || sale.metal.name} · {formatGrams(line.weightGrams)}</span>
+                        <span className="font-mono">{formatCurrency(total.toFixed(2))}</span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        {SALE_PRICE_FIELDS.map(([field, label]) => (
+                          <label key={field} className="min-w-0">
+                            <span className={SALE_FORM_LABEL}>{label}</span>
+                            <input
+                              value={price[field]}
+                              inputMode="decimal"
+                              className={SALE_FORM_FIELD + " font-mono"}
+                              disabled={locked || !price.id}
+                              placeholder={field === "gstAmount" ? lineGst.toFixed(2) : "0"}
+                              onChange={(e) => {
+                                const value = e.target.value;
+                                setItemPriceEdits((edits) => ({
+                                  ...edits,
+                                  [price.id]: { ...(edits[price.id] || price), [field]: value },
+                                }));
+                              }}
+                            />
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </section>
+              )}
 
               {sale.items?.length === 1 && (
                 <div className="grid grid-cols-2 gap-3">
@@ -3255,6 +3288,16 @@ function EditSaleModal({
                 grandTotal={previewTotal}
               />
 
+              {canCorrectSettlement && (
+                <CorrectRecordedSettlement
+                  trade="sale"
+                  id={sale.id}
+                  correction={correction}
+                  disabled={loading}
+                  onChange={changeRecordedSettlement}
+                  onError={setFormError}
+                />
+              )}
               <CashBankSettlementFields
                 invoiceTotal={previewTotal}
                 alreadyPaid={alreadyPaid}
@@ -3276,7 +3319,8 @@ function EditSaleModal({
                 }}
                 bankAccounts={bankAccounts}
                 bankAccountError={bankAccountError}
-                availableCredit={activeAvailableCredit}
+                availableCredit={new Decimal(activeAvailableCredit)
+                  .plus(selectedBuyerId === sale.counterpartyId ? correction?.creditUsed || 0 : 0).toFixed(2)}
                 creditUsed={creditUsed}
                 onCreditUsedChange={setCreditUsed}
                 creditLabel={activeCreditLabels.creditLabel}

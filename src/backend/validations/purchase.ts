@@ -82,6 +82,7 @@ export const FixRateSchema = z.object({
 });
 
 export const UpdatePurchaseSchema = z.object({
+  settlementRevision: z.string().optional(),
   id: z.string().min(1),
   invoiceNumber: z.string().min(1).optional(),
   date: z.coerce.date().optional(),

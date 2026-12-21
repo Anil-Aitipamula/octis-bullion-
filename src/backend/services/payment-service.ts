@@ -703,6 +703,7 @@ export async function cancelPostedPaymentsInTransaction(
   actorId: string,
   reason: string,
   where: WhereOptions,
+  correcting = false,
 ): Promise<number> {
   const payments = await Payment.findAll({
     where: { ...where, status: "POSTED" },
@@ -722,17 +723,24 @@ export async function cancelPostedPaymentsInTransaction(
       { transaction: t },
     );
     if (payment.bankAccountId) {
-      await BankLedger.create(
-        {
-          bankAccountId: payment.bankAccountId,
-          paymentId: payment.id,
-          entryType: "REVERSAL",
-          direction: payment.type === "PAYMENT_RECEIVED" ? "DEBIT" : "CREDIT",
-          amount: payment.amount,
-          entryDate: now,
-        },
-        { transaction: t },
-      );
+      const posting = correcting ? await BankLedger.findOne({
+        where: { paymentId: payment.id, entryType: "POSTING" },
+        transaction: t,
+      }) : null;
+      if (!correcting || posting) {
+        const direction = posting?.direction ?? (payment.type === "PAYMENT_RECEIVED" ? "CREDIT" : "DEBIT");
+        await BankLedger.create(
+          {
+            bankAccountId: posting?.bankAccountId ?? payment.bankAccountId,
+            paymentId: payment.id,
+            entryType: "REVERSAL",
+            direction: direction === "CREDIT" ? "DEBIT" : "CREDIT",
+            amount: posting?.amount ?? payment.amount,
+            entryDate: posting?.entryDate ?? now,
+          },
+          { transaction: t },
+        );
+      }
     }
     await AuditLog.create(
       {

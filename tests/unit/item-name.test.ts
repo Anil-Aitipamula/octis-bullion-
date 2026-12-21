@@ -16,6 +16,7 @@ import {
 } from "../../src/backend/db";
 import { ensureItemNameSchema } from "../../src/backend/db/ensure-item-name";
 import {
+  deactivateItemName,
   ensureItemName,
   listItemNames,
 } from "../../src/backend/services/item-name-service";
@@ -119,6 +120,24 @@ describe("Global ItemName Service & Auto-Registration", () => {
 
     const rows = await listItemNames(true);
     expect(rows.some((r) => r.id === first!.id && r.name === rawName)).toBe(true);
+  });
+
+  it("hides a removed item name from the active list and restores it when added again", async () => {
+    const rawName = `Removed Bangle ${stamp}`;
+    const created = await ensureItemName(rawName, admin.id);
+    expect(created).not.toBeNull();
+    createdItemNameIds.push(created!.id);
+
+    const removed = await deactivateItemName(rawName);
+    expect(removed?.isActive).toBe(false);
+    const hidden = await listItemNames(true);
+    expect(hidden.some((row) => row.id === created!.id)).toBe(false);
+
+    const restored = await ensureItemName(rawName, admin.id);
+    expect(restored?.id).toBe(created!.id);
+    expect(restored?.isActive).toBe(true);
+    const visible = await listItemNames(true);
+    expect(visible.some((row) => row.id === created!.id)).toBe(true);
   });
 
   it("registers saved item names from Purchase, Sale (including edits), and Exchange into global dropdown", async () => {

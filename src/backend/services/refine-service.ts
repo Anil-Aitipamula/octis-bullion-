@@ -175,6 +175,7 @@ export async function getAvailableUnrefinedStock(
   const entries = await ExchangeEntry.findAll({
     where: {
       status: "POSTED",
+      [Op.or]: [{ deliveryDone: true }, { deliveryDone: null }],
       metalId,
       mode: { [Op.in]: ["PURCHASE", "EXCHANGE"] },
     },
@@ -315,7 +316,7 @@ async function resolveSources(
     transaction: t,
   });
   if (exchanges.length !== exchangeIds.length ||
-      exchanges.some((exchange) => exchange.status !== "POSTED") ||
+      exchanges.some((exchange) => exchange.status !== "POSTED" || exchange.deliveryDone === false) ||
       itemCount !== selected.length) {
     throw new Error("Some selected Exchange lots have changed. Reload the available lots.");
   }

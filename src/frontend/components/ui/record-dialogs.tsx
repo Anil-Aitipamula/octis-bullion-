@@ -98,11 +98,13 @@ export function RecordDetailsDialog({
 export function DeleteRecordDialog({
   record,
   posted,
+  draft = !posted,
   onDelete,
   onClose,
 }: {
   record: string;
   posted: boolean;
+  draft?: boolean;
   onDelete: (reason: string) => Promise<{ success: boolean; error?: string }>;
   onClose: () => void;
 }) {
@@ -122,12 +124,12 @@ export function DeleteRecordDialog({
         <DialogContent className="fixed left-1/2 top-1/2 z-50 max-h-[min(90vh,calc(100dvh-2rem))] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)] p-5 shadow-2xl">
           <DialogTitle className="flex items-center gap-2 font-bold text-red-600">
             <Trash2 size={16} />
-            {posted ? "Delete and reverse" : "Delete draft"} {record}
+            {posted ? "Delete and reverse" : draft ? "Delete draft" : "Delete"} {record}
           </DialogTitle>
           <DialogPrimitive.Description className="mt-2 text-xs text-[var(--brown-light)]">
             {posted
               ? "This reverses the record’s postings and keeps its audit history."
-              : "The draft will be marked deleted in the audit history."}
+              : "This removes the record from the register and records the deletion."}
           </DialogPrimitive.Description>
           <form
             className="mt-4 space-y-3"
@@ -169,7 +171,7 @@ export function DeleteRecordDialog({
                 disabled={pending || !reason.trim()}
                 className="rounded-lg bg-red-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
               >
-                {posted ? "Delete and reverse" : "Delete draft"}
+                {posted ? "Delete and reverse" : "Delete"}
               </button>
             </div>
           </form>

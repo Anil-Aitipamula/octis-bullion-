@@ -43,6 +43,7 @@ import { ensureExchangeSchema } from "@/backend/db/ensure-exchange";
 import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
 import { metalLinesFromSale } from "./sale-service";
 import { shopDayEnd, shopDayStart } from "@/shared/utils/dates";
+import { calculatePurchaseBilling } from "@/shared/utils/sale-billing";
 
 // ---------------------------------------------------------------------------
 // Types & Interfaces
@@ -180,7 +181,7 @@ export async function getPurchaseRegisterReport(
   const rows: PurchaseRegisterRow[] = purchases.map((p) => {
     const weight = new Decimal(p.weightGrams.toString());
     const rate = new Decimal(p.ratePerGram.toString());
-    const amount = new Decimal(p.totalAmount.toString());
+    const amount = purchaseReportValue(p);
 
     if (p.status === "POSTED") {
       totalWeight = totalWeight.plus(weight);
@@ -503,6 +504,52 @@ export async function getCurrentStockReport(
   };
 }
 
+/** Bill split for a posted purchase. Metal value is weight × rate only. */
+function purchaseReportBill(purchase: {
+  weightGrams: number | string;
+  ratePerGram: number | string;
+  provisionalRate?: number | string | null;
+  makingCharge?: number | string | null;
+  wastage?: number | string | null;
+  discountAmount?: number | string | null;
+  gstPct?: number | string | null;
+  gstAmount?: number | string | null;
+  totalAmount: number | string;
+}): {
+  metalValue: Decimal;
+  makingCharge: Decimal;
+  wastage: Decimal;
+  discountAmount: Decimal;
+  gstAmount: Decimal;
+  totalAmount: Decimal;
+} {
+  const storedRate = new Decimal(String(purchase.ratePerGram || 0));
+  const provisional = new Decimal(String(purchase.provisionalRate || 0));
+  const rate = storedRate.gt(0) ? storedRate : provisional;
+  const bill = calculatePurchaseBilling({
+    weightGrams: purchase.weightGrams,
+    ratePerGram: rate,
+    makingCharge: purchase.makingCharge,
+    wastage: purchase.wastage,
+    discountAmount: purchase.discountAmount,
+    gstPct: purchase.gstPct,
+    gstAmount: purchase.gstAmount,
+  });
+  return {
+    metalValue: bill.metalAmount,
+    makingCharge: bill.makingCharge,
+    wastage: bill.wastage,
+    discountAmount: bill.discountAmount,
+    gstAmount: bill.gstAmount,
+    totalAmount: rate.gt(0) ? bill.lineTotal : new Decimal(String(purchase.totalAmount || 0)),
+  };
+}
+
+/** Bill value for a posted purchase: metal (weight × rate) + making + wastage − discount + GST. */
+function purchaseReportValue(purchase: Parameters<typeof purchaseReportBill>[0]): Decimal {
+  return purchaseReportBill(purchase).totalAmount;
+}
+
 // ---------------------------------------------------------------------------
 // 4. Supplier-wise Purchase Report
 // ---------------------------------------------------------------------------
@@ -513,6 +560,11 @@ export interface SupplierWisePurchaseRow {
   supplierContact: string | null;
   purchaseCount: number;
   totalWeightGrams: Decimal;
+  metalValue: Decimal;
+  makingCharge: Decimal;
+  wastage: Decimal;
+  discountAmount: Decimal;
+  gstAmount: Decimal;
   totalPurchaseAmount: Decimal;
   weightedAverageRate: Decimal;
 }
@@ -521,6 +573,11 @@ export interface SupplierWisePurchaseSummary {
   uniqueSuppliersCount: number;
   totalPurchasesCount: number;
   totalPurchaseWeightGrams: Decimal;
+  totalMetalValue: Decimal;
+  totalMakingCharge: Decimal;
+  totalWastage: Decimal;
+  totalDiscountAmount: Decimal;
+  totalGstAmount: Decimal;
   totalPurchaseAmount: Decimal;
   overallWeightedAverageRate: Decimal;
 }
@@ -566,6 +623,13 @@ export async function getSupplierWisePurchaseReport(
       "supplierContact",
       "counterpartyId",
       "weightGrams",
+      "ratePerGram",
+      "provisionalRate",
+      "makingCharge",
+      "wastage",
+      "discountAmount",
+      "gstPct",
+      "gstAmount",
       "totalAmount",
     ],
   });
@@ -578,21 +642,36 @@ export async function getSupplierWisePurchaseReport(
       supplierContact: string | null;
       purchaseCount: number;
       totalWeight: Decimal;
+      metalValue: Decimal;
+      makingCharge: Decimal;
+      wastage: Decimal;
+      discountAmount: Decimal;
+      gstAmount: Decimal;
       totalAmount: Decimal;
     }
   >();
 
   let overallWeight = new Decimal(0);
+  let overallMetal = new Decimal(0);
+  let overallMaking = new Decimal(0);
+  let overallWastage = new Decimal(0);
+  let overallDiscount = new Decimal(0);
+  let overallGst = new Decimal(0);
   let overallAmount = new Decimal(0);
   let overallPurchasesCount = 0;
 
   for (const p of purchases) {
     const key = p.supplierName.trim().toLowerCase();
     const weight = new Decimal(p.weightGrams.toString());
-    const amount = new Decimal(p.totalAmount.toString());
+    const bill = purchaseReportBill(p);
 
     overallWeight = overallWeight.plus(weight);
-    overallAmount = overallAmount.plus(amount);
+    overallMetal = overallMetal.plus(bill.metalValue);
+    overallMaking = overallMaking.plus(bill.makingCharge);
+    overallWastage = overallWastage.plus(bill.wastage);
+    overallDiscount = overallDiscount.plus(bill.discountAmount);
+    overallGst = overallGst.plus(bill.gstAmount);
+    overallAmount = overallAmount.plus(bill.totalAmount);
     overallPurchasesCount++;
 
     const existing = supplierMap.get(key);
@@ -603,12 +682,22 @@ export async function getSupplierWisePurchaseReport(
         supplierContact: p.supplierContact,
         purchaseCount: 1,
         totalWeight: weight,
-        totalAmount: amount,
+        metalValue: bill.metalValue,
+        makingCharge: bill.makingCharge,
+        wastage: bill.wastage,
+        discountAmount: bill.discountAmount,
+        gstAmount: bill.gstAmount,
+        totalAmount: bill.totalAmount,
       });
     } else {
       existing.purchaseCount += 1;
       existing.totalWeight = existing.totalWeight.plus(weight);
-      existing.totalAmount = existing.totalAmount.plus(amount);
+      existing.metalValue = existing.metalValue.plus(bill.metalValue);
+      existing.makingCharge = existing.makingCharge.plus(bill.makingCharge);
+      existing.wastage = existing.wastage.plus(bill.wastage);
+      existing.discountAmount = existing.discountAmount.plus(bill.discountAmount);
+      existing.gstAmount = existing.gstAmount.plus(bill.gstAmount);
+      existing.totalAmount = existing.totalAmount.plus(bill.totalAmount);
       if (!existing.supplierContact && p.supplierContact) {
         existing.supplierContact = p.supplierContact;
       }
@@ -622,15 +711,20 @@ export async function getSupplierWisePurchaseReport(
       supplierContact: s.supplierContact,
       purchaseCount: s.purchaseCount,
       totalWeightGrams: s.totalWeight,
+      metalValue: s.metalValue,
+      makingCharge: s.makingCharge,
+      wastage: s.wastage,
+      discountAmount: s.discountAmount,
+      gstAmount: s.gstAmount,
       totalPurchaseAmount: s.totalAmount,
       weightedAverageRate: s.totalWeight.greaterThan(0)
-        ? s.totalAmount.dividedBy(s.totalWeight).toDecimalPlaces(2)
+        ? s.metalValue.dividedBy(s.totalWeight).toDecimalPlaces(2)
         : new Decimal(0),
     }))
     .sort((a, b) => b.totalPurchaseAmount.comparedTo(a.totalPurchaseAmount));
 
   const overallWeightedAverageRate = overallWeight.greaterThan(0)
-    ? overallAmount.dividedBy(overallWeight).toDecimalPlaces(2)
+    ? overallMetal.dividedBy(overallWeight).toDecimalPlaces(2)
     : new Decimal(0);
 
   return {
@@ -638,6 +732,11 @@ export async function getSupplierWisePurchaseReport(
       uniqueSuppliersCount: rows.length,
       totalPurchasesCount: overallPurchasesCount,
       totalPurchaseWeightGrams: overallWeight,
+      totalMetalValue: overallMetal,
+      totalMakingCharge: overallMaking,
+      totalWastage: overallWastage,
+      totalDiscountAmount: overallDiscount,
+      totalGstAmount: overallGst,
       totalPurchaseAmount: overallAmount,
       overallWeightedAverageRate,
     },

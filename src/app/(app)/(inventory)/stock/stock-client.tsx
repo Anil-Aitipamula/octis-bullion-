@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import Decimal from "decimal.js";
 import {
   Package,
@@ -16,11 +17,15 @@ import {
   Filter,
 } from "lucide-react";
 import {
+  deleteOpeningStockAction,
   setOpeningStockAction,
+  updateOpeningStockAction,
   getBucketMovementsAction,
 } from "@/backend/actions/stock-actions";
 import { formatCurrency, formatGrams, formatDate } from "@/shared/utils/helpers";
+import { shopDayKey } from "@/shared/utils/dates";
 import { MetalPurityField } from "@/frontend/components/ui/metal-purity-field";
+import { RecordAction } from "@/frontend/components/ui/record-dialogs";
 import { defaultPurityId, type PurityRow } from "@/shared/purity/match";
 
 interface StockPositionRow {
@@ -45,6 +50,9 @@ interface StockPositionRow {
   averageSellingRate: string;
   totalSalesValue: string;
   hasOpeningStock: boolean;
+  openingStockId: string | null;
+  openingEffectiveDate: string | null;
+  openingNotes: string | null;
 }
 
 interface StockClientProps {
@@ -71,11 +79,13 @@ export function StockClient({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Modals
+  const router = useRouter();
   const [showOpeningModal, setShowOpeningModal] = useState(false);
   const [preselectedBucket, setPreselectedBucket] = useState<{
     metalId: string;
     purityId: string;
   } | null>(null);
+  const [editingOpening, setEditingOpening] = useState<StockPositionRow | null>(null);
 
   const [drilldownBucket, setDrilldownBucket] = useState<StockPositionRow | null>(null);
   const [drilldownMovements, setDrilldownMovements] = useState<Array<{
@@ -120,6 +130,17 @@ export function StockClient({
       setDrilldownMovements(res.movements);
     } else {
       setDrilldownMovements([]);
+    }
+  };
+
+  const handleDeleteOpening = async (pos: StockPositionRow) => {
+    if (!pos.openingStockId) return;
+    if (!window.confirm(`Delete opening stock for ${pos.metalName} ${pos.purityLabel}?`)) return;
+    const res = await deleteOpeningStockAction({ id: pos.openingStockId });
+    if (res.success) {
+      router.refresh();
+    } else {
+      setErrorMsg(res.error || "Failed to delete opening stock");
     }
   };
 
@@ -231,6 +252,7 @@ export function StockClient({
         {isAdmin && variant === "master" && (
           <button
             onClick={() => {
+              setEditingOpening(null);
               setPreselectedBucket(null);
               setShowOpeningModal(true);
             }}
@@ -246,7 +268,7 @@ export function StockClient({
         Available = Opening + Purchased − Sold + Exchange in − Exchange out + Refine in − Refine out + Adjustment in − Adjustment out.
         {variant === "inventory"
           ? " These figures are the same movement totals as Stock Master. Opening stock is set there and is not edited here."
-          : " Opening stock can be set once for a bucket. Later corrections use Adjustments."}
+          : " Admin can set, edit, or delete opening stock. Later quantity corrections can still use Adjustments."}
       </p>
 
       {/* Comprehensive Stock Inventory Table */}
@@ -358,6 +380,7 @@ export function StockClient({
                           {!pos.hasOpeningStock && isAdmin && variant === "master" && (
                             <button
                               onClick={() => {
+                                setEditingOpening(null);
                                 setPreselectedBucket({
                                   metalId: pos.metalId,
                                   purityId: pos.purityId,
@@ -369,6 +392,26 @@ export function StockClient({
                             >
                               Set Opening
                             </button>
+                          )}
+                          {pos.hasOpeningStock && isAdmin && variant === "master" && (
+                            <>
+                              <RecordAction
+                                action="edit"
+                                label="Edit opening stock"
+                                onClick={() => {
+                                  setPreselectedBucket(null);
+                                  setEditingOpening(pos);
+                                  setShowOpeningModal(true);
+                                }}
+                              />
+                              <RecordAction
+                                action="delete"
+                                label="Delete opening stock"
+                                onClick={() => {
+                                  void handleDeleteOpening(pos);
+                                }}
+                              />
+                            </>
                           )}
                         </div>
                       </td>
@@ -386,10 +429,13 @@ export function StockClient({
         <OpeningStockModal
           metals={metals}
           preselected={preselectedBucket}
+          existing={editingOpening}
           onClose={() => {
             setShowOpeningModal(false);
             setPreselectedBucket(null);
+            setEditingOpening(null);
           }}
+          onSaved={() => router.refresh()}
           onError={(msg) => setErrorMsg(msg)}
         />
       )}
@@ -414,28 +460,36 @@ export function StockClient({
 function OpeningStockModal({
   metals,
   preselected,
+  existing,
   onClose,
+  onSaved,
   onError,
 }: {
   metals: StockClientProps["metals"];
   preselected?: { metalId: string; purityId: string } | null;
+  existing?: StockPositionRow | null;
   onClose: () => void;
+  onSaved: () => void;
   onError: (msg: string) => void;
 }) {
-  const [metalId, setMetalId] = useState(preselected?.metalId || metals[0]?.id || "");
+  const [metalId, setMetalId] = useState(
+    existing?.metalId || preselected?.metalId || metals[0]?.id || "",
+  );
   const selectedMetal = metals.find((m) => m.id === metalId) || metals[0];
   const [metalPurities, setMetalPurities] = useState<PurityRow[]>(
     () => selectedMetal?.purities.filter((p) => p.isActive) || [],
   );
   const [purityId, setPurityId] = useState(
-    preselected?.purityId || defaultPurityId(metalPurities, selectedMetal?.code),
+    existing?.purityId || preselected?.purityId || defaultPurityId(metalPurities, selectedMetal?.code),
   );
 
-  const [weightGrams, setWeightGrams] = useState("");
+  const [weightGrams, setWeightGrams] = useState(existing?.openingWeightGrams || "");
   const [effectiveDate, setEffectiveDate] = useState(
-    new Date().toISOString().split("T")[0]
+    existing?.openingEffectiveDate
+      ? shopDayKey(existing.openingEffectiveDate)
+      : new Date().toISOString().split("T")[0],
   );
-  const [notes, setNotes] = useState("");
+  const [notes, setNotes] = useState(existing?.openingNotes || "");
   const [loading, setLoading] = useState(false);
 
   const handleMetalChange = (newMetalId: string) => {
@@ -455,19 +509,23 @@ function OpeningStockModal({
     }
 
     setLoading(true);
-    const res = await setOpeningStockAction({
+    const payload = {
       metalId,
       purityId,
       weightGrams,
       effectiveDate: new Date(effectiveDate),
       notes: notes.trim() || undefined,
-    });
+    };
+    const res = existing?.openingStockId
+      ? await updateOpeningStockAction({ ...payload, id: existing.openingStockId })
+      : await setOpeningStockAction(payload);
     setLoading(false);
 
     if (res.success) {
+      onSaved();
       onClose();
     } else {
-      onError(res.error || "Failed to set opening stock");
+      onError(res.error || (existing ? "Failed to edit opening stock" : "Failed to set opening stock"));
     }
   };
 
@@ -476,15 +534,15 @@ function OpeningStockModal({
       <div className="w-full max-w-md bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl p-6 shadow-2xl space-y-4">
         <h3 className="text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
           <Scale className="w-4 h-4 text-[#C59A58]" />
-          <span>Establish Opening Physical Stock</span>
+          <span>{existing ? "Edit Opening Physical Stock" : "Establish Opening Physical Stock"}</span>
         </h3>
 
         <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-700 dark:text-amber-300 flex items-start gap-2">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
           <p>
-            Opening stock establishes the starting baseline for this (Metal × Purity)
-            bucket and is <strong>IMMUTABLE</strong> once created. Subsequent corrections
-            must be executed via Stock Adjustments.
+            Opening stock is the starting baseline for this metal and purity.
+            Admin can edit the weight, date, notes, metal, or purity, or delete it.
+            A change is blocked if it would make available stock negative.
           </p>
         </div>
 
@@ -571,7 +629,7 @@ function OpeningStockModal({
               className="px-4 py-2 rounded-xl bg-[#C59A58] text-white font-semibold hover:bg-[#af813a] disabled:opacity-50 flex items-center gap-2"
             >
               {loading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              Set Opening Stock
+              {existing ? "Save Opening Stock" : "Set Opening Stock"}
             </button>
           </div>
         </form>

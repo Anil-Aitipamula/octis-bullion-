@@ -337,7 +337,7 @@ export function RateBlocksClient({
           ))}
         </div>
         <DateFilterBar />
-        <div className="relative w-52 shrink-0">
+        <div className="relative w-full min-w-0 sm:w-52 sm:shrink-0">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 z-10 h-3.5 w-3.5 -translate-y-1/2 text-[var(--brown-light)]" />
           <input
             type="text"

@@ -6,7 +6,7 @@ import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
 
 export type { PartyCreditBook, PartyCreditEntryType };
 
-async function adjustPartyCreditInTransaction(
+export async function adjustPartyCreditInTransaction(
   t: Transaction,
   opts: {
     counterpartyId: string;

@@ -9,6 +9,30 @@ import { calculateCashBankSettlement } from "@/shared/utils/cash-bank-settlement
 import { formatCurrency } from "@/shared/utils/helpers";
 import { BillStatusSelect } from "./bill-status-select";
 
+export function DeliveryStatusSelect({ value, onChange, disabled, className, deliveredLabel }: {
+  value: InvoiceDeliveryStatus;
+  onChange: (value: InvoiceDeliveryStatus) => void;
+  disabled?: boolean;
+  className: string;
+  deliveredLabel?: string;
+}) {
+  return (
+    <select
+      aria-label="Delivery status"
+      value={value}
+      onChange={(e) => onChange(e.target.value as InvoiceDeliveryStatus)}
+      disabled={disabled}
+      className={className}
+    >
+      {INVOICE_DELIVERY_STATUS_OPTIONS.map((option) => (
+        <option key={option.key} value={option.key}>
+          {option.key === "DELIVERED" ? (deliveredLabel ?? option.label) : option.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 type BankAccountOption = {
   id: string;
   accountName: string;
@@ -273,6 +297,7 @@ export function CashBankSettlementFields({
                 inputMode="decimal"
                 disabled={disabled}
                 value={cashAmount}
+                aria-label="Cash amount"
                 onChange={(e) => onCashAmountChange(e.target.value)}
                 placeholder="0"
                 className={`${fieldClass} text-right font-mono`}
@@ -288,6 +313,7 @@ export function CashBankSettlementFields({
                 inputMode="decimal"
                 disabled={disabled}
                 value={bankAmount}
+                aria-label="Bank amount"
                 onChange={(e) => onBankAmountChange(e.target.value)}
                 placeholder="0"
                 className={`${fieldClass} text-right font-mono`}
@@ -491,18 +517,13 @@ export function CashBankSettlementFields({
               <span className="mb-1 block text-xs font-bold uppercase" style={labelStyle}>
                 Delivery
               </span>
-              <select
+              <DeliveryStatusSelect
                 value={deliveryStatus}
                 disabled={disabled}
-                onChange={(e) => onDeliveryStatusChange(e.target.value as InvoiceDeliveryStatus)}
+                onChange={onDeliveryStatusChange}
+                deliveredLabel={deliveredLabel}
                 className={fieldClass}
-              >
-                {INVOICE_DELIVERY_STATUS_OPTIONS.map((o) => (
-                  <option key={o.key} value={o.key}>
-                    {o.key === "DELIVERED" ? (deliveredLabel ?? o.label) : o.label}
-                  </option>
-                ))}
-              </select>
+              />
             </label>
           )}
           {billStatus && (

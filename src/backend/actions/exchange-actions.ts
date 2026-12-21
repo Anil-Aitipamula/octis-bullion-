@@ -9,8 +9,9 @@ import {
   cancelExchange,
   recordExchangePayment,
   setExchangePendingInvoice,
+  setExchangeDelivery,
 } from "@/backend/services/exchange-service";
-import { SaveExchangeSchema, ExchangeCashBankSchema, ExchangeBillStatusSchema } from "@/backend/validations/exchange";
+import { SaveExchangeSchema, ExchangeCashBankSchema, ExchangeBillStatusSchema, ExchangeDeliveryStatusSchema } from "@/backend/validations/exchange";
 import { CancelTransactionSchema } from "@/backend/validations/purchase";
 import { sanitizeErrorMessage } from "@/shared/utils/errors";
 import { serializeForClient } from "@/shared/utils/serialize";
@@ -25,6 +26,11 @@ function refresh() {
   revalidatePath("/parties");
   revalidatePath("/outstanding");
   revalidatePath("/reports/pending-invoices");
+  revalidatePath("/reports/cash-ledger");
+  revalidatePath("/reports/bank-ledger");
+  revalidatePath("/reports/metal-ledger");
+  revalidatePath("/daybook");
+  revalidatePath("/refines");
 }
 
 export async function saveExchangeAction(formData: unknown) {
@@ -119,14 +125,26 @@ export async function deleteExchangeDraftAction(exchangeId: string, reason?: str
   }
 }
 
-export async function cancelExchangeAction(formData: unknown) {
+export async function setExchangeDeliveryAction(formData: unknown) {
   try {
     const user = await requireUser();
-    const parsed = CancelTransactionSchema.parse(formData);
-    await cancelExchange(user.id, user.role, parsed.id, parsed.reason);
+    const { id, deliveryDone } = ExchangeDeliveryStatusSchema.parse(formData);
+    await setExchangeDelivery(user.id, user.role, id, deliveryDone);
     refresh();
     return { success: true };
   } catch (err: unknown) {
-    return { success: false, error: sanitizeErrorMessage(err, "Failed to cancel exchange") };
+    return { success: false, error: sanitizeErrorMessage(err, "Failed to update delivery status") };
+  }
+}
+
+export async function deleteExchangeAction(formData: unknown) {
+  try {
+    const user = await requireUser();
+    const parsed = CancelTransactionSchema.parse(formData);
+    await cancelExchange(user.id, user.role, parsed.id, parsed.reason, true);
+    refresh();
+    return { success: true };
+  } catch (err: unknown) {
+    return { success: false, error: sanitizeErrorMessage(err, "Failed to delete exchange") };
   }
 }

@@ -1,15 +1,14 @@
 "use client";
 
-import { useState } from "react";
-import { ensureItemNameAction } from "@/backend/actions/item-name-actions";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Trash2 } from "lucide-react";
+import { deleteItemNameAction, ensureItemNameAction } from "@/backend/actions/item-name-actions";
 import {
   mergeItemNameOption,
   normalizeItemNameKey,
   normalizeItemNameLabel,
   type ItemNameOption,
 } from "@/shared/utils/item-name";
-
-const ADD_NEW_SENTINEL = "__ADD_NEW__";
 
 type Props = {
   options: ItemNameOption[];
@@ -26,7 +25,7 @@ type Props = {
 };
 
 /**
- * Global Item Name dropdown with inline "+ Add new" creator backed by item-name-service.
+ * Global Item Name list with inline "+ Add" and a trash button on each saved name.
  * Selected or newly entered item names save globally so they stay available across Sales,
  * Purchases, Exchanges, Refines, and Counter.
  */
@@ -44,21 +43,41 @@ export function ItemNameField({
   allowEmpty = true,
 }: Props) {
   const [localOptions, setLocalOptions] = useState<ItemNameOption[]>([]);
+  const [removedKeys, setRemovedKeys] = useState<string[]>([]);
   const [adding, setAdding] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
 
-  const mergedOptions = localOptions.reduce(
-    (acc, item) => mergeItemNameOption(acc, item),
-    options.filter((item) => item.isActive !== false),
-  );
+  const mergedOptions = useMemo(() => {
+    const removed = new Set(removedKeys);
+    return localOptions.reduce(
+      (acc, item) => mergeItemNameOption(acc, item),
+      options.filter(
+        (item) =>
+          item.isActive !== false && !removed.has(normalizeItemNameKey(item.name)),
+      ),
+    );
+  }, [localOptions, options, removedKeys]);
 
   const cleanValue = normalizeItemNameLabel(value);
   const matched = mergedOptions.find(
     (item) => normalizeItemNameKey(item.name) === normalizeItemNameKey(cleanValue),
   );
-  const selectValue = matched ? matched.name : cleanValue;
+  const displayValue = matched ? matched.name : cleanValue;
+
+  useEffect(() => {
+    if (!open) return undefined;
+    function onPointerDown(event: MouseEvent) {
+      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [open]);
 
   async function saveNewName(rawText: string) {
     const clean = normalizeItemNameLabel(rawText);
@@ -79,10 +98,40 @@ export function ItemNameField({
       const saved = result.data as ItemNameOption;
       const next = mergeItemNameOption(mergedOptions, saved);
       setLocalOptions((prev) => mergeItemNameOption(prev, saved));
+      setRemovedKeys((prev) => prev.filter((key) => key !== normalizeItemNameKey(saved.name)));
       onOptionsChange?.(next);
       onChange(saved.name);
       setAdding(false);
       setDraftName("");
+      setOpen(false);
+    } finally {
+      setBusy(false);
+      onPendingChange?.(false);
+    }
+  }
+
+  async function removeName(rawName: string) {
+    const clean = normalizeItemNameLabel(rawName);
+    if (!clean || disabled) return;
+    if (!window.confirm(`Remove "${clean}" from the item name list?`)) return;
+
+    setError(null);
+    setBusy(true);
+    onPendingChange?.(true);
+    try {
+      const result = await deleteItemNameAction(clean);
+      if (!result.success) {
+        setError(result.error || "Could not remove item name");
+        return;
+      }
+      const key = normalizeItemNameKey(clean);
+      setRemovedKeys((prev) => (prev.includes(key) ? prev : [...prev, key]));
+      setLocalOptions((prev) =>
+        prev.filter((item) => normalizeItemNameKey(item.name) !== key),
+      );
+      onOptionsChange?.(
+        mergedOptions.filter((item) => normalizeItemNameKey(item.name) !== key),
+      );
     } finally {
       setBusy(false);
       onPendingChange?.(false);
@@ -152,38 +201,35 @@ export function ItemNameField({
   }
 
   return (
-    <div className="space-y-1">
+    <div ref={wrapRef} className="relative space-y-1">
       {name ? <input type="hidden" name={name} value={cleanValue} /> : null}
+      {required ? (
+        <input
+          tabIndex={-1}
+          aria-hidden="true"
+          required
+          readOnly
+          value={cleanValue}
+          className="pointer-events-none absolute h-0 w-0 opacity-0"
+        />
+      ) : null}
       <div className="flex items-center gap-1">
-        <select
-          value={selectValue}
+        <button
+          type="button"
           disabled={disabled || busy}
-          required={required}
-          onChange={(e) => {
-            setError(null);
-            const chosen = e.target.value;
-            if (chosen === ADD_NEW_SENTINEL) {
-              setAdding(true);
-              setDraftName("");
-              return;
-            }
-            onChange(chosen);
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          onClick={() => {
+            if (!disabled) setOpen((prev) => !prev);
           }}
-          className={`${className} min-w-0 flex-1`}
+          className={`${className} min-w-0 flex-1 text-left ${
+            disabled ? "cursor-not-allowed opacity-60" : ""
+          }`}
         >
-          {allowEmpty ? <option value="">{placeholder}</option> : null}
-          {!matched && cleanValue ? (
-            <option value={cleanValue}>{cleanValue}</option>
-          ) : null}
-          {mergedOptions.map((item) => (
-            <option key={item.id || item.name} value={item.name}>
-              {item.name}
-            </option>
-          ))}
-          {!disabled ? (
-            <option value={ADD_NEW_SENTINEL}>+ Add new item…</option>
-          ) : null}
-        </select>
+          <span className={displayValue ? "" : "text-[var(--text-muted)]"}>
+            {displayValue || placeholder}
+          </span>
+        </button>
         {!disabled && (
           <button
             type="button"
@@ -192,6 +238,7 @@ export function ItemNameField({
               setError(null);
               setAdding(true);
               setDraftName("");
+              setOpen(false);
             }}
             title="Add a new item name"
             className="shrink-0 rounded-lg border border-[#c9a96e] bg-[#fdf8f0] px-2 py-1.5 text-[11px] font-bold text-[#8b4513] hover:bg-[#f6ebd6] disabled:opacity-50"
@@ -200,6 +247,88 @@ export function ItemNameField({
           </button>
         )}
       </div>
+      {open && !disabled ? (
+        <div
+          role="listbox"
+          className="absolute left-0 right-0 top-full z-50 mt-1 max-h-56 overflow-y-auto rounded-xl border bg-white shadow-xl"
+          style={{ borderColor: "#e8c990" }}
+        >
+          {allowEmpty ? (
+            <button
+              type="button"
+              onClick={() => {
+                onChange("");
+                setOpen(false);
+              }}
+              className="w-full border-b px-3 py-2 text-left text-xs text-[var(--text-muted)] hover:bg-[#fdf8f0]"
+              style={{ borderColor: "#f5e6c8" }}
+            >
+              {placeholder}
+            </button>
+          ) : null}
+          {!matched && cleanValue ? (
+            <div
+              className="flex items-center justify-between gap-2 border-b px-3 py-2"
+              style={{ borderColor: "#f5e6c8" }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  onChange(cleanValue);
+                  setOpen(false);
+                }}
+                className="min-w-0 flex-1 truncate text-left text-xs font-semibold text-[var(--brown)]"
+              >
+                {cleanValue}
+              </button>
+            </div>
+          ) : null}
+          {mergedOptions.length === 0 && (matched || !cleanValue) ? (
+            <p className="px-3 py-2 text-xs text-[var(--text-muted)]">No saved item names</p>
+          ) : (
+            mergedOptions.map((item) => {
+              const selected =
+                normalizeItemNameKey(item.name) === normalizeItemNameKey(cleanValue);
+              return (
+                <div
+                  key={item.id || item.name}
+                  className={`flex items-center gap-1 border-b px-2 py-1 last:border-b-0 ${
+                    selected ? "bg-[#fdf8f0]" : "hover:bg-[#fdf8f0]"
+                  }`}
+                  style={{ borderColor: "#f5e6c8" }}
+                >
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    onClick={() => {
+                      onChange(item.name);
+                      setOpen(false);
+                    }}
+                    className="min-w-0 flex-1 truncate px-1 py-1 text-left text-xs font-semibold text-[var(--brown)]"
+                  >
+                    {item.name}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    title={`Remove ${item.name}`}
+                    aria-label={`Remove ${item.name}`}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      void removeName(item.name);
+                    }}
+                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-red-600 hover:bg-red-500/10 disabled:opacity-40"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              );
+            })
+          )}
+        </div>
+      ) : null}
       {error && <p className="text-[11px] font-medium text-red-600">{error}</p>}
     </div>
   );

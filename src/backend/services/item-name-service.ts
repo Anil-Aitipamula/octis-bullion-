@@ -67,6 +67,23 @@ export async function ensureItemName(
   }
 }
 
+/** Hide a saved item name from trade dropdowns. Existing invoices keep the stored name. */
+export async function deactivateItemName(rawName: string): Promise<ItemNameOption | null> {
+  const clean = normalizeItemNameLabel(rawName);
+  if (!clean) return null;
+  const normalizedName = normalizeItemNameKey(clean);
+
+  await ensureItemNameSchema();
+
+  const existing = await ItemName.findOne({ where: { normalizedName } });
+  if (!existing) return null;
+  if (existing.isActive) {
+    existing.isActive = false;
+    await existing.save();
+  }
+  return { id: existing.id, name: existing.name, isActive: false };
+}
+
 /**
  * Best-effort batch ensure for item names submitted on transactions
  * (Sale, Purchase, Exchange, Refine, Denomination) so saved names always

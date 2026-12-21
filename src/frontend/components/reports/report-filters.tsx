@@ -52,19 +52,34 @@ function ReportFiltersInner({
     ? purities.filter((p) => p.metalId === metalId)
     : purities;
 
-  const handleApply = (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
+  const applyFilters = (next?: {
+    metalId?: string;
+    purityId?: string;
+    status?: string;
+    search?: string;
+  }) => {
+    const nextMetal = next?.metalId ?? metalId;
+    const nextPurity = next?.purityId ?? purityId;
+    const nextStatus = next?.status ?? status;
+    const nextSearch = next?.search ?? search;
     const params = new URLSearchParams();
 
     if (dateFrom) params.set("dateFrom", dateFrom);
     if (dateTo) params.set("dateTo", dateTo);
     if (period) params.set("period", period);
-    if (metalId) params.set("metalId", metalId);
-    if (purityId) params.set("purityId", purityId);
-    if (status && status !== "ALL") params.set("status", status);
-    if (search && search.trim()) params.set("search", search.trim());
+    if (nextMetal) params.set("metalId", nextMetal);
+    if (nextPurity) params.set("purityId", nextPurity);
+    if (nextStatus && nextStatus !== "ALL") params.set("status", nextStatus);
+    if (nextSearch && nextSearch.trim()) params.set("search", nextSearch.trim());
 
-    router.push(`${pathname}?${params.toString()}`);
+    const query = params.toString();
+    router.push(query ? `${pathname}?${query}` : pathname);
+    router.refresh();
+  };
+
+  const handleApply = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    applyFilters();
   };
 
   const handleReset = () => {
@@ -127,8 +142,10 @@ function ReportFiltersInner({
             <select
               value={metalId}
               onChange={(e) => {
-                setMetalId(e.target.value);
+                const nextMetal = e.target.value;
+                setMetalId(nextMetal);
                 setPurityId("");
+                applyFilters({ metalId: nextMetal, purityId: "" });
               }}
               className="input-gold text-xs"
             >
@@ -149,7 +166,11 @@ function ReportFiltersInner({
             </label>
             <select
               value={purityId}
-              onChange={(e) => setPurityId(e.target.value)}
+              onChange={(e) => {
+                const nextPurity = e.target.value;
+                setPurityId(nextPurity);
+                applyFilters({ purityId: nextPurity });
+              }}
               className="input-gold text-xs"
             >
               <option value="">All Purities</option>

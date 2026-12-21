@@ -37,6 +37,9 @@ export default async function StockPage() {
     averageSellingRate: string;
     totalSalesValue: string;
     hasOpeningStock: boolean;
+    openingStockId: string | null;
+    openingEffectiveDate: string | null;
+    openingNotes: string | null;
   }> = [];
   let serializedMetals: Array<{
     id: string;
@@ -73,6 +76,9 @@ export default async function StockPage() {
       averageSellingRate: p.averageSellingRate.toString(),
       totalSalesValue: p.totalSalesValue.toString(),
       hasOpeningStock: p.hasOpeningStock,
+      openingStockId: p.openingStockId,
+      openingEffectiveDate: p.openingEffectiveDate,
+      openingNotes: p.openingNotes,
     }));
 
     serializedMetals = metals.map((m) => ({

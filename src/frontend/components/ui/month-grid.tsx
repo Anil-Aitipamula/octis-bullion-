@@ -49,22 +49,22 @@ export function MonthGrid({
 
   return (
     <div className={cn("w-[220px] max-w-full", className)}>
-      <div className="mb-2 flex items-center justify-center gap-0.5">
+      <div className="mb-2 flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={onPrevMonth}
-          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--brown-light)] hover:bg-[var(--cream)] hover:text-[var(--brown)]"
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--brown-light)] hover:bg-[var(--cream)] hover:text-[var(--brown)]"
           aria-label={`Previous month (${monthLabel})`}
         >
           <ChevronLeft size={14} />
         </button>
-        <span className="min-w-[6.5rem] text-center text-xs font-semibold text-[var(--brown)]">
+        <span className="flex-1 text-center text-xs font-semibold text-[var(--brown)]">
           {format(month, "MMM yyyy")}
         </span>
         <button
           type="button"
           onClick={onNextMonth}
-          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--brown-light)] hover:bg-[var(--cream)] hover:text-[var(--brown)]"
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--brown-light)] hover:bg-[var(--cream)] hover:text-[var(--brown)]"
           aria-label={`Next month (${monthLabel})`}
         >
           <ChevronRight size={14} />

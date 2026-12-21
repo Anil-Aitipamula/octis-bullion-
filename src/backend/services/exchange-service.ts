@@ -13,6 +13,7 @@
 import Decimal from "decimal.js";
 import { Op, type Transaction, type WhereOptions } from "sequelize";
 import {
+  AuditLog,
   ExchangeEntry,
   ExchangeItem,
   Metal,
@@ -51,6 +52,8 @@ import type { Role } from "@/backend/db/types";
 import { resolveVoucherNumber } from "@/shared/voucher/generate-voucher-number";
 import { VOUCHER_PREFIX } from "@/shared/voucher/prefixes";
 import type { ExchangeMode, ExchangeEntryAttributes } from "@/backend/db/models/ExchangeEntry";
+import { DRAFT_DELETION_PREFIX, TRADE_DELETION_PREFIX, isDeletedTrade } from "@/shared/utils/draft-deletion";
+import { clearRecordedTradeSettlement, readRecordedTradeSettlement, reconcileTradePriceCorrection } from "./trade-settlement-correction";
 import { validateCashBankSettlement } from "@/shared/utils/cash-bank-settlement";
 import {
   paymentStatusFromAmounts,
@@ -86,7 +89,7 @@ export interface ExchangeLineInput {
   additionalCharges?: string;
 }
 
-export interface SaveExchangeInput {
+export interface SaveExchangeInput extends ExchangeCashBankInput {
   id?: string;
   voucherNumber: string;
   date: Date;
@@ -112,6 +115,8 @@ export interface SaveExchangeInput {
   paymentMode?: SettlementPaymentMode;
   bankAccountId?: string;
   pendingInvoice?: boolean;
+  deliveryDone?: boolean;
+  settlementRevision?: string;
   items: ExchangeLineInput[];
 }
 
@@ -131,6 +136,8 @@ function settlementDue(entry: {
   sellReceipt?: string | number | null;
   purchaseReceipt?: string | number | null;
   mode?: ExchangeMode;
+  fineWeight?: string | number | null;
+  targetFineWeight?: string | number | null;
 }) {
   const sell = new Decimal(entry.sellReceipt || 0);
   const purchase = new Decimal(entry.purchaseReceipt || 0);
@@ -143,7 +150,21 @@ function settlementDue(entry: {
   }
   if (sell.gt(0)) return { amount: sell, type: "PAYMENT_RECEIVED" as const };
   if (purchase.gt(0)) return { amount: purchase, type: "PAYMENT_MADE" as const };
-  return { amount: new Decimal(0), type: "PAYMENT_RECEIVED" as const };
+  const paysVendor = entry.mode === "PURCHASE" || (
+    entry.mode === "EXCHANGE" && entry.targetFineWeight != null &&
+    new Decimal(entry.fineWeight || 0).gt(entry.targetFineWeight)
+  );
+  return { amount: new Decimal(0), type: paysVendor ? "PAYMENT_MADE" as const : "PAYMENT_RECEIVED" as const };
+}
+
+export async function getRecordedExchangeSettlement(id: string) {
+  await ensureExchangeSchema();
+  const entry = await ExchangeEntry.findByPk(id);
+  if (!entry || entry.status === "CANCELLED") throw new Error("Exchange is no longer available for editing.");
+  return readRecordedTradeSettlement({
+    trade: "exchange", document: entry,
+    book: settlementDue(entry).type === "PAYMENT_MADE" ? "RECEIVABLE" : "PAYABLE",
+  });
 }
 
 interface PreparedLine {
@@ -258,7 +279,14 @@ export async function listExchanges() {
     include,
     order: [["date", "DESC"], ["createdAt", "DESC"]],
   });
-  const plains = rows.map((row) => {
+  const visibleRows = rows.filter((row) => !isDeletedTrade(row));
+  const cancelledIds = visibleRows.filter((row) => row.status === "CANCELLED").map((row) => row.id);
+  const legacyDeletes = cancelledIds.length ? await AuditLog.findAll({
+    attributes: ["entityId"],
+    where: { entityType: "Exchange", entityId: cancelledIds, action: "CANCEL", description: { [Op.like]: "Exchange draft deleted:%" } },
+  }) : [];
+  const deletedIds = new Set(legacyDeletes.map((log) => log.entityId));
+  const plains = visibleRows.filter((row) => !deletedIds.has(row.id)).map((row) => {
     const plain = row.get({ plain: true }) as ExchangeEntryAttributes;
     plain.items = (plain.items || []).slice().sort((a, b) => a.lineNumber - b.lineNumber);
     return plain;
@@ -333,6 +361,7 @@ export async function withExchangePaymentStatus<
       settlementDue: string;
       creditUsed: string;
       excessCredit: string;
+      excessWaived: string;
       writeOffAmount: string;
     }
   >
@@ -376,6 +405,7 @@ export async function withExchangePaymentStatus<
       paymentStatus: paymentStatusFromAmounts(due, amountPaid),
       creditUsed: creditUsedDec.toFixed(2),
       excessCredit: excessCreditDec.toFixed(2),
+      excessWaived: excessWaivedDec.toFixed(2),
       writeOffAmount: writeOffDec.toFixed(2),
     };
   });
@@ -605,19 +635,32 @@ async function writeExchangeStockMovements(
 export async function saveExchange(actorId: string, actorRole: Role, input: SaveExchangeInput) {
   await ensureExchangeSchema();
   await ensurePartyCreditSchema();
-  if (input.id) await ensureRefineSchema();
+  if (input.id) {
+    await ensureRefineSchema();
+    await ensurePaymentSchema();
+  }
   const lines = prepareLines(input.items);
   const header = totals(lines);
   const amounts = moneyFields(input);
+  const itemValues = lines.map((line, index) => ({
+    lineNumber: index + 1,
+    itemCode: line.itemCode,
+    itemName: line.itemName,
+    metalId: line.metalId,
+    purityId: line.purityId,
+    grossWeight: line.gross.toFixed(4),
+    touch: line.touch?.toFixed(4) ?? null,
+    point: line.point?.toFixed(4) ?? null,
+    actualTouch: line.actualTouch?.toFixed(4) ?? null,
+    fineWeight: line.fine?.toFixed(4) ?? null,
+    applicableRate: line.applicableRate?.toFixed(4) ?? null,
+    metalValue: line.metalValue?.toFixed(2) ?? null,
+    makingCharges: line.makingCharges?.toFixed(2) ?? null,
+    wastage: line.wastage?.toFixed(4) ?? null,
+    additionalCharges: line.additionalCharges?.toFixed(2) ?? null,
+  }));
 
   const saved = await runTransaction(async (t) => {
-    await assertMetalActive(t, input.metalId);
-    if (input.purityId) await assertPurityActive(t, input.purityId, input.metalId);
-    for (const line of lines) {
-      if (line.metalId) await assertMetalActive(t, line.metalId);
-      if (line.purityId) await assertPurityActive(t, line.purityId, line.metalId || input.metalId);
-    }
-
     const voucherNumber = await resolveVoucherNumber(
       VOUCHER_PREFIX.EXCHANGE,
       input.voucherNumber,
@@ -648,82 +691,100 @@ export async function saveExchange(actorId: string, actorRole: Role, input: Save
     };
 
     let entry: ExchangeEntry;
-    let wasPosted = false;
+    let previous: ExchangeEntryAttributes | undefined;
+    let existingItems: ExchangeItem[] = [];
+    let postStock = false;
+    let replaceItems = true;
     if (input.id) {
       const existing = await ExchangeEntry.findByPk(input.id, { transaction: t, lock: t.LOCK.UPDATE });
       if (!existing) throw new Error("Exchange not found.");
       if (existing.status === "CANCELLED") {
         throw new Error("Cannot edit a cancelled exchange.");
       }
+      previous = { ...existing.get({ plain: true }) };
       if (existing.status === "POSTED") {
         if (actorRole !== "ADMIN") {
           throw new UnauthorizedError("edit metal or items on a posted exchange");
         }
-        wasPosted = true;
-        await assertExchangeLotsAreFree(t, existing.id);
-        const paid = await sumExchangePayments(existing.id, t);
-        const credit = new Decimal(existing.creditUsed || 0);
-        const writeOff = new Decimal(existing.writeOffAmount || 0);
-        const excess = new Decimal(existing.excessCredit || 0);
-        const applied = Decimal.max(0, paid.minus(excess)).plus(credit).plus(writeOff);
-        if (paid.gt(0) || applied.gt(0) || excess.gt(0)) {
-          const previous = settlementDue(existing);
-          const next = settlementDue(values);
-          if (existing.counterpartyId !== values.counterpartyId ||
-              previous.type !== next.type ||
-              next.amount.lt(applied) ||
-              (excess.gt(0) && !previous.amount.eq(next.amount))) {
-            throw new Error("Reverse the exchange’s existing settlement before changing the party, payment direction, or settled amount.");
-          }
+        const oldDue = settlementDue(existing);
+        const newDue = settlementDue(values);
+        const book = oldDue.type === "PAYMENT_MADE" ? "RECEIVABLE" : "PAYABLE";
+        values.paymentMode = existing.paymentMode || "CASH";
+        values.bankAccountId = existing.bankAccountId || null;
+        if (input.settlementRevision !== undefined) {
+          await clearRecordedTradeSettlement(t, {
+            trade: "exchange", document: existing, book, actorId, role: actorRole,
+            reference: existing.voucherNumber, revision: input.settlementRevision,
+          });
+          values.paymentMode = "CASH";
+          values.bankAccountId = null;
+        } else if (!oldDue.amount.eq(newDue.amount) || oldDue.type !== newDue.type || existing.counterpartyId !== values.counterpartyId) {
+          const corrected = await reconcileTradePriceCorrection(t, {
+            trade: "exchange", document: previous, book, actorId,
+            nextBook: newDue.type === "PAYMENT_MADE" ? "RECEIVABLE" : "PAYABLE",
+            total: newDue.amount, nextPartyId: values.counterpartyId, reference: voucherNumber, date: input.date,
+          });
+          if (corrected) existing.set(corrected);
         }
-        await reverseExchangeStock(
-          t,
-          existing,
-          actorId,
-          `Edit reverse exchange ${existing.voucherNumber}: metal/purity/items correction`,
-        );
+
+        existingItems = await ExchangeItem.findAll({
+          where: { exchangeId: existing.id }, order: [["lineNumber", "ASC"]], transaction: t,
+        });
+        const weightsEqual = (a: string | number | null | undefined, b: string | null) =>
+          new Decimal(a || 0).eq(b || 0);
+        replaceItems = existing.metalId !== values.metalId || existing.purityId !== values.purityId ||
+          existing.mode !== values.mode || !weightsEqual(existing.targetFineWeight, values.targetFineWeight) ||
+          existingItems.length !== itemValues.length || existingItems.some((item, i) => {
+            const line = itemValues[i];
+            return (item.metalId || existing.metalId) !== (line.metalId || values.metalId) ||
+              (item.purityId || existing.purityId) !== (line.purityId || values.purityId) ||
+              !weightsEqual(item.grossWeight, line.grossWeight) || !weightsEqual(item.fineWeight, line.fineWeight) ||
+              !weightsEqual(item.touch, line.touch) || !weightsEqual(item.point, line.point) ||
+              !weightsEqual(item.actualTouch, line.actualTouch);
+          });
+        const hadStock = await exchangeHasUnreversedStock(t, existing.id);
+        const delivered = input.deliveryDone ?? (existing.deliveryDone !== false);
+        if (replaceItems || (hadStock && !delivered)) await assertExchangeLotsAreFree(t, existing.id);
+        if (hadStock && (replaceItems || !delivered)) {
+          await reverseExchangeStock(t, existing, actorId, `Delivery or item correction on ${existing.voucherNumber}`);
+        }
+        postStock = delivered && (replaceItems || !hadStock);
+        existing.deliveryDone = delivered;
       } else if (existing.status !== "DRAFT") {
         throw new Error("Only a draft exchange can be edited.");
+      } else if (input.deliveryDone !== undefined) {
+        existing.deliveryDone = input.deliveryDone;
       }
-      await existing.update(values, { transaction: t });
-      await ExchangeItem.destroy({ where: { exchangeId: existing.id }, transaction: t });
+      existing.set(values);
+      await existing.save({ transaction: t });
       entry = existing;
     } else {
       entry = await ExchangeEntry.create(
-        { ...values, status: "DRAFT", createdById: actorId },
+        { ...values, deliveryDone: input.deliveryDone, status: "DRAFT", createdById: actorId },
         { transaction: t }
       );
     }
 
-    await ExchangeItem.bulkCreate(
-      lines.map((line, index) => ({
-        exchangeId: entry.id,
-        lineNumber: index + 1,
-        itemCode: line.itemCode,
-        itemName: line.itemName,
-        metalId: line.metalId,
-        purityId: line.purityId,
-        grossWeight: line.gross.toFixed(4),
-        touch: line.touch ? line.touch.toFixed(4) : null,
-        point: line.point ? line.point.toFixed(4) : null,
-        actualTouch: line.actualTouch ? line.actualTouch.toFixed(4) : null,
-        fineWeight: line.fine ? line.fine.toFixed(4) : null,
-        applicableRate: line.applicableRate ? line.applicableRate.toFixed(4) : null,
-        metalValue: line.metalValue ? line.metalValue.toFixed(2) : null,
-        makingCharges: line.makingCharges ? line.makingCharges.toFixed(2) : null,
-        wastage: line.wastage ? line.wastage.toFixed(4) : null,
-        additionalCharges: line.additionalCharges ? line.additionalCharges.toFixed(2) : null,
-      })),
-      { transaction: t }
-    );
-
-    if (wasPosted) {
-      const items = await ExchangeItem.findAll({
-        where: { exchangeId: entry.id },
-        order: [["lineNumber", "ASC"]],
-        transaction: t,
-      });
-      await writeExchangeStockMovements(t, entry, items, actorId);
+    if (replaceItems) {
+      await assertMetalActive(t, input.metalId);
+      if (input.purityId) await assertPurityActive(t, input.purityId, input.metalId);
+      for (const line of lines) {
+        if (line.metalId) await assertMetalActive(t, line.metalId);
+        if (line.purityId) await assertPurityActive(t, line.purityId, line.metalId || input.metalId);
+      }
+      if (previous) await ExchangeItem.destroy({ where: { exchangeId: entry.id }, transaction: t });
+      existingItems = await ExchangeItem.bulkCreate(
+        itemValues.map((line) => ({ ...line, exchangeId: entry.id })),
+        { transaction: t },
+      );
+    } else {
+      for (const [index, item] of existingItems.entries()) {
+        await item.update(itemValues[index], { transaction: t });
+      }
+    }
+    if (postStock) await writeExchangeStockMovements(t, entry, existingItems, actorId);
+    if (entry.status === "POSTED") {
+      await postExchangeCashLegs(t, entry, actorId, input);
     }
 
     await writeAudit(t, {
@@ -733,14 +794,23 @@ export async function saveExchange(actorId: string, actorRole: Role, input: Save
       actorId,
       metalId: input.metalId,
       purityId: input.purityId,
+      prevState: previous && {
+        purchaseRate: previous.purchaseRate, sellRate: previous.sellRate,
+        purchaseReceipt: previous.purchaseReceipt, sellReceipt: previous.sellReceipt,
+        deliveryDone: previous.deliveryDone, pendingInvoice: previous.pendingInvoice,
+      },
       nextState: {
-        status: wasPosted ? "POSTED" : "DRAFT",
+        status: entry.status,
         voucherNumber: entry.voucherNumber,
         mode: input.mode,
         pendingInvoice: entry.pendingInvoice,
-        stockReposted: wasPosted,
+        deliveryDone: entry.deliveryDone,
+        purchaseRate: entry.purchaseRate, sellRate: entry.sellRate,
+        purchaseReceipt: entry.purchaseReceipt, sellReceipt: entry.sellReceipt,
+        stockReposted: postStock,
+        settlementCorrected: input.settlementRevision !== undefined,
       },
-      description: wasPosted
+      description: entry.status === "POSTED"
         ? `Posted exchange updated: ${entry.voucherNumber}`
         : `Exchange draft ${input.id ? "updated" : "created"}: ${entry.voucherNumber}`,
     });
@@ -768,7 +838,6 @@ async function postExchangeCashLegs(
 ) {
   await ensurePartyCreditSchema();
   const due = settlementDue(entry);
-  if (due.amount.lte(0)) return;
 
   const cash = new Decimal(input.cashAmount || 0);
   const bank = new Decimal(input.bankAmount || 0);
@@ -906,8 +975,10 @@ async function postExchangeCashLegs(
     });
   }
 
-  entry.paymentMode = settlement.paymentMode;
-  entry.bankAccountId = bankAccountId;
+  if (settlement.amountPaid.gt(0)) {
+    entry.paymentMode = settlement.paymentMode;
+    entry.bankAccountId = bankAccountId;
+  }
   await entry.save({ transaction: t });
 }
 
@@ -936,11 +1007,13 @@ export async function postExchange(
       throw new Error("This exchange already has stock movements.");
     }
 
-    await writeExchangeStockMovements(t, entry, items, actorId);
+    const delivered = entry.deliveryDone !== false;
+    if (delivered) await writeExchangeStockMovements(t, entry, items, actorId);
 
     await postExchangeCashLegs(t, entry, actorId, cashBank);
 
     entry.status = "POSTED";
+    entry.deliveryDone = delivered;
     await entry.save({ transaction: t });
     await writeAudit(t, {
       action: "POST",
@@ -950,7 +1023,7 @@ export async function postExchange(
       metalId: entry.metalId,
       purityId: entry.purityId || undefined,
       prevState: { status: "DRAFT" },
-      nextState: { status: "POSTED", mode: entry.mode },
+      nextState: { status: "POSTED", mode: entry.mode, deliveryDone: delivered },
       description: `Exchange posted: ${entry.voucherNumber} (${entry.mode})`,
     });
     return reload(entry.id, t);
@@ -1014,6 +1087,38 @@ export async function setExchangePendingInvoice(actorId: string, exchangeId: str
   });
 }
 
+export async function setExchangeDelivery(actorId: string, actorRole: Role, exchangeId: string, deliveryDone: boolean) {
+  await ensureExchangeSchema();
+  await ensureRefineSchema();
+  await ensurePartyCreditSchema();
+  return runTransaction(async (t) => {
+    const entry = await ExchangeEntry.findByPk(exchangeId, { transaction: t, lock: t.LOCK.UPDATE });
+    if (!entry) throw new Error("Exchange not found.");
+    if (entry.status === "CANCELLED") throw new Error("Cannot update delivery on a cancelled exchange.");
+    const previous = entry.deliveryDone;
+    if (previous === deliveryDone) return;
+    if (entry.status === "POSTED") {
+      if (deliveryDone) {
+        const items = await ExchangeItem.findAll({
+          where: { exchangeId }, order: [["lineNumber", "ASC"]], transaction: t,
+        });
+        if (items.length === 0) throw new Error("Exchange has no items.");
+        await writeExchangeStockMovements(t, entry, items, actorId);
+      } else {
+        if (actorRole !== "ADMIN") throw new UnauthorizedError("reverse exchange delivery");
+        await assertExchangeLotsAreFree(t, exchangeId);
+        await reverseExchangeStock(t, entry, actorId, `Delivery corrected on ${entry.voucherNumber}`);
+      }
+    }
+    await entry.update({ deliveryDone }, { transaction: t });
+    await writeAudit(t, {
+      action: "UPDATE", entityType: "Exchange", entityId: entry.id, actorId,
+      prevState: { deliveryDone: previous }, nextState: { deliveryDone },
+      description: `Delivery status updated for exchange ${entry.voucherNumber}`,
+    });
+  });
+}
+
 async function assertExchangeLotsAreFree(t: Transaction, exchangeId: string) {
   const source = await RefineSource.findOne({ where: { exchangeId }, transaction: t, lock: t.LOCK.UPDATE });
   if (source) throw new Error("This exchange has lots reserved or consumed by a refine. Delete and reverse that refine first.");
@@ -1027,7 +1132,7 @@ export async function deleteExchangeDraft(actorId: string, _actorRole: Role, exc
     if (entry.status !== "DRAFT") throw new Error("Only a draft can be deleted. Posted exchanges are cancelled.");
     entry.status = "CANCELLED";
     entry.pendingInvoice = false;
-    entry.cancelReason = reason?.trim() || "Deleted before posting";
+    entry.cancelReason = DRAFT_DELETION_PREFIX + (reason?.trim() || "Deleted draft");
     entry.cancelledAt = new Date();
     await entry.save({ transaction: t });
     await writeAudit(t, {
@@ -1042,7 +1147,7 @@ export async function deleteExchangeDraft(actorId: string, _actorRole: Role, exc
   });
 }
 
-export async function cancelExchange(actorId: string, actorRole: Role, exchangeId: string, reason: string) {
+export async function cancelExchange(actorId: string, actorRole: Role, exchangeId: string, reason: string, deleting = false) {
   if (actorRole !== "ADMIN") throw new UnauthorizedError("cancel exchange");
   if (!reason?.trim()) throw new Error("Cancellation reason is required.");
   await ensureExchangeSchema();
@@ -1053,6 +1158,19 @@ export async function cancelExchange(actorId: string, actorRole: Role, exchangeI
   return runTransaction(async (t) => {
     const entry = await ExchangeEntry.findByPk(exchangeId, { transaction: t, lock: t.LOCK.UPDATE });
     if (!entry) throw new Error("Exchange not found.");
+    if (deleting && entry.status === "CANCELLED") {
+      if (!isDeletedTrade(entry)) {
+        const previousReason = entry.cancelReason;
+        await entry.update({ cancelReason: TRADE_DELETION_PREFIX + reason.trim() }, { transaction: t });
+        await writeAudit(t, {
+          action: "UPDATE", entityType: "Exchange", entityId: exchangeId, actorId,
+          prevState: { cancelReason: previousReason },
+          nextState: { cancelReason: entry.cancelReason },
+          description: `Exchange deleted: ${entry.voucherNumber}`,
+        });
+      }
+      return entry.get({ plain: true });
+    }
     if (entry.status !== "POSTED") throw new Error("Only a posted exchange can be cancelled.");
     await assertExchangeLotsAreFree(t, entry.id);
 
@@ -1067,7 +1185,7 @@ export async function cancelExchange(actorId: string, actorRole: Role, exchangeI
 
     entry.status = "CANCELLED";
     entry.pendingInvoice = false;
-    entry.cancelReason = reason.trim();
+    entry.cancelReason = (deleting ? TRADE_DELETION_PREFIX : "") + reason.trim();
     entry.cancelledAt = new Date();
     await entry.save({ transaction: t });
 
@@ -1085,8 +1203,8 @@ export async function cancelExchange(actorId: string, actorRole: Role, exchangeI
       metalId: entry.metalId,
       purityId: entry.purityId || undefined,
       prevState: { status: "POSTED" },
-      nextState: { status: "CANCELLED" },
-      description: `Exchange cancelled: ${entry.voucherNumber}`,
+      nextState: { status: "CANCELLED", reason: entry.cancelReason },
+      description: `Exchange ${deleting ? "deleted" : "cancelled"}: ${entry.voucherNumber}`,
     });
     return reload(entry.id, t);
   });
