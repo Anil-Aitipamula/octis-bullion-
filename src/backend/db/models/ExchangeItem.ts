@@ -7,6 +7,7 @@ export interface ExchangeItemAttributes {
   lineNumber: number;
   itemCode?: string | null;
   itemName?: string | null;
+  itemCount?: number | null;
   metalId?: string | null;
   purityId?: string | null;
   grossWeight: number | string;
@@ -28,6 +29,7 @@ export type ExchangeItemCreationAttributes = Optional<
   | "id"
   | "itemCode"
   | "itemName"
+  | "itemCount"
   | "metalId"
   | "purityId"
   | "touch"
@@ -52,6 +54,7 @@ export class ExchangeItem
   declare lineNumber: number;
   declare itemCode: string | null;
   declare itemName: string | null;
+  declare itemCount: number | null;
   declare metalId: string | null;
   declare purityId: string | null;
   declare grossWeight: number | string;
@@ -75,6 +78,7 @@ ExchangeItem.init(
     lineNumber: { type: DataTypes.INTEGER, allowNull: false },
     itemCode: { type: DataTypes.STRING(100), allowNull: true },
     itemName: { type: DataTypes.STRING(191), allowNull: true },
+    itemCount: { type: DataTypes.INTEGER, allowNull: true },
     metalId: { type: DataTypes.STRING(191), allowNull: true },
     purityId: { type: DataTypes.STRING(191), allowNull: true },
     grossWeight: { type: DataTypes.DECIMAL(14, 4), allowNull: false },

@@ -1,7 +1,8 @@
 /**
  * Exchange vouchers are stored separately from purchase and sale invoices.
  *
- * Fine weight may be typed or derived in the UI as gross × touch / 100.
+ * Fine weight may be typed or derived in the UI as gross × purity / 100.
+ * Actual purity is entered; purity = actual purity + point.
  * EXCHANGE mode uses targetFineWeight (Ex. Fine Weight):
  *   items fine < target → shortfall → Sell cash leg
  *   items fine > target → excess → Purchase cash leg
@@ -75,6 +76,7 @@ export type ExchangeCashBankInput = {
 export interface ExchangeLineInput {
   itemCode?: string;
   itemName?: string;
+  itemCount?: string;
   metalId?: string;
   purityId?: string;
   grossWeight: string;
@@ -170,6 +172,7 @@ export async function getRecordedExchangeSettlement(id: string) {
 interface PreparedLine {
   itemCode: string | null;
   itemName: string | null;
+  itemCount: number | null;
   gross: Decimal;
   touch: Decimal | null;
   point: Decimal | null;
@@ -196,6 +199,15 @@ function optionalDecimal(
   return parsed.toDecimalPlaces(scale);
 }
 
+function optionalItemCount(value: string | undefined) {
+  if (value == null || value.trim() === "") return null;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    throw new Error("Item count must be a positive whole number.");
+  }
+  return parsed;
+}
+
 function prepareLines(items: ExchangeLineInput[]): PreparedLine[] {
   if (items.length === 0) throw new Error("Add at least one item.");
   return items.map((item, index) => {
@@ -204,6 +216,7 @@ function prepareLines(items: ExchangeLineInput[]): PreparedLine[] {
     return {
       itemCode: item.itemCode?.trim() || null,
       itemName: item.itemName?.trim() || null,
+      itemCount: optionalItemCount(item.itemCount),
       gross,
       touch: optionalDecimal(item.touch, 4, "Touch"),
       point: optionalDecimal(item.point, 4, "Point", { allowNegative: true }),
@@ -646,6 +659,7 @@ export async function saveExchange(actorId: string, actorRole: Role, input: Save
     lineNumber: index + 1,
     itemCode: line.itemCode,
     itemName: line.itemName,
+    itemCount: line.itemCount,
     metalId: line.metalId,
     purityId: line.purityId,
     grossWeight: line.gross.toFixed(4),
@@ -740,7 +754,8 @@ export async function saveExchange(actorId: string, actorRole: Role, input: Save
               (item.purityId || existing.purityId) !== (line.purityId || values.purityId) ||
               !weightsEqual(item.grossWeight, line.grossWeight) || !weightsEqual(item.fineWeight, line.fineWeight) ||
               !weightsEqual(item.touch, line.touch) || !weightsEqual(item.point, line.point) ||
-              !weightsEqual(item.actualTouch, line.actualTouch);
+              !weightsEqual(item.actualTouch, line.actualTouch) ||
+              (item.itemCount ?? null) !== (line.itemCount ?? null);
           });
         const hadStock = await exchangeHasUnreversedStock(t, existing.id);
         const delivered = input.deliveryDone ?? (existing.deliveryDone !== false);

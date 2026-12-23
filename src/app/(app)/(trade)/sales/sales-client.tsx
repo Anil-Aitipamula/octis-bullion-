@@ -40,7 +40,7 @@ import { BillStatusSelect } from "@/frontend/components/trade/bill-status-select
 import { ItemNameField } from "@/frontend/components/ui/item-name-field";
 import type { ItemNameOption } from "@/shared/utils/item-name";
 import { isDeletedTrade } from "@/shared/utils/draft-deletion";
-import { CorrectRecordedSettlement } from "@/frontend/components/trade/correct-recorded-settlement";
+import { CorrectRecordedSettlement, useAutoCorrectRecordedSettlement } from "@/frontend/components/trade/correct-recorded-settlement";
 import type { RecordedTradeSettlement } from "@/shared/types/recorded-trade-settlement";
 import type { SaleItemPriceInput } from "@/backend/validations/sale";
 import { getPaymentsListAction } from "@/backend/actions/payment-actions";
@@ -2707,6 +2707,13 @@ function EditSaleModal({
     setBankAccountError(null);
     setFormError(null);
   }
+  const settlementLoading = useAutoCorrectRecordedSettlement({
+    enabled: canCorrectSettlement,
+    trade: "sale",
+    id: sale.id,
+    onLoaded: changeRecordedSettlement,
+    onError: setFormError,
+  });
 
   const handleBuyerSelect = (
     id: string,
@@ -2751,7 +2758,7 @@ function EditSaleModal({
   };
 
   const handleSave = async () => {
-    if (locked || loading || purityPending) return;
+    if (locked || loading || purityPending || settlementLoading) return;
     setFormError(null);
     setBankAccountError(null);
     if (!buyerName.trim()) {
@@ -2821,11 +2828,11 @@ function EditSaleModal({
       deliveryDone: deliveryDone !== Boolean(sale.deliveryDone) ? deliveryDone : undefined,
       pendingInvoice: pendingInvoice !== Boolean(sale.pendingInvoice) ? pendingInvoice : undefined,
       ...(
-        hasSettlement
+        correction || hasSettlement
           ? {
               paymentStatus: settlement.paymentStatus,
-              cashAmount: settlement.cash.gt(0) ? settlement.cash.toFixed(2) : undefined,
-              bankAmount: settlement.bank.gt(0) ? settlement.bank.toFixed(2) : undefined,
+              cashAmount: settlement.cash.toFixed(2),
+              bankAmount: settlement.bank.toFixed(2),
               creditUsed: settlement.creditUsed.gt(0) ? settlement.creditUsed.toFixed(2) : undefined,
               creditBook: selectedBuyerId === sale.counterpartyId
                 ? correction?.creditBook ?? activeCreditBook
@@ -3293,7 +3300,7 @@ function EditSaleModal({
                   trade="sale"
                   id={sale.id}
                   correction={correction}
-                  disabled={loading}
+                  disabled={loading || settlementLoading}
                   onChange={changeRecordedSettlement}
                   onError={setFormError}
                 />
@@ -3329,7 +3336,7 @@ function EditSaleModal({
                 onWriteOffAmountChange={setWriteOffAmount}
                 waiveExcess={waiveExcess}
                 onWaiveExcessChange={setWaiveExcess}
-                disabled={locked}
+                disabled={locked || settlementLoading}
               />
             </aside>
           </div>
@@ -3361,7 +3368,7 @@ function EditSaleModal({
             {!locked && (
               <button
                 type="button"
-                disabled={loading || purityPending}
+                disabled={loading || purityPending || settlementLoading}
                 onClick={() => void handleSave()}
                 className="btn-gold flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold disabled:opacity-50 sm:w-auto"
               >

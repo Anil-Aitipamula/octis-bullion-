@@ -756,4 +756,62 @@ describe("Bill-wise write-off, overpayment store credit, Book For tracking & re-
     expect(new Decimal(lines[0].totalAmount).toFixed(2)).toBe("11110.00");
     expect(await StockMovement.count({ where: { saleId: sale.id } })).toBe(0);
   });
+
+  it("rewrites a fully settled sale to partial or pending and updates the customer ledger", async () => {
+    const openingBank = await computeBankBalance(bankA.id);
+    const before = await getPartyOutstanding(customer.id);
+    const { sale } = await createAndPostSale(admin.id, "ADMIN", {
+      invoiceNumber: `SAL-${RUN_ID}-rewrite`,
+      date: new Date("2026-12-14T10:00:00Z"),
+      buyerName: customer.name,
+      counterpartyId: customer.id,
+      metalId: goldMetal.id,
+      purityId: purity.id,
+      weightGrams: "10",
+      ratePerGram: "1000",
+      rateType: "FIXED",
+      paymentMode: "BANK_TRANSFER",
+      deliveryDone: true,
+      bankAmount: "10000",
+      bankAccountId: bankA.id,
+    });
+    createdSaleIds.push(sale.id);
+    const [postedSummary] = await attachSalePaymentSummaries([
+      (await Sale.findByPk(sale.id))!.get({ plain: true }),
+    ]);
+    expect(postedSummary.paymentStatus).toBe("PAID");
+    expect((await computeBankBalance(bankA.id)).eq(openingBank.plus(10000))).toBe(true);
+    const paidOut = await getPartyOutstanding(customer.id);
+    expect(paidOut.netOutstanding.eq(before.netOutstanding)).toBe(true);
+
+    const recorded = await readRecordedTradeSettlement({ trade: "sale", document: sale, book: "PAYABLE" });
+    const partial = await updateSale(admin.id, "ADMIN", sale.id, {
+      settlementRevision: recorded.revision,
+      cashAmount: "4000",
+      bankAmount: "0",
+    });
+    expect(partial.sale.amountPaid).toBe("4000.00");
+    expect(partial.sale.paymentStatus).toBe("PARTIAL");
+    expect((await computeBankBalance(bankA.id)).eq(openingBank)).toBe(true);
+    const partialOut = await getPartyOutstanding(customer.id);
+    expect(partialOut.netOutstanding.eq(before.netOutstanding.plus(6000))).toBe(true);
+    const postedPartial = await Payment.findAll({ where: { linkedSaleId: sale.id, status: "POSTED" } });
+    expect(postedPartial.map((payment) => new Decimal(payment.amount).toFixed(2))).toEqual(["4000.00"]);
+
+    const afterPartial = await readRecordedTradeSettlement({
+      trade: "sale",
+      document: (await Sale.findByPk(sale.id))!,
+      book: "PAYABLE",
+    });
+    const cleared = await updateSale(admin.id, "ADMIN", sale.id, {
+      settlementRevision: afterPartial.revision,
+      cashAmount: "0",
+      bankAmount: "0",
+    });
+    expect(cleared.sale.amountPaid).toBe("0.00");
+    expect(cleared.sale.paymentStatus).toBe("PENDING");
+    expect(await Payment.count({ where: { linkedSaleId: sale.id, status: "POSTED" } })).toBe(0);
+    const pendingOut = await getPartyOutstanding(customer.id);
+    expect(pendingOut.netOutstanding.eq(before.netOutstanding.plus(10000))).toBe(true);
+  });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Decimal from "decimal.js";
 import {
   ArrowLeft,
@@ -59,7 +59,7 @@ import {
   type PartySelectionSide,
 } from "@/shared/utils/party-credit-book";
 import { CashBankSettlementFields, DeliveryStatusSelect } from "@/frontend/components/trade/cash-bank-settlement-fields";
-import { CorrectRecordedSettlement } from "@/frontend/components/trade/correct-recorded-settlement";
+import { CorrectRecordedSettlement, useAutoCorrectRecordedSettlement } from "@/frontend/components/trade/correct-recorded-settlement";
 import type { RecordedTradeSettlement } from "@/shared/types/recorded-trade-settlement";
 import { BillStatusSelect } from "@/frontend/components/trade/bill-status-select";
 import { ItemNameField } from "@/frontend/components/ui/item-name-field";
@@ -100,12 +100,15 @@ interface MetalOption {
 
 interface ItemRow {
   itemName: string;
+  itemCount: string;
   metalId: string;
   purityId: string;
   grossWeight: string;
   touch: string;
   point: string;
   actualTouch: string;
+  /** Gross × Actual purity ÷ 100. Display; stock uses fineWeight after point. */
+  actualFine: string;
   fineWeight: string;
   applicableRate: string;
   metalValue: string;
@@ -179,22 +182,38 @@ function safeDecimal(value: string | number | null | undefined): Decimal | null 
 }
 
 /**
- * Actual purity = Purity + Point (point is a commercial adjustment; may be negative).
- * If point is blank, actual purity equals purity.
+ * Actual purity is entered by the user.
+ * Purity = Actual purity + Point (point may be negative).
+ * If point is blank, purity equals actual purity.
  */
-function calcActualTouch(touch: string, point: string) {
-  const t = safeDecimal(touch);
-  if (!t) return "";
+function calcPurityFromActual(actualTouch: string, point: string) {
+  const actual = safeDecimal(actualTouch);
+  if (!actual) return "";
   const p = safeDecimal(point) || new Decimal(0);
-  return t.plus(p).toDecimalPlaces(4).toFixed(4);
+  return actual.plus(p).toDecimalPlaces(4).toFixed(4);
 }
 
-/** Fine = gross × actual purity ÷ 100. Falls back to purity when actual is empty. */
-function calcFineFromTouch(gross: string, touch: string, actualTouch: string) {
+/** Actual fine = gross × actual purity ÷ 100. */
+function calcActualFine(gross: string, actualTouch: string) {
   const g = safeDecimal(gross);
-  const t = safeDecimal(actualTouch) || safeDecimal(touch);
+  const t = safeDecimal(actualTouch);
   if (!g || !t || g.lte(0) || t.lte(0)) return "";
   return g.times(t).div(100).toDecimalPlaces(4).toFixed(4);
+}
+
+/** Fine = gross × purity ÷ 100. Stock and settlement use this after-point fine. */
+function calcFineByPurity(gross: string, touch: string) {
+  const g = safeDecimal(gross);
+  const t = safeDecimal(touch);
+  if (!g || !t || g.lte(0) || t.lte(0)) return "";
+  return g.times(t).div(100).toDecimalPlaces(4).toFixed(4);
+}
+
+function calcPctFromFine(gross: string, fine: string) {
+  const g = safeDecimal(gross);
+  const f = safeDecimal(fine);
+  if (!g || !f || g.lte(0) || f.lte(0)) return "";
+  return f.div(g).times(100).toDecimalPlaces(4).toFixed(4);
 }
 
 function moneyFromFine(fineGrams: Decimal, rate: string, discount: string, charges = "") {
@@ -258,12 +277,14 @@ function applyGstToReceipts(
 
 const emptyItem = (): ItemRow => ({
   itemName: "",
+  itemCount: "",
   metalId: "",
   purityId: "",
   grossWeight: "",
   touch: "",
   point: "",
   actualTouch: "",
+  actualFine: "",
   fineWeight: "",
   applicableRate: "",
   metalValue: "",
@@ -271,6 +292,28 @@ const emptyItem = (): ItemRow => ({
   wastage: "",
   additionalCharges: "",
 });
+
+function draftFromRow(row: ItemRow): ItemRow {
+  return {
+    ...emptyItem(),
+    ...row,
+    itemName: row.itemName || "",
+    itemCount: row.itemCount == null ? "" : String(row.itemCount),
+    metalId: row.metalId || "",
+    purityId: row.purityId || "",
+    grossWeight: row.grossWeight == null ? "" : String(row.grossWeight),
+    touch: row.touch == null ? "" : String(row.touch),
+    point: row.point == null ? "" : String(row.point),
+    actualTouch: row.actualTouch == null ? "" : String(row.actualTouch),
+    actualFine:
+      row.actualFine ||
+      calcActualFine(
+        row.grossWeight == null ? "" : String(row.grossWeight),
+        row.actualTouch == null ? "" : String(row.actualTouch),
+      ),
+    fineWeight: row.fineWeight == null ? "" : String(row.fineWeight),
+  };
+}
 
 function sumField(rows: ItemRow[], field: "grossWeight" | "fineWeight") {
   return rows.reduce((sum, row) => {
@@ -368,6 +411,52 @@ export function ExchangesClient({
   const [items, setItems] = useState<ItemRow[]>([]);
   const [draft, setDraft] = useState<ItemRow>(emptyItem());
   const [editIndex, setEditIndex] = useState<number | null>(null);
+  const grossWeightRef = useRef<HTMLInputElement>(null);
+  const actualPurityRef = useRef<HTMLInputElement>(null);
+  const purityRef = useRef<HTMLInputElement>(null);
+  const editFocusRef = useRef<"actual" | "purity" | "gross" | null>(null);
+
+  function focusInput(input: HTMLInputElement | null) {
+    requestAnimationFrame(() => {
+      if (!input) return;
+      input.focus();
+      input.scrollIntoView({ block: "center", behavior: "smooth" });
+    });
+  }
+
+  function focusGrossWeight() {
+    focusInput(grossWeightRef.current);
+  }
+
+  function beginEditItem(index: number) {
+    const row = items[index];
+    if (!row) return;
+    const draftRow = draftFromRow(row);
+    setDraft(draftRow);
+    setEditIndex(index);
+    setError("");
+    editFocusRef.current = !draftRow.actualTouch.trim()
+      ? "actual"
+      : !draftRow.touch.trim()
+        ? "purity"
+        : "gross";
+  }
+
+  useEffect(() => {
+    if (editIndex == null || !editFocusRef.current) return;
+    const which = editFocusRef.current;
+    editFocusRef.current = null;
+    const target =
+      which === "actual"
+        ? actualPurityRef.current
+        : which === "purity"
+          ? purityRef.current
+          : grossWeightRef.current;
+    if (!target) return;
+    target.focus();
+    target.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [editIndex]);
+
   const [targetFineWeight, setTargetFineWeight] = useState("");
   const [purchaseRate, setPurchaseRate] = useState("");
   const [purchaseDiscount, setPurchaseDiscount] = useState("");
@@ -725,6 +814,7 @@ export function ExchangesClient({
     setItems(
       entry.items.map((row) => ({
         ...row,
+        actualFine: calcActualFine(row.grossWeight, row.actualTouch),
         makingCharges: "",
         wastage: "",
         additionalCharges: "",
@@ -798,9 +888,15 @@ export function ExchangesClient({
       setError("Gross weight must be positive.");
       return;
     }
+    const purity =
+      draft.touch.trim() ||
+      calcPurityFromActual(draft.actualTouch, draft.point);
+    const actualFine =
+      draft.actualFine.trim() ||
+      calcActualFine(draft.grossWeight, draft.actualTouch);
     const fine =
       draft.fineWeight.trim() ||
-      calcFineFromTouch(draft.grossWeight, draft.touch, draft.actualTouch);
+      calcFineByPurity(draft.grossWeight, purity);
     const rowMetalId = draft.metalId || metalId;
     const rowMetal = metals.find((option) => option.id === rowMetalId);
     const rowPurityId =
@@ -811,12 +907,10 @@ export function ExchangesClient({
       ...draft,
       metalId: rowMetalId,
       purityId: rowPurityId,
-      fineWeight: fine,
+      touch: purity,
+      actualFine,
+      fineWeight: fine || "",
     };
-    if (!row.fineWeight.trim() || Number(row.fineWeight) <= 0) {
-      setError("Enter purity (or fine weight) so fine grams can be calculated.");
-      return;
-    }
     setError("");
     setItems((current) => {
       if (editIndex == null) return [...current, row];
@@ -824,23 +918,37 @@ export function ExchangesClient({
     });
     setDraft(emptyItem());
     setEditIndex(null);
+    focusGrossWeight();
   }
 
   function updateDraftField(key: keyof ItemRow, value: string) {
     setDraft((current) => {
       const next = { ...current, [key]: value };
-      if (key === "touch" || key === "point") {
-        const actual = calcActualTouch(next.touch, next.point);
+      if (key === "actualFine") {
+        const actual = calcPctFromFine(next.grossWeight, value);
         if (actual) next.actualTouch = actual;
+      }
+      if (key === "fineWeight") {
+        const purity = calcPctFromFine(next.grossWeight, value);
+        if (purity) next.touch = purity;
+      }
+      if (key === "actualTouch" || key === "point" || key === "actualFine") {
+        const purity = calcPurityFromActual(next.actualTouch, next.point);
+        if (purity) next.touch = purity;
+      }
+      if (key === "grossWeight" || key === "actualTouch" || key === "point" || key === "actualFine") {
+        const actualFine = calcActualFine(next.grossWeight, next.actualTouch);
+        if (actualFine) next.actualFine = actualFine;
       }
       if (
         key === "grossWeight" ||
-        key === "touch" ||
+        key === "actualTouch" ||
         key === "point" ||
-        key === "actualTouch"
+        key === "actualFine" ||
+        key === "touch"
       ) {
-        const auto = calcFineFromTouch(next.grossWeight, next.touch, next.actualTouch);
-        if (auto) next.fineWeight = auto;
+        const fine = calcFineByPurity(next.grossWeight, next.touch);
+        if (fine) next.fineWeight = fine;
       }
       return next;
     });
@@ -891,6 +999,7 @@ export function ExchangesClient({
           defaultPurityId(rowMetal?.purities || [], rowMetal?.code);
         return {
           itemName: row.itemName,
+          itemCount: row.itemCount,
           metalId: rowMetalId,
           purityId: rowPurityId,
           grossWeight: row.grossWeight,
@@ -956,6 +1065,13 @@ export function ExchangesClient({
     setBankAccountError(null);
     setError("");
   }
+  const settlementLoading = useAutoCorrectRecordedSettlement({
+    enabled: canCorrectSettlement,
+    trade: "exchange",
+    id: editingId || "",
+    onLoaded: changeRecordedSettlement,
+    onError: setError,
+  });
 
   useEffect(() => {
     if (editingId || creditTouched) return;
@@ -1004,6 +1120,7 @@ export function ExchangesClient({
   };
 
   function save(postAfter: boolean) {
+    if (settlementLoading) return;
     if (editIndex != null || (items.length > 0 && draft.grossWeight.trim())) {
       setError(editIndex != null ? "Click Update item to apply the edit before saving." : "Click Add item before saving.");
       return;
@@ -1012,6 +1129,13 @@ export function ExchangesClient({
     if (rows.length === 0) {
       setError("Add at least one item.");
       return;
+    }
+    if (postAfter || status === "POSTED") {
+      const missingFine = rows.find((row) => !row.fineWeight.trim() || Number(row.fineWeight) <= 0);
+      if (missingFine) {
+        setError("Enter purity or fine on every item before posting.");
+        return;
+      }
     }
     if ((postAfter || status === "POSTED") && liveSettlement.bank.gt(0) && !bankAccountId.trim()) {
       setBankAccountError("Select a bank account for the bank settlement leg.");
@@ -1290,6 +1414,167 @@ export function ExchangesClient({
       }}
     />
   );
+  const itemEditor = !locked ? (
+    <div
+      className="space-y-2 rounded-xl border p-3"
+      style={{ background: "#fffdf8", borderColor: "#e8c990" }}
+    >
+      <p className="text-[10px] font-bold uppercase text-[var(--brown-light)]">
+        {editIndex == null ? "Add item" : `Edit item ${editIndex + 1}`}
+      </p>
+
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className="min-w-0 sm:col-span-2">
+          <div className="grid grid-cols-[minmax(0,1fr)_4.75rem] gap-1">
+            <div className="min-w-0">
+              <span className={labelClass} style={labelStyle}>
+                Item name
+              </span>
+              <ItemNameField
+                options={itemNames}
+                value={draft.itemName}
+                onChange={(nextName) => updateDraftField("itemName", nextName)}
+                onOptionsChange={setItemNames}
+                className={fieldSm}
+                openOnTab
+              />
+            </div>
+            <label className="min-w-0">
+              <span className={labelClass} style={labelStyle}>
+                Item count
+              </span>
+              <input
+                inputMode="numeric"
+                autoComplete="off"
+                value={draft.itemCount || ""}
+                onChange={(event) => updateDraftField("itemCount", event.target.value)}
+                className={`${fieldSm} font-mono`}
+              />
+            </label>
+          </div>
+        </div>
+        <label className="min-w-0">
+          <span className={labelClass} style={labelStyle}>
+            Metal type
+          </span>
+          <select
+            value={draft.metalId || metalId}
+            onChange={(event) =>
+              setDraft({
+                ...draft,
+                metalId: event.target.value,
+                purityId: "",
+              })
+            }
+            className={fieldSm}
+          >
+            {metals.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="min-w-0">
+          <span className={labelClass} style={labelStyle}>
+            Gross weight
+          </span>
+          <input
+            ref={grossWeightRef}
+            inputMode="decimal"
+            autoComplete="off"
+            value={draft.grossWeight || ""}
+            onChange={(event) => updateDraftField("grossWeight", event.target.value)}
+            className={`${fieldSm} font-mono`}
+          />
+        </label>
+        <label className="min-w-0">
+          <span className={labelClass} style={labelStyle}>
+            Actual purity %
+          </span>
+          <input
+            ref={actualPurityRef}
+            inputMode="decimal"
+            autoComplete="off"
+            value={draft.actualTouch || ""}
+            onChange={(event) => updateDraftField("actualTouch", event.target.value)}
+            className={`${fieldSm} font-mono`}
+          />
+        </label>
+        <label className="min-w-0">
+          <span className={labelClass} style={labelStyle}>
+            Actual fine
+          </span>
+          <input
+            value={draft.actualFine || ""}
+            onChange={(event) => updateDraftField("actualFine", event.target.value)}
+            className={`${fieldSm} font-mono`}
+          />
+        </label>
+        <label className="min-w-0">
+          <span className={labelClass} style={labelStyle}>
+            Point
+          </span>
+          <input
+            value={draft.point || ""}
+            onChange={(event) => updateDraftField("point", event.target.value)}
+            title="Added to Actual purity to get Purity (use negative to deduct)"
+            className={`${fieldSm} font-mono`}
+          />
+        </label>
+        <label className="min-w-0">
+          <span className={labelClass} style={labelStyle}>
+            Purity %
+          </span>
+          <input
+            ref={purityRef}
+            inputMode="decimal"
+            autoComplete="off"
+            value={draft.touch || ""}
+            onChange={(event) => updateDraftField("touch", event.target.value)}
+            className={`${fieldSm} font-mono`}
+          />
+        </label>
+        <label className="min-w-0">
+          <span className={labelClass} style={labelStyle}>
+            Fine
+          </span>
+          <input
+            value={draft.fineWeight || ""}
+            onChange={(event) => updateDraftField("fineWeight", event.target.value)}
+            className={`${fieldSm} font-mono`}
+          />
+        </label>
+      </div>
+
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-[10px] text-[var(--text-muted)]">
+          Actual purity is entered. Actual fine = Gross × Actual purity ÷ 100. Purity = Actual purity + Point. Fine = Gross × Purity ÷ 100.
+        </p>
+        {editIndex != null && (
+          <button
+            type="button"
+            onClick={() => {
+              setDraft(emptyItem());
+              setEditIndex(null);
+              setError("");
+            }}
+            className="px-2 py-2 text-xs font-semibold text-[var(--brown)]"
+          >
+            Cancel item edit
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={addOrUpdateItem}
+          className="shrink-0 rounded-lg border border-[var(--gs-primary)] px-4 py-2 text-xs font-bold text-[var(--gs-primary)] hover:bg-[var(--gs-primary)]/10"
+        >
+          {editIndex == null ? "Add item" : "Update item"}
+        </button>
+      </div>
+    </div>
+  ) : null;
+
   if (open) {
     const viewedRecord = viewOnly ? entries.find((entry) => entry.id === editingId) : undefined;
     const sellDue = (safeDecimal(sellReceipt) || new Decimal(0)).gt(0);
@@ -1350,7 +1635,7 @@ export function ExchangesClient({
                 ) : null}
               </h2>
               <p className="text-[10px] text-[var(--text-tertiary)]">
-                Actual purity = Purity + Point · Fine = Gross × Actual purity ÷ 100
+                Actual purity is entered · Purity = Actual purity + Point · Actual fine = Gross × Actual purity ÷ 100 · Fine = Gross × Purity ÷ 100
               </p>
             </div>
             <div className="ml-auto flex flex-wrap items-end gap-2">
@@ -1557,10 +1842,7 @@ export function ExchangesClient({
                               <button
                                 type="button"
                                 className="mr-2 font-semibold text-[var(--gs-primary)]"
-                                onClick={() => {
-                                  setDraft(row);
-                                  setEditIndex(index);
-                                }}
+                                onClick={() => beginEditItem(index)}
                               >
                                 Edit
                               </button>
@@ -1582,15 +1864,28 @@ export function ExchangesClient({
                             </div>
                           )}
                         </div>
-                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                          <ItemFact label="Item name" value={row.itemName || "—"} />
-                          <ItemFact label="Metal type" value={rowMetal?.name || "—"} />
-                          <ItemFact label="Gross weight" value={row.grossWeight ? `${row.grossWeight} g` : "—"} />
-                          <ItemFact label="Purity %" value={row.touch ? `${row.touch}%` : "—"} />
-                          <ItemFact label="Point" value={row.point || "—"} />
-                          <ItemFact label="Actual purity %" value={row.actualTouch ? `${row.actualTouch}%` : "—"} />
-                          <ItemFact label="Fine weight" value={row.fineWeight ? `${row.fineWeight} g` : "—"} />
-                        </div>
+                        {editIndex === index && !locked ? (
+                          itemEditor
+                        ) : (
+                          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                            <ItemFact label="Item name" value={row.itemName || "—"} />
+                            <ItemFact label="Item count" value={row.itemCount || "—"} />
+                            <ItemFact label="Metal type" value={rowMetal?.name || "—"} />
+                            <ItemFact label="Gross weight" value={row.grossWeight ? `${row.grossWeight} g` : "—"} />
+                            <ItemFact label="Actual purity %" value={row.actualTouch ? `${row.actualTouch}%` : "—"} />
+                            <ItemFact
+                              label="Actual fine"
+                              value={
+                                (row.actualFine || calcActualFine(row.grossWeight, row.actualTouch))
+                                  ? `${row.actualFine || calcActualFine(row.grossWeight, row.actualTouch)} g`
+                                  : "—"
+                              }
+                            />
+                            <ItemFact label="Point" value={row.point || "—"} />
+                            <ItemFact label="Purity %" value={row.touch ? `${row.touch}%` : "—"} />
+                            <ItemFact label="Fine" value={row.fineWeight ? `${row.fineWeight} g` : "—"} />
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -1601,130 +1896,7 @@ export function ExchangesClient({
                     </p>
                   )}
 
-                  {!locked && (
-                    <div
-                      className="space-y-2 rounded-xl border p-3"
-                      style={{ background: "#fffdf8", borderColor: "#e8c990" }}
-                    >
-                      <p className="text-[10px] font-bold uppercase text-[var(--brown-light)]">
-                        {editIndex == null ? "Add item" : `Edit item ${editIndex + 1}`}
-                      </p>
-
-                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                        <div className="min-w-0">
-                          <span className={labelClass} style={labelStyle}>
-                            Item name
-                          </span>
-                          <ItemNameField
-                            options={itemNames}
-                            value={draft.itemName}
-                            onChange={(nextName) => updateDraftField("itemName", nextName)}
-                            onOptionsChange={setItemNames}
-                            className={fieldSm}
-                          />
-                        </div>
-                        <label className="min-w-0">
-                          <span className={labelClass} style={labelStyle}>
-                            Metal type
-                          </span>
-                          <select
-                            value={draft.metalId || metalId}
-                            onChange={(event) =>
-                              setDraft({
-                                ...draft,
-                                metalId: event.target.value,
-                                purityId: "",
-                              })
-                            }
-                            className={fieldSm}
-                          >
-                            {metals.map((option) => (
-                              <option key={option.id} value={option.id}>
-                                {option.name}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <label className="min-w-0">
-                          <span className={labelClass} style={labelStyle}>
-                            Gross weight
-                          </span>
-                          <input
-                            value={draft.grossWeight}
-                            onChange={(event) => updateDraftField("grossWeight", event.target.value)}
-                            className={`${fieldSm} font-mono`}
-                          />
-                        </label>
-                        <label className="min-w-0">
-                          <span className={labelClass} style={labelStyle}>
-                            Purity %
-                          </span>
-                          <input
-                            value={draft.touch}
-                            onChange={(event) => updateDraftField("touch", event.target.value)}
-                            className={`${fieldSm} font-mono`}
-                          />
-                        </label>
-                        <label className="min-w-0">
-                          <span className={labelClass} style={labelStyle}>
-                            Point
-                          </span>
-                          <input
-                            value={draft.point}
-                            onChange={(event) => updateDraftField("point", event.target.value)}
-                            title="Purity adjustment added to Purity (use negative to deduct)"
-                            className={`${fieldSm} font-mono`}
-                          />
-                        </label>
-                        <label className="min-w-0">
-                          <span className={labelClass} style={labelStyle}>
-                            Actual purity %
-                          </span>
-                          <input
-                            value={draft.actualTouch}
-                            onChange={(event) => updateDraftField("actualTouch", event.target.value)}
-                            className={`${fieldSm} font-mono`}
-                          />
-                        </label>
-                        <label className="min-w-0">
-                          <span className={labelClass} style={labelStyle}>
-                            Fine weight
-                          </span>
-                          <input
-                            value={draft.fineWeight}
-                            onChange={(event) => updateDraftField("fineWeight", event.target.value)}
-                            className={`${fieldSm} font-mono`}
-                          />
-                        </label>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-3">
-                        <p className="text-[10px] text-[var(--text-muted)]">
-                          Actual purity = Purity + Point. Fine = Gross × Actual purity ÷ 100.
-                        </p>
-                        {editIndex != null && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setDraft(emptyItem());
-                              setEditIndex(null);
-                              setError("");
-                            }}
-                            className="px-2 py-2 text-xs font-semibold text-[var(--brown)]"
-                          >
-                            Cancel item edit
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={addOrUpdateItem}
-                          className="shrink-0 rounded-lg border border-[var(--gs-primary)] px-4 py-2 text-xs font-bold text-[var(--gs-primary)] hover:bg-[var(--gs-primary)]/10"
-                        >
-                          {editIndex == null ? "Add item" : "Update item"}
-                        </button>
-                      </div>
-                    </div>
-                  )}
+                  {editIndex == null ? itemEditor : null}
                 </div>
 
                 {mode === "EXCHANGE" && (
@@ -1939,7 +2111,7 @@ export function ExchangesClient({
                   trade="exchange"
                   id={editingId}
                   correction={correction}
-                  disabled={pending}
+                  disabled={pending || settlementLoading}
                   onChange={changeRecordedSettlement}
                   onError={setError}
                 />
@@ -1989,7 +2161,7 @@ export function ExchangesClient({
                     onWriteOffAmountChange={setWriteOffAmount}
                     waiveExcess={waiveExcess}
                     onWaiveExcessChange={setWaiveExcess}
-                    disabled={paymentLocked}
+                    disabled={paymentLocked || settlementLoading}
                     showDelivery={false}
                     labelStyle={{ color: "#8b4513" }}
                     onSettlementChange={(info) => setPaymentMode(info.paymentMode)}
@@ -2086,7 +2258,7 @@ export function ExchangesClient({
             {status === "POSTED" && isAdmin && !metalLocked && (
               <button
                 type="submit"
-                disabled={pending}
+                disabled={pending || settlementLoading}
                 className="btn-gold flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold disabled:opacity-50 sm:w-auto"
               >
                 Save Changes

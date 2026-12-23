@@ -1,6 +1,6 @@
 import Decimal from "decimal.js";
 import { Op } from "sequelize";
-import { ExchangeEntry, Payment, Purchase, Sale } from "@/backend/db";
+import { ExchangeEntry, ExchangeItem, Metal, Payment, Purchase, Sale } from "@/backend/db";
 import { ensureExchangeSchema } from "@/backend/db/ensure-exchange";
 import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
 import { ensurePurchaseSchema } from "@/backend/db/ensure-purchase";
@@ -113,25 +113,45 @@ function exchangeRow(row: ExchangeEntry): RawDaybookRow {
   };
 }
 
-async function loadPostedRows(where: Record<string, unknown>) {
+async function exchangeIdsForMetal(metalId: string) {
+  const items = await ExchangeItem.findAll({
+    where: { metalId },
+    attributes: ["exchangeId"],
+  });
+  return [...new Set(items.map((item) => item.exchangeId))];
+}
+
+async function loadPostedRows(where: Record<string, unknown>, metalId?: string | null) {
+  const metalWhere = metalId ? { metalId } : {};
+  const exchangeItemIds = metalId ? await exchangeIdsForMetal(metalId) : [];
+  const exchangeWhere = metalId
+    ? {
+        [Op.or]: [
+          { metalId },
+          ...(exchangeItemIds.length > 0 ? [{ id: { [Op.in]: exchangeItemIds } }] : []),
+        ],
+      }
+    : {};
   const [purchases, sales, payments, exchanges] = await Promise.all([
     Purchase.findAll({
-      where: { status: "POSTED", ...where },
+      where: { status: "POSTED", ...where, ...metalWhere },
       attributes: ["id", "date", "invoiceNumber", "supplierName", "totalAmount", "weightGrams"],
       order: [["date", "ASC"]],
     }),
     Sale.findAll({
-      where: { status: "POSTED", ...where },
+      where: { status: "POSTED", ...where, ...metalWhere },
       attributes: ["id", "date", "invoiceNumber", "buyerName", "totalAmount", "weightGrams"],
       order: [["date", "ASC"]],
     }),
-    Payment.findAll({
-      where: { status: "POSTED", ...where },
-      attributes: ["id", "date", "type", "paymentNumber", "partyName", "amount", "paymentMode"],
-      order: [["date", "ASC"]],
-    }),
+    metalId
+      ? Promise.resolve([])
+      : Payment.findAll({
+          where: { status: "POSTED", ...where },
+          attributes: ["id", "date", "type", "paymentNumber", "partyName", "amount", "paymentMode"],
+          order: [["date", "ASC"]],
+        }),
     ExchangeEntry.findAll({
-      where: { status: "POSTED", ...where },
+      where: { status: "POSTED", ...where, ...exchangeWhere },
       attributes: [
         "id",
         "date",
@@ -161,11 +181,14 @@ async function loadPostedRows(where: Record<string, unknown>) {
 export async function getDaybookReport(filters: {
   dateFrom?: string | null;
   dateTo?: string | null;
+  metalId?: string | null;
 }): Promise<{
   openingBalance: string;
   closingBalance: string;
   totals: { in: string; out: string };
   rows: DaybookRow[];
+  metalId: string | null;
+  metals: Array<{ id: string; name: string; code: string }>;
 }> {
   await Promise.all([
     ensurePurchaseSchema(),
@@ -173,10 +196,23 @@ export async function getDaybookReport(filters: {
     ensureExchangeSchema(),
     ensurePartyCreditSchema(),
   ]);
+  const metalId = filters.metalId?.trim() || null;
+  const metals = (
+    await Metal.findAll({
+      where: { isActive: true },
+      attributes: ["id", "name", "code"],
+      order: [["name", "ASC"]],
+      raw: true,
+    })
+  ).map((row) => ({
+    id: String((row as { id: string }).id),
+    name: String((row as { name: string }).name),
+    code: String((row as { code: string }).code),
+  }));
   const priorWhere = beforeRange(filters.dateFrom);
   const [priorRows, periodRows] = await Promise.all([
-    priorWhere ? loadPostedRows(priorWhere) : Promise.resolve([]),
-    loadPostedRows(dateRange(filters.dateFrom, filters.dateTo)),
+    priorWhere ? loadPostedRows(priorWhere, metalId) : Promise.resolve([]),
+    loadPostedRows(dateRange(filters.dateFrom, filters.dateTo), metalId),
   ]);
 
   let balance = priorRows.reduce(
@@ -201,5 +237,7 @@ export async function getDaybookReport(filters: {
     closingBalance: money(balance),
     totals: { in: money(totalIn), out: money(totalOut) },
     rows,
+    metalId,
+    metals,
   };
 }

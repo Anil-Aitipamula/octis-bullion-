@@ -22,6 +22,8 @@ type Props = {
   name?: string;
   placeholder?: string;
   allowEmpty?: boolean;
+  /** Exchange: Tab opens the saved item-name list instead of moving to the next field. */
+  openOnTab?: boolean;
 };
 
 /**
@@ -41,6 +43,7 @@ export function ItemNameField({
   name,
   placeholder = "Select item name...",
   allowEmpty = true,
+  openOnTab = false,
 }: Props) {
   const [localOptions, setLocalOptions] = useState<ItemNameOption[]>([]);
   const [removedKeys, setRemovedKeys] = useState<string[]>([]);
@@ -49,7 +52,9 @@ export function ItemNameField({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  const [highlight, setHighlight] = useState(0);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const mergedOptions = useMemo(() => {
     const removed = new Set(removedKeys);
@@ -215,12 +220,55 @@ export function ItemNameField({
       ) : null}
       <div className="flex items-center gap-1">
         <button
+          ref={triggerRef}
           type="button"
           disabled={disabled || busy}
           aria-haspopup="listbox"
           aria-expanded={open}
           onClick={() => {
             if (!disabled) setOpen((prev) => !prev);
+          }}
+          onKeyDown={(event) => {
+            if (disabled) return;
+            if (event.key === "Tab" && openOnTab && !event.shiftKey && !open) {
+              event.preventDefault();
+              setHighlight(0);
+              setOpen(true);
+              return;
+            }
+            if (event.key === "Tab" && open) {
+              setOpen(false);
+              return;
+            }
+            if (!open) return;
+            if (event.key === "Escape") {
+              event.preventDefault();
+              setOpen(false);
+              return;
+            }
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              setHighlight((current) =>
+                mergedOptions.length === 0 ? 0 : (current + 1) % mergedOptions.length,
+              );
+              return;
+            }
+            if (event.key === "ArrowUp") {
+              event.preventDefault();
+              setHighlight((current) =>
+                mergedOptions.length === 0
+                  ? 0
+                  : (current - 1 + mergedOptions.length) % mergedOptions.length,
+              );
+              return;
+            }
+            if (event.key === "Enter") {
+              const choice = mergedOptions[highlight];
+              if (!choice) return;
+              event.preventDefault();
+              onChange(choice.name);
+              setOpen(false);
+            }
           }}
           className={`${className} min-w-0 flex-1 text-left ${
             disabled ? "cursor-not-allowed opacity-60" : ""
@@ -286,14 +334,15 @@ export function ItemNameField({
           {mergedOptions.length === 0 && (matched || !cleanValue) ? (
             <p className="px-3 py-2 text-xs text-[var(--text-muted)]">No saved item names</p>
           ) : (
-            mergedOptions.map((item) => {
+            mergedOptions.map((item, index) => {
               const selected =
                 normalizeItemNameKey(item.name) === normalizeItemNameKey(cleanValue);
+              const active = openOnTab && index === highlight;
               return (
                 <div
                   key={item.id || item.name}
                   className={`flex items-center gap-1 border-b px-2 py-1 last:border-b-0 ${
-                    selected ? "bg-[#fdf8f0]" : "hover:bg-[#fdf8f0]"
+                    selected || active ? "bg-[#fdf8f0]" : "hover:bg-[#fdf8f0]"
                   }`}
                   style={{ borderColor: "#f5e6c8" }}
                 >

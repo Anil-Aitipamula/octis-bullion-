@@ -24,6 +24,14 @@ const optionalSignedDecimal = (label: string) =>
 export const ExchangeItemSchema = z.object({
   itemCode: z.string().optional(),
   itemName: z.string().optional(),
+  itemCount: z
+    .string()
+    .optional()
+    .refine((value) => {
+      if (value == null || value.trim() === "") return true;
+      const n = Number(value);
+      return Number.isInteger(n) && n > 0;
+    }, { message: "Item count must be a positive whole number" }),
   metalId: z.string().optional(),
   purityId: z.string().optional(),
   grossWeight: z.string().min(1, "Gross weight is required").refine((value) => {

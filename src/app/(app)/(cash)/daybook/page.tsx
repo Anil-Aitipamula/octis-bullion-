@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { ReportsChrome } from "@/frontend/components/reports/reports-chrome";
 import { DateFilterBar } from "@/frontend/components/ui/date-filter-bar";
+import { DaybookMetalFilter } from "./daybook-metal-filter";
 import { requireUser } from "@/backend/auth/session";
 import { ensurePurchaseSchema } from "@/backend/db/ensure-purchase";
 import { ensureSaleSchema } from "@/backend/db/ensure-sale";
@@ -16,7 +17,13 @@ export const metadata = { title: "Daybook — Bullion Reports" };
 export default async function DaybookPage({
   searchParams,
 }: {
-  searchParams: Promise<{ date?: string; dateFrom?: string; dateTo?: string; period?: string }>;
+  searchParams: Promise<{
+    date?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    period?: string;
+    metalId?: string;
+  }>;
 }) {
   await requireUser();
   await Promise.all([
@@ -31,23 +38,34 @@ export default async function DaybookPage({
     dateFrom: query.dateFrom || (!query.period && !query.dateTo ? query.date : undefined),
     dateTo: query.dateTo || (!query.period && !query.dateFrom ? query.date : undefined),
   }, "today");
-  const report = await getDaybookReport({ dateFrom, dateTo });
+  const metalId = query.metalId?.trim() || null;
+  const report = await getDaybookReport({ dateFrom, dateTo, metalId });
   const rangeLabel = dateFrom || dateTo
     ? dateFrom === dateTo ? dateFrom : [dateFrom, dateTo].filter(Boolean).join(" to ")
     : "all dates";
+  const metalName = report.metals.find((metal) => metal.id === report.metalId)?.name;
 
   return (
     <ReportsChrome
       title="Daybook"
-      subtitle={`Posted purchases, sales, receipts, payments, and exchanges for ${rangeLabel}.`}
+      subtitle={
+        metalName
+          ? `Posted ${metalName} purchases, sales, and exchanges for ${rangeLabel}.`
+          : `Posted purchases, sales, receipts, payments, and exchanges for ${rangeLabel}.`
+      }
     >
-      <Suspense
-        fallback={
-          <div className="text-xs text-[var(--brown-light)]">Loading date filter...</div>
-        }
-      >
-        <DateFilterBar defaultPeriod="today" />
-      </Suspense>
+      <div className="flex flex-wrap items-center gap-2">
+        <Suspense
+          fallback={
+            <div className="text-xs text-[var(--brown-light)]">Loading date filter...</div>
+          }
+        >
+          <DateFilterBar defaultPeriod="today" />
+        </Suspense>
+        <Suspense fallback={null}>
+          <DaybookMetalFilter metals={report.metals} metalId={report.metalId} />
+        </Suspense>
+      </div>
 
       <div className="card overflow-hidden rounded-2xl border border-[var(--gs-border)] bg-[var(--bg-card)]">
         <div className="border-b border-[var(--gs-border)] px-4 py-3">

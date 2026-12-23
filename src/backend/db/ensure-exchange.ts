@@ -53,6 +53,7 @@ async function ensureExchangeEntryColumns() {
 async function ensureExchangeItemColumns() {
   const postgres = sequelize.getDialect() === "postgres";
   const columns: Array<{ name: string; mysql: string; postgres: string }> = [
+    { name: "itemCount", mysql: "INT NULL", postgres: "integer" },
     { name: "metalId", mysql: "VARCHAR(191) NULL", postgres: "varchar(191)" },
     { name: "purityId", mysql: "VARCHAR(191) NULL", postgres: "varchar(191)" },
     { name: "applicableRate", mysql: "DECIMAL(12,4) NULL", postgres: "numeric(12,4)" },
