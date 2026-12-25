@@ -27,7 +27,7 @@ export function SalesRegisterView({ report }: SalesRegisterViewProps) {
         { header: "Buyer Contact", accessor: (r) => r.buyerContact ?? "" },
         { header: "Metal", accessor: (r) => `${r.metalName} (${r.metalCode})` },
         { header: "Purity", accessor: (r) => r.purityLabel },
-        { header: "Weight (g)", accessor: (r) => r.weightGrams.toString() },
+        { header: "Weight (g)", accessor: (r) => formatGrams(r.weightGrams.toString()) },
         { header: "Selling Rate / g", accessor: (r) => r.ratePerGram.toString() },
         { header: "Total Amount (INR)", accessor: (r) => r.totalAmount.toString() },
         { header: "Payment Mode", accessor: (r) => r.paymentMode },

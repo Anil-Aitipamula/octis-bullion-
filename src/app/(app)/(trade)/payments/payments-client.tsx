@@ -653,8 +653,7 @@ export function PaymentsClient({
         setSuccessMsg(`${isExpense ? "Expense voucher" : "Payment"} ${res.data.paymentNumber} posted.`);
         setShowCreateModal(false);
         resetForm();
-        setAutoPrintSlip(true);
-        setSelectedSlip(slip);
+        setAutoPrintSlip(false);
         router.refresh();
       } else {
         setCreateError(res.error || (isExpense ? "Failed to post expense voucher." : "Failed to post payment."));

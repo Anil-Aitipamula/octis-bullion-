@@ -43,6 +43,7 @@ function formatBillDate(source: string | Date | null | undefined): string {
       day: "2-digit",
       month: "short",
       year: "numeric",
+      timeZone: "Asia/Kolkata",
     });
   }
   const raw =
@@ -55,6 +56,7 @@ function formatBillDate(source: string | Date | null | undefined): string {
     day: "2-digit",
     month: "short",
     year: "numeric",
+    timeZone: "Asia/Kolkata",
   });
 }
 

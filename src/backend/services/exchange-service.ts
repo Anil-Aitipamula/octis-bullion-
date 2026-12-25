@@ -55,6 +55,7 @@ import { VOUCHER_PREFIX } from "@/shared/voucher/prefixes";
 import type { ExchangeMode, ExchangeEntryAttributes } from "@/backend/db/models/ExchangeEntry";
 import { DRAFT_DELETION_PREFIX, TRADE_DELETION_PREFIX, isDeletedTrade } from "@/shared/utils/draft-deletion";
 import { clearRecordedTradeSettlement, readRecordedTradeSettlement, reconcileTradePriceCorrection } from "./trade-settlement-correction";
+import { syncLinkedPaymentDates } from "./voucher-date-sync";
 import { validateCashBankSettlement } from "@/shared/utils/cash-bank-settlement";
 import {
   paymentStatusFromAmounts,
@@ -134,12 +135,72 @@ async function sumExchangePayments(exchangeId: string, t?: Transaction) {
   return rows.reduce((sum, row) => sum.plus(row.amount || 0), new Decimal(0));
 }
 
-function settlementDue(entry: {
+function moneyFromFine(
+  fineGrams: Decimal,
+  rate?: string | number | null,
+  discount?: string | number | null,
+  charges?: string | number | null,
+) {
+  const r = new Decimal(rate || 0);
+  if (fineGrams.lte(0) || r.lte(0)) return new Decimal(0);
+  return fineGrams.times(r).minus(discount || 0).plus(charges || 0).toDecimalPlaces(2);
+}
+
+function computedExchangeDue(entry: {
+  mode?: ExchangeMode;
+  fineWeight?: string | number | null;
+  targetFineWeight?: string | number | null;
+  purchaseRate?: string | number | null;
+  purchaseDiscount?: string | number | null;
+  sellRate?: string | number | null;
+  sellDiscount?: string | number | null;
+  sellCharges?: string | number | null;
+  makingAmount?: string | number | null;
+  gstAmount?: string | number | null;
+}) {
+  const charges = new Decimal(entry.makingAmount || 0);
+  const gst = new Decimal(entry.gstAmount || 0);
+  const fine = new Decimal(entry.fineWeight || 0);
+  if (entry.mode === "PURCHASE") {
+    const metal = moneyFromFine(fine, entry.purchaseRate, entry.purchaseDiscount);
+    const net = Decimal.max(metal.minus(charges), 0);
+    return { amount: net.plus(gst).toDecimalPlaces(2), type: "PAYMENT_MADE" as const };
+  }
+  if (entry.mode === "SELL") {
+    const metal = moneyFromFine(fine, entry.sellRate, entry.sellDiscount, entry.sellCharges);
+    return { amount: metal.plus(charges).plus(gst).toDecimalPlaces(2), type: "PAYMENT_RECEIVED" as const };
+  }
+  if (entry.mode === "EXCHANGE" && entry.targetFineWeight != null) {
+    const gap = fine.minus(entry.targetFineWeight);
+    if (gap.gt(0)) {
+      const metal = moneyFromFine(gap, entry.purchaseRate, entry.purchaseDiscount);
+      const net = Decimal.max(metal.minus(charges), 0);
+      return { amount: net.plus(gst).toDecimalPlaces(2), type: "PAYMENT_MADE" as const };
+    }
+    if (gap.lt(0)) {
+      const metal = moneyFromFine(gap.abs(), entry.sellRate, entry.sellDiscount, entry.sellCharges);
+      return { amount: metal.plus(charges).plus(gst).toDecimalPlaces(2), type: "PAYMENT_RECEIVED" as const };
+    }
+    if (charges.gt(0) || gst.gt(0)) {
+      return { amount: charges.plus(gst).toDecimalPlaces(2), type: "PAYMENT_RECEIVED" as const };
+    }
+  }
+  return null;
+}
+
+export function settlementDue(entry: {
   sellReceipt?: string | number | null;
   purchaseReceipt?: string | number | null;
   mode?: ExchangeMode;
   fineWeight?: string | number | null;
   targetFineWeight?: string | number | null;
+  purchaseRate?: string | number | null;
+  purchaseDiscount?: string | number | null;
+  sellRate?: string | number | null;
+  sellDiscount?: string | number | null;
+  sellCharges?: string | number | null;
+  makingAmount?: string | number | null;
+  gstAmount?: string | number | null;
 }) {
   const sell = new Decimal(entry.sellReceipt || 0);
   const purchase = new Decimal(entry.purchaseReceipt || 0);
@@ -152,6 +213,8 @@ function settlementDue(entry: {
   }
   if (sell.gt(0)) return { amount: sell, type: "PAYMENT_RECEIVED" as const };
   if (purchase.gt(0)) return { amount: purchase, type: "PAYMENT_MADE" as const };
+  const computed = computedExchangeDue(entry);
+  if (computed) return computed;
   const paysVendor = entry.mode === "PURCHASE" || (
     entry.mode === "EXCHANGE" && entry.targetFineWeight != null &&
     new Decimal(entry.fineWeight || 0).gt(entry.targetFineWeight)
@@ -319,7 +382,7 @@ export async function listPendingInvoiceExchanges(filters?: {
   const search = filters?.search?.trim();
   const where: WhereOptions<ExchangeEntryAttributes> = {
     pendingInvoice: true,
-    status: { [Op.ne]: "CANCELLED" },
+    status: "POSTED",
     ...(filters?.metalId && { metalId: filters.metalId }),
     ...(filters?.purityId && { purityId: filters.purityId }),
     ...((filters?.dateFrom || filters?.dateTo) && {
@@ -772,6 +835,9 @@ export async function saveExchange(actorId: string, actorRole: Role, input: Save
       }
       existing.set(values);
       await existing.save({ transaction: t });
+      if (existing.status === "POSTED") {
+        await syncLinkedPaymentDates(t, { exchangeId: existing.id }, existing.date);
+      }
       entry = existing;
     } else {
       entry = await ExchangeEntry.create(

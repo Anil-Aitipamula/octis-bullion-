@@ -84,6 +84,8 @@ export default async function SalesPage() {
     ratePerGram: s.ratePerGram.toString(),
     totalAmount: s.totalAmount.toString(),
     amountPaid: s.amountPaid,
+    cashAmount: (s as { cashAmount?: string }).cashAmount || "0.00",
+    bankAmount: (s as { bankAmount?: string }).bankAmount || "0.00",
     creditUsed: s.creditUsed,
     excessCredit: s.excessCredit,
     excessWaived: s.excessWaived,

@@ -42,7 +42,7 @@ import {
   type PartySelectionSide,
 } from "@/shared/utils/party-credit-book";
 import { DateFilterBar, useUrlDateRange } from "@/frontend/components/ui/date-filter-bar";
-import { inDateRange, shopDayKey } from "@/shared/utils/dates";
+import { inDateRange, shopCalendarDay, shopDayKey } from "@/shared/utils/dates";
 import {
   createPurchaseDraftAction,
   postPurchaseAction,
@@ -120,6 +120,8 @@ interface PurchaseRow {
   gstAmount?: string | null;
   totalAmount: string;
   amountPaid?: string;
+  cashAmount?: string;
+  bankAmount?: string;
   creditUsed?: string;
   excessCredit?: string;
   excessWaived?: string;
@@ -418,6 +420,7 @@ export function PurchasesClient({
       );
 
     if (isDeletedTrade(p)) return false;
+    if (statusFilter === "ALL" && p.status === "CANCELLED") return false;
     const matchesStatus = statusFilter === "ALL" || p.status === statusFilter;
     const matchesMetal = metalFilter === "ALL" || p.metalId === metalFilter;
     const matchesDate = inDateRange(p.date, dateFrom, dateTo);
@@ -905,7 +908,6 @@ export function PurchasesClient({
                           disabled={isPending}
                           onChange={(e) => {
                             const next = e.target.value as InvoiceDeliveryStatus;
-                            const wasDelivered = !!p.deliveryDone;
                             startTransition(async () => {
                               const res = await updatePurchaseAction({
                                 id: p.id,
@@ -922,9 +924,6 @@ export function PurchasesClient({
                               setPurchases((current) =>
                                 current.map((row) => (row.id === p.id ? updated : row)),
                               );
-                              if (next === "DELIVERED" && !wasDelivered) {
-                                openMetalReceipt(updated);
-                              }
                             });
                           }}
                           className="input-gold !w-auto min-w-0 py-1 pl-1.5 pr-1 text-[10px] font-semibold"
@@ -1097,8 +1096,7 @@ export function PurchasesClient({
           onItemNamesChange={setItemNames}
           onClose={() => setShowNewModal(false)}
           onError={(msg) => setErrorMsg(msg)}
-          onPostedVouchers={(vouchers) => {
-            if (vouchers.length > 0) setPrintVouchers(vouchers);
+          onPostedVouchers={() => {
             router.refresh();
           }}
         />
@@ -1108,7 +1106,6 @@ export function PurchasesClient({
         <InvoicePrintDialog
           open
           bill={printInvoice}
-          autoPrint
           onClose={() => setPrintInvoice(null)}
         />
       )}
@@ -1117,7 +1114,6 @@ export function PurchasesClient({
         <PaymentVoucherSlipDialog
           open
           vouchers={printVouchers}
-          autoPrint
           onClose={() => setPrintVouchers(null)}
         />
       )}
@@ -1141,7 +1137,7 @@ export function PurchasesClient({
               current.map((row) => (row.id === updated.id ? { ...row, ...updated } : row)),
             );
             setSelectedPurchase(null);
-            if (vouchers && vouchers.length > 0) setPrintVouchers(vouchers);
+            void vouchers;
             router.refresh();
           }}
           onFixRate={() => {
@@ -1269,7 +1265,7 @@ function NewPurchaseModal({
   onError: (msg: string) => void;
   onPostedVouchers?: (vouchers: PaymentVoucherSlip[]) => void;
 }) {
-  const [date, setDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [date, setDate] = useState(() => shopCalendarDay(new Date()));
   const {
     value: invoiceNumber,
     setValue: setInvoiceNumber,

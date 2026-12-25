@@ -39,11 +39,11 @@ describe("formatCurrency", () => {
 
 describe("formatGrams", () => {
   it("formats with 4 decimal places", () => {
-    expect(formatGrams(100)).toBe("100.0000 g");
+    expect(formatGrams(100)).toBe("100.000 g");
   });
 
   it("handles fractional grams", () => {
-    expect(formatGrams(10.5678)).toBe("10.5678 g");
+    expect(formatGrams(10.5678)).toBe("10.568 g");
   });
 });
 

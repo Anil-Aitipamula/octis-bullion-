@@ -1,6 +1,6 @@
 "use client";
 
-import { formatGrams } from "@/shared/utils/helpers";
+import { formatDateTime, formatGrams } from "@/shared/utils/helpers";
 import { ReportSummaryCards } from "@/frontend/components/reports/report-summary-cards";
 import { ReportPanel } from "@/frontend/components/reports/report-panel";
 import { exportReport, type ReportExportFormat } from "@/shared/utils/report-export";
@@ -109,14 +109,7 @@ export function TransactionHistoryView({ report }: TransactionHistoryViewProps) 
                     className={isCancellation ? "bg-amber-500/5" : undefined}
                   >
                     <td className="whitespace-nowrap font-mono text-[var(--text-secondary)]">
-                      {new Date(row.createdAt).toLocaleString("en-IN", {
-                        day: "2-digit",
-                        month: "2-digit",
-                        year: "numeric",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                        second: "2-digit",
-                      })}
+                      {formatDateTime(row.createdAt)}
                     </td>
                     <td>
                       <span

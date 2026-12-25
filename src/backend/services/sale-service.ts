@@ -76,6 +76,7 @@ import { calculateSaleLineBilling, gstOverrideForEdit } from "@/shared/utils/sal
 import type { PostedPaymentVoucher } from "@/shared/types/payment-voucher";
 import { DRAFT_DELETION_PREFIX, TRADE_DELETION_PREFIX, isDeletedTrade } from "@/shared/utils/draft-deletion";
 import { clearRecordedTradeSettlement, reconcileTradePriceCorrection } from "./trade-settlement-correction";
+import { syncLinkedPaymentDates } from "./voucher-date-sync";
 import type { SaleItemPriceInput } from "@/backend/validations/sale";
 // ---------------------------------------------------------------------------
 // Input Types
@@ -1748,6 +1749,7 @@ export async function updateSale(
     }
 
     await sale.save({ transaction: t });
+    if (!isDraft) await syncLinkedPaymentDates(t, { saleId: sale.id }, sale.date);
 
     if (!isDraft && sale.deliveryDone &&
         (stockReposted || (!hadStock && (input.deliveryDone || wantsMetalEdit)))) {
@@ -1899,6 +1901,8 @@ export async function attachSalePaymentSummaries<
   Array<
     T & {
       amountPaid: string;
+      cashAmount: string;
+      bankAmount: string;
       paymentStatus: InvoicePaymentStatus;
       creditUsed: string;
       excessCredit: string;
@@ -1912,14 +1916,19 @@ export async function attachSalePaymentSummaries<
   const [payments, waivedMap] = await Promise.all([
     Payment.findAll({
       where: { linkedSaleId: { [Op.in]: ids }, status: "POSTED" },
-      attributes: ["linkedSaleId", "amount"],
+      attributes: ["linkedSaleId", "amount", "paymentMode"],
     }),
     sumDocWaivedExcessMap("saleId", ids, "PAYABLE"),
   ]);
   const paidMap = new Map<string, Decimal>();
+  const cashMap = new Map<string, Decimal>();
+  const bankMap = new Map<string, Decimal>();
   for (const p of payments) {
     const id = p.linkedSaleId!;
-    paidMap.set(id, (paidMap.get(id) || new Decimal(0)).plus(p.amount || 0));
+    const amount = new Decimal(p.amount || 0);
+    paidMap.set(id, (paidMap.get(id) || new Decimal(0)).plus(amount));
+    if (p.paymentMode === "CASH") cashMap.set(id, (cashMap.get(id) || new Decimal(0)).plus(amount));
+    else bankMap.set(id, (bankMap.get(id) || new Decimal(0)).plus(amount));
   }
   return rows.map((row) => {
     const rawPaid = paidMap.get(row.id) || new Decimal(0);
@@ -1935,6 +1944,8 @@ export async function attachSalePaymentSummaries<
     return {
       ...row,
       amountPaid,
+      cashAmount: (cashMap.get(row.id) || new Decimal(0)).toFixed(2),
+      bankAmount: (bankMap.get(row.id) || new Decimal(0)).toFixed(2),
       paymentStatus: paymentStatusFromAmounts(row.totalAmount, amountPaid),
       creditUsed: creditUsedDec.toFixed(2),
       excessCredit: excessCreditDec.toFixed(2),
@@ -1953,7 +1964,7 @@ export async function listPendingInvoiceSales(filters?: {
 }) {
   const where: any = {
     pendingInvoice: true,
-    status: { [Op.ne]: "CANCELLED" },
+    status: "POSTED",
   };
 
   if (filters?.dateFrom || filters?.dateTo) {

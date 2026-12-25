@@ -36,6 +36,23 @@ const STAFF = {
   role: "STAFF" as const,
 };
 
+/** Local MySQL only. These accounts are not created on the client Postgres database. */
+const LOCAL_ADMIN = {
+  id: "usr_admin_local",
+  name: "Local Admin",
+  email: "admin@bullion.local",
+  password: "LocalBullion@Admin1",
+  role: "ADMIN" as const,
+};
+
+const LOCAL_STAFF = {
+  id: "usr_staff_local",
+  name: "Local Staff",
+  email: "staff@bullion.local",
+  password: "LocalBullion@Staff1",
+  role: "STAFF" as const,
+};
+
 async function main() {
   const postgres = isPostgresUrl();
   if (postgres) {
@@ -84,8 +101,11 @@ async function main() {
   const { ensureStandardPurities } = await import("../src/backend/services/ensure-standard-purities");
   await ensureStandardPurities();
 
-  console.log("🌱 Seeding Vibhava Gold users & auth accounts...");
-  for (const u of [ADMIN, STAFF]) {
+  const accounts = postgres ? [ADMIN, STAFF] : [LOCAL_ADMIN, LOCAL_STAFF];
+  console.log(postgres
+    ? "🌱 Seeding client users & auth accounts..."
+    : "🌱 Seeding local-only users & auth accounts...");
+  for (const u of accounts) {
     const passwordHash = await hashPassword(u.password);
     await User.upsert({
       id: u.id,
@@ -163,11 +183,12 @@ async function main() {
 
   console.log("\n🚀 Seed completed successfully!");
   console.log("────────────────────────────────────────");
-  console.log(` Shop   : ${SHOP.name}`);
-  console.log(` Admin  : ${ADMIN.email}`);
-  console.log(` Pass   : ${ADMIN.password}`);
-  console.log(` Staff  : ${STAFF.email}`);
-  console.log(` Pass   : ${STAFF.password}`);
+  const printed = postgres ? [ADMIN, STAFF] : [LOCAL_ADMIN, LOCAL_STAFF];
+  console.log(` Shop   : ${postgres ? SHOP.name : "Local MySQL"}`);
+  console.log(` Admin  : ${printed[0].email}`);
+  console.log(` Pass   : ${printed[0].password}`);
+  console.log(` Staff  : ${printed[1].email}`);
+  console.log(` Pass   : ${printed[1].password}`);
   console.log("────────────────────────────────────────");
   console.log(" Change these passwords after first client login.");
   process.exit(0);

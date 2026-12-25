@@ -260,9 +260,18 @@ export function RateBlocksClient({
     router.refresh();
   };
 
+  const [nowMs, setNowMs] = useState<number | null>(null);
+
+  useEffect(() => {
+    const tick = () => setNowMs(Date.now());
+    tick();
+    const id = window.setInterval(tick, 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
   const formatRemainingTime = (validUntilStr: string, status: string) => {
-    if (status !== "ACTIVE") return null;
-    const diff = new Date(validUntilStr).getTime() - Date.now();
+    if (status !== "ACTIVE" || nowMs == null) return null;
+    const diff = new Date(validUntilStr).getTime() - nowMs;
     if (diff <= 0) return "Expired just now";
     const hours = Math.floor(diff / (1000 * 60 * 60));
     const mins = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
@@ -451,6 +460,7 @@ export function RateBlocksClient({
                               day: "numeric",
                               hour: "2-digit",
                               minute: "2-digit",
+                              timeZone: "Asia/Kolkata",
                             })}
                           </span>
                           {remaining && (

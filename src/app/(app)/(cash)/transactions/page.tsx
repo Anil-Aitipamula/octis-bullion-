@@ -4,6 +4,7 @@ import { listStockMovements } from "@/backend/services/stock-service";
 import { getAllMetals } from "@/backend/services/master-service";
 import { requireUser } from "@/backend/auth/session";
 import { resolveDateRange, shopDayEnd, shopDayStart } from "@/shared/utils/dates";
+import { stockBusinessDate } from "@/backend/services/stock-voucher-date";
 import { TransactionsClient } from "./transactions-client";
 
 export const metadata = {
@@ -32,7 +33,7 @@ export default async function TransactionsPage({
     movementType: m.movementType,
     weightGrams: m.weightGrams.toString(),
     reference: m.reference,
-    createdAt: m.createdAt ? new Date(m.createdAt).toISOString() : new Date().toISOString(),
+    createdAt: stockBusinessDate(m).toISOString(),
     metal: m.metal ? { id: m.metal.id, name: m.metal.name, code: m.metal.code } : { id: m.metalId, name: "", code: "" },
     purity: m.purity ? { id: m.purity.id, label: m.purity.label, fineness: m.purity.fineness.toString() } : { id: m.purityId, label: "", fineness: "0" },
     createdBy: m.createdBy ? { id: m.createdBy.id, name: m.createdBy.name, role: m.createdBy.role } : { id: m.createdById, name: "System", role: "STAFF" },
@@ -47,6 +48,18 @@ export default async function TransactionsPage({
       invoiceNumber: m.sale.invoiceNumber,
       buyerName: m.sale.buyerName,
       status: m.sale.status,
+    } : null,
+    exchange: m.exchange ? {
+      id: m.exchange.id,
+      voucherNumber: m.exchange.voucherNumber,
+      partyName: m.exchange.partyName,
+      status: m.exchange.status || "POSTED",
+    } : null,
+    refine: m.refine ? {
+      id: m.refine.id,
+      voucherNumber: m.refine.voucherNumber,
+      partyName: m.refine.partyName,
+      status: m.refine.status || "POSTED",
     } : null,
     adjustment: m.adjustment ? {
       id: m.adjustment.id,

@@ -36,6 +36,8 @@ export interface StockMovementAttributes {
   createdBy?: import("./User").UserAttributes;
   purchase?: import("./Purchase").PurchaseAttributes | null;
   sale?: import("./Sale").SaleAttributes | null;
+  exchange?: import("./ExchangeEntry").ExchangeEntryAttributes | null;
+  refine?: import("./RefineEntry").RefineEntryAttributes | null;
   adjustment?: import("./StockAdjustment").StockAdjustmentAttributes | null;
   openingStock?: import("./OpeningStock").OpeningStockAttributes | null;
 }

@@ -30,7 +30,7 @@ export default async function MakingChangesPage(props: PageProps) {
   ]);
 
   const history = sales
-    .filter((sale) => sale.status !== "CANCELLED" && sale.counterpartyId)
+    .filter((sale) => sale.status === "POSTED" && sale.counterpartyId)
     .flatMap((sale) => {
       const items = sale.items && sale.items.length > 0 ? sale.items : [null];
       return items.map((item, index) => ({

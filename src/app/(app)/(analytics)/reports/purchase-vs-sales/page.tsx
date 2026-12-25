@@ -14,6 +14,7 @@ interface PageProps {
     dateTo?: string;
     metalId?: string;
     purityId?: string;
+    search?: string;
   }>;
 }
 
@@ -29,6 +30,7 @@ export default async function PurchaseVsSalesPage(props: PageProps) {
       dateTo: searchParams.dateTo,
       metalId: searchParams.metalId,
       purityId: searchParams.purityId,
+      search: searchParams.search,
     }),
   ]);
 
@@ -43,7 +45,8 @@ export default async function PurchaseVsSalesPage(props: PageProps) {
         purities={purities}
         showStatus={false}
         showMetalPurity={true}
-        showSearch={false}
+        showSearch={true}
+        searchPlaceholder="Search metal or purity..."
       />
 
       <PurchaseVsSalesView report={serializeForClient(report)} />

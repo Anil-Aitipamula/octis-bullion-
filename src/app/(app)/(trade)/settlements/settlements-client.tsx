@@ -441,6 +441,7 @@ export function SettlementsClient({
                         day: "2-digit",
                         month: "short",
                         year: "numeric",
+                        timeZone: "Asia/Kolkata",
                       })}
                     </td>
                     <td className="py-3 px-4">

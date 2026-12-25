@@ -18,8 +18,11 @@ import {
   StockAdjustment,
   OpeningStock,
   User,
+  ExchangeEntry,
+  RefineEntry,
   sequelize,
 } from "@/backend/db";
+import { stockBusinessDate } from "./stock-voucher-date";
 import type { MovementType } from "@/backend/db/types";
 import { ensureSaleItemSchema } from "@/backend/db/ensure-sale-item";
 import { ensureExchangeSchema } from "@/backend/db/ensure-exchange";
@@ -201,6 +204,11 @@ interface StockDateWindow {
   end?: Date;
 }
 
+/** MySQL stores shop-day bounds as UTC datetimes. Pass the same clock in raw SQL. */
+function sqlDateTime(value: Date) {
+  return value.toISOString().slice(0, 19).replace("T", " ");
+}
+
 /**
  * Get all stock positions across all active (Metal × Purity) pairs.
  * Built from one movement scan so Vercel does not open one query per purity.
@@ -271,8 +279,14 @@ export async function getStockBalancesInOneRead(window?: StockDateWindow): Promi
   const [movementRows, metalRows, purityRows] = await Promise.all([
     StockMovement.findAll({
       attributes: ["metalId", "purityId", "movementType", "weightGrams", "createdAt"],
-      where: window?.end ? { createdAt: { [Op.lte]: window.end } } : undefined,
-      raw: true,
+      include: [
+        { model: Purchase, as: "purchase", attributes: ["date"], required: false },
+        { model: Sale, as: "sale", attributes: ["date"], required: false },
+        { model: ExchangeEntry, as: "exchange", attributes: ["date"], required: false },
+        { model: RefineEntry, as: "refine", attributes: ["date"], required: false },
+        { model: StockAdjustment, as: "adjustment", attributes: ["date"], required: false },
+        { model: OpeningStock, as: "openingStock", attributes: ["effectiveDate"], required: false },
+      ],
     }),
     Metal.findAll({ attributes: ["id", "code", "name"], raw: true }),
     Purity.findAll({ attributes: ["id", "label", "fineness", "metalId"], raw: true }),
@@ -314,7 +328,9 @@ export async function getStockBalancesInOneRead(window?: StockDateWindow): Promi
       buckets.set(key, bucket);
     }
     const weight = new Decimal(movement.weightGrams || 0);
-    if (window?.start && new Date(movement.createdAt) < window.start) {
+    const businessDate = stockBusinessDate(movement);
+    if (window?.end && businessDate > window.end) continue;
+    if (window?.start && businessDate < window.start) {
       bucket.opening = bucket.opening.plus(weight);
       continue;
     }
@@ -408,8 +424,8 @@ export async function getDetailedStockPositions(window?: StockDateWindow): Promi
     window?.end ? "AND s.date <= :end" : "",
   ].join(" ");
   const replacements = {
-    ...(window?.start ? { start: window.start } : {}),
-    ...(window?.end ? { end: window.end } : {}),
+    ...(window?.start ? { start: sqlDateTime(window.start) } : {}),
+    ...(window?.end ? { end: sqlDateTime(window.end) } : {}),
   };
   const [basePositions, purchaseAgg, saleAgg, openings] = await Promise.all([
     getAllStockPositions(window),
@@ -554,15 +570,11 @@ export async function listStockMovements(filters?: {
   skip?: number;
 }) {
   await ensureExchangeSchema();
+  await ensureRefineSchema();
   const where: any = {};
   if (filters?.metalId) where.metalId = filters.metalId;
   if (filters?.purityId) where.purityId = filters.purityId;
   if (filters?.movementType) where.movementType = filters.movementType;
-  if (filters?.startDate || filters?.endDate) {
-    where.createdAt = {};
-    if (filters.startDate) where.createdAt[Op.gte] = filters.startDate;
-    if (filters.endDate) where.createdAt[Op.lte] = filters.endDate;
-  }
 
   const movements = await StockMovement.findAll({
     where,
@@ -570,17 +582,29 @@ export async function listStockMovements(filters?: {
       { model: Metal, as: "metal" },
       { model: Purity, as: "purity" },
       { model: User, as: "createdBy", attributes: ["id", "name", "role"] },
-      { model: Purchase, as: "purchase", attributes: ["id", "invoiceNumber", "supplierName", "status"] },
-      { model: Sale, as: "sale", attributes: ["id", "invoiceNumber", "buyerName", "status"] },
-      { model: StockAdjustment, as: "adjustment", attributes: ["id", "reason", "direction", "status"] },
+      { model: Purchase, as: "purchase", attributes: ["id", "invoiceNumber", "supplierName", "status", "date"] },
+      { model: Sale, as: "sale", attributes: ["id", "invoiceNumber", "buyerName", "status", "date"] },
+      { model: ExchangeEntry, as: "exchange", attributes: ["id", "voucherNumber", "partyName", "status", "date"] },
+      { model: RefineEntry, as: "refine", attributes: ["id", "voucherNumber", "partyName", "status", "date"] },
+      { model: StockAdjustment, as: "adjustment", attributes: ["id", "reason", "direction", "status", "date"] },
       { model: OpeningStock, as: "openingStock", attributes: ["id", "effectiveDate"] },
     ],
     order: [["createdAt", "DESC"]],
-    limit: filters?.limit === null ? undefined : filters?.limit ?? 100,
-    offset: filters?.skip ?? 0,
   });
 
-  return movements.map((m) => m.get({ plain: true }));
+  const dated = movements
+    .map((movement) => movement.get({ plain: true }))
+    .filter((movement) => {
+      const date = stockBusinessDate(movement);
+      if (filters?.startDate && date < filters.startDate) return false;
+      if (filters?.endDate && date > filters.endDate) return false;
+      return true;
+    })
+    .sort((left, right) => stockBusinessDate(right).getTime() - stockBusinessDate(left).getTime());
+
+  const skip = filters?.skip ?? 0;
+  const limit = filters?.limit === null ? dated.length : filters?.limit ?? 100;
+  return dated.slice(skip, skip + limit);
 }
 
 /**

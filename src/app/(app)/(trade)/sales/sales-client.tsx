@@ -87,7 +87,7 @@ import { BillBreakupPanel, GstFields } from "@/frontend/components/trade/bill-br
 import { InvoicePrintDialog } from "@/frontend/components/invoices/invoice-print-dialog";
 import { mapSaleToTaxInvoice, type TaxInvoiceBillData } from "@/shared/print/tax-invoice";
 import { DateFilterBar, useUrlDateRange } from "@/frontend/components/ui/date-filter-bar";
-import { inDateRange, shopDayKey } from "@/shared/utils/dates";
+import { inDateRange, shopCalendarDay, shopDayKey } from "@/shared/utils/dates";
 import { MetalPurityField } from "@/frontend/components/ui/metal-purity-field";
 import { defaultPurityId, type PurityRow } from "@/shared/purity/match";
 import { useSuggestedVoucher } from "@/frontend/hooks/use-suggested-voucher";
@@ -154,6 +154,8 @@ interface SaleRow {
   ratePerGram: string;
   totalAmount: string;
   amountPaid?: string;
+  cashAmount?: string;
+  bankAmount?: string;
   creditUsed?: string;
   excessCredit?: string;
   excessWaived?: string;
@@ -429,6 +431,7 @@ export function SalesClient({
       );
 
     if (isDeletedTrade(s)) return false;
+    if (statusFilter === "ALL" && s.status === "CANCELLED") return false;
     const matchesStatus = statusFilter === "ALL" || s.status === statusFilter;
     const matchesMetal = metalFilter === "ALL"
       || s.metalId === metalFilter
@@ -493,7 +496,7 @@ export function SalesClient({
 
   const summary = summarizePurchases(filtered);
   const totalWeight = filtered.reduce((sum, row) => {
-    if (row.status === "CANCELLED") return sum;
+    if (row.status !== "POSTED") return sum;
     return sum.plus(row.weightGrams || 0);
   }, new Decimal(0));
 
@@ -977,7 +980,6 @@ export function SalesClient({
                           disabled={isPending}
                           onChange={(e) => {
                             const next = e.target.value as InvoiceDeliveryStatus;
-                            const wasDelivered = !!s.deliveryDone;
                             startTransition(async () => {
                               const res = await updateSaleAction({
                                 id: s.id,
@@ -994,9 +996,6 @@ export function SalesClient({
                               setSales((current) =>
                                 current.map((row) => (row.id === s.id ? updated : row)),
                               );
-                              if (next === "DELIVERED" && !wasDelivered) {
-                                printSalesInvoice(updated);
-                              }
                             });
                           }}
                           className="input-gold !w-auto min-w-0 py-1 pl-1.5 pr-1 text-[10px] font-semibold"
@@ -1182,8 +1181,7 @@ export function SalesClient({
           }
           onClose={() => setShowNewModal(false)}
           onError={(msg) => setErrorMsg(msg)}
-          onPostedInvoice={(bill) => {
-            setPrintInvoice(bill);
+          onPostedInvoice={() => {
             router.refresh();
           }}
         />
@@ -1193,7 +1191,6 @@ export function SalesClient({
         <InvoicePrintDialog
           open
           bill={printInvoice}
-          autoPrint
           onClose={() => setPrintInvoice(null)}
         />
       )}
@@ -1217,7 +1214,6 @@ export function SalesClient({
               current.map((row) => (row.id === updated.id ? { ...row, ...updated } : row)),
             );
             setSelectedSale(null);
-            printSalesInvoice(updated);
             router.refresh();
           }}
           onFixRate={() => {
@@ -1361,7 +1357,7 @@ function NewSaleModal({
   onError: (msg: string) => void;
   onPostedInvoice?: (bill: TaxInvoiceBillData) => void;
 }) {
-  const [date, setDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [date, setDate] = useState(() => shopCalendarDay(new Date()));
   const {
     value: invoiceNumber,
     setValue: setInvoiceNumber,

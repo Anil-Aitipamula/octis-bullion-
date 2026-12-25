@@ -63,7 +63,11 @@ export default async function PendingInvoicesPage(props: PageProps) {
       supplierContact: sale.buyerContact,
       metalName: sale.metal?.name || "",
       purityLabel: sale.purity?.label || "",
-      weightGrams: String(sale.weightGrams),
+      weightGrams: String(
+        sale.items && sale.items.length > 0
+          ? sale.items.reduce((sum, item) => sum + Number(item.weightGrams || 0), 0)
+          : sale.weightGrams,
+      ),
       ratePerGram: String(sale.ratePerGram),
       totalAmount: String(sale.totalAmount),
       paymentMode: sale.paymentMode,

@@ -33,6 +33,8 @@ import {
   User,
   StockAdjustment,
   OpeningStock,
+  ExchangeEntry,
+  RefineEntry,
 } from "@/backend/db";
 import type { MovementType } from "@/backend/db/types";
 import { getAllStockPositions, getDetailedStockPositions } from "./stock-service";
@@ -42,8 +44,10 @@ import { ensurePurchaseSchema } from "@/backend/db/ensure-purchase";
 import { ensureExchangeSchema } from "@/backend/db/ensure-exchange";
 import { ensurePartyCreditSchema } from "@/backend/db/ensure-party-credit";
 import { metalLinesFromSale } from "./sale-service";
+import { isDeletedTrade } from "@/shared/utils/draft-deletion";
 import { shopDayEnd, shopDayStart } from "@/shared/utils/dates";
 import { calculatePurchaseBilling } from "@/shared/utils/sale-billing";
+import { stockBusinessDate } from "./stock-voucher-date";
 
 // ---------------------------------------------------------------------------
 // Types & Interfaces
@@ -86,6 +90,29 @@ export function parseDateRange(
   }
 
   return Object.keys(range).length > 0 ? range : undefined;
+}
+
+function allocatedSaleAmount(
+  sale: { totalAmount: number | string },
+  matchingLines: Array<{ totalAmount: number | string }>,
+  allLines?: Array<{ totalAmount: number | string }>,
+) {
+  const header = new Decimal(sale.totalAmount.toString());
+  const source = allLines && allLines.length > 0 ? allLines : matchingLines;
+  const lineSum = source.reduce((sum, line) => sum.plus(line.totalAmount || 0), new Decimal(0));
+  if (lineSum.lte(0)) return header;
+  const matchingSum = matchingLines.reduce((sum, line) => sum.plus(line.totalAmount || 0), new Decimal(0));
+  return header.times(matchingSum).div(lineSum);
+}
+
+function saleLines(sale: Sale) {
+  return metalLinesFromSale({
+    metalId: sale.metalId,
+    purityId: sale.purityId,
+    weightGrams: sale.weightGrams,
+    totalAmount: sale.totalAmount,
+    items: (sale as Sale & { items?: Array<{ metalId: string; purityId: string; weightGrams: string | number; totalAmount: string | number }> }).items,
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -149,6 +176,8 @@ export async function getPurchaseRegisterReport(
 
   if (filters.status && filters.status !== "ALL") {
     where.status = filters.status;
+  } else {
+    where.status = { [Op.ne]: "CANCELLED" };
   }
 
   if (filters.search && filters.search.trim()) {
@@ -160,7 +189,7 @@ export async function getPurchaseRegisterReport(
     ];
   }
 
-  const purchases = await Purchase.findAll({
+  const purchases = (await Purchase.findAll({
     where,
     include: [
       { model: Metal, as: "metal" },
@@ -170,7 +199,7 @@ export async function getPurchaseRegisterReport(
       ["date", "DESC"],
       ["createdAt", "DESC"],
     ],
-  });
+  })).filter((purchase) => !isDeletedTrade(purchase));
 
   let totalWeight = new Decimal(0);
   let totalAmount = new Decimal(0);
@@ -181,7 +210,7 @@ export async function getPurchaseRegisterReport(
   const rows: PurchaseRegisterRow[] = purchases.map((p) => {
     const weight = new Decimal(p.weightGrams.toString());
     const rate = new Decimal(p.ratePerGram.toString());
-    const amount = purchaseReportValue(p);
+    const amount = new Decimal(p.totalAmount.toString());
 
     if (p.status === "POSTED") {
       totalWeight = totalWeight.plus(weight);
@@ -292,12 +321,12 @@ export async function getSalesRegisterReport(
     if (dateRange.lte) where.date[Op.lte] = dateRange.lte;
   }
 
-  if (filters.metalId) where.metalId = filters.metalId;
-  if (filters.purityId) where.purityId = filters.purityId;
   if (filters.counterpartyId) where.counterpartyId = filters.counterpartyId;
 
   if (filters.status && filters.status !== "ALL") {
     where.status = filters.status;
+  } else {
+    where.status = { [Op.ne]: "CANCELLED" };
   }
 
   if (filters.search && filters.search.trim()) {
@@ -309,16 +338,25 @@ export async function getSalesRegisterReport(
     ];
   }
 
-  const sales = await Sale.findAll({
+  const sales = (await Sale.findAll({
     where,
     include: [
       { model: Metal, as: "metal" },
       { model: Purity, as: "purity" },
+      { model: SaleItem, as: "items", attributes: ["metalId", "purityId", "weightGrams", "totalAmount"] },
     ],
     order: [
       ["date", "DESC"],
       ["createdAt", "DESC"],
     ],
+  })).filter((sale) => {
+    if (isDeletedTrade(sale)) return false;
+    if (!filters.metalId && !filters.purityId) return true;
+    return saleLines(sale).some((line) => {
+      if (filters.metalId && line.metalId !== filters.metalId) return false;
+      if (filters.purityId && line.purityId !== filters.purityId) return false;
+      return true;
+    });
   });
 
   let totalWeight = new Decimal(0);
@@ -328,7 +366,8 @@ export async function getSalesRegisterReport(
   let draftCount = 0;
 
   const rows: SalesRegisterRow[] = sales.map((s) => {
-    const weight = new Decimal(s.weightGrams.toString());
+    const lines = saleLines(s);
+    const weight = lines.reduce((sum, line) => sum.plus(line.weightGrams || 0), new Decimal(0));
     const rate = new Decimal(s.ratePerGram.toString());
     const amount = new Decimal(s.totalAmount.toString());
 
@@ -671,7 +710,7 @@ export async function getSupplierWisePurchaseReport(
     overallWastage = overallWastage.plus(bill.wastage);
     overallDiscount = overallDiscount.plus(bill.discountAmount);
     overallGst = overallGst.plus(bill.gstAmount);
-    overallAmount = overallAmount.plus(bill.totalAmount);
+    overallAmount = overallAmount.plus(new Decimal(p.totalAmount.toString()));
     overallPurchasesCount++;
 
     const existing = supplierMap.get(key);
@@ -687,7 +726,7 @@ export async function getSupplierWisePurchaseReport(
         wastage: bill.wastage,
         discountAmount: bill.discountAmount,
         gstAmount: bill.gstAmount,
-        totalAmount: bill.totalAmount,
+        totalAmount: new Decimal(p.totalAmount.toString()),
       });
     } else {
       existing.purchaseCount += 1;
@@ -697,7 +736,7 @@ export async function getSupplierWisePurchaseReport(
       existing.wastage = existing.wastage.plus(bill.wastage);
       existing.discountAmount = existing.discountAmount.plus(bill.discountAmount);
       existing.gstAmount = existing.gstAmount.plus(bill.gstAmount);
-      existing.totalAmount = existing.totalAmount.plus(bill.totalAmount);
+      existing.totalAmount = existing.totalAmount.plus(new Decimal(p.totalAmount.toString()));
       if (!existing.supplierContact && p.supplierContact) {
         existing.supplierContact = p.supplierContact;
       }
@@ -787,8 +826,6 @@ export async function getBuyerWiseSalesReport(
     if (dateRange.lte) where.date[Op.lte] = dateRange.lte;
   }
 
-  if (filters.metalId) where.metalId = filters.metalId;
-  if (filters.purityId) where.purityId = filters.purityId;
   if (filters.counterpartyId) where.counterpartyId = filters.counterpartyId;
 
   if (filters.search && filters.search.trim()) {
@@ -806,9 +843,12 @@ export async function getBuyerWiseSalesReport(
       "buyerName",
       "buyerContact",
       "counterpartyId",
+      "metalId",
+      "purityId",
       "weightGrams",
       "totalAmount",
     ],
+    include: [{ model: SaleItem, as: "items", attributes: ["metalId", "purityId", "weightGrams", "totalAmount"] }],
   });
 
   const buyerMap = new Map<
@@ -828,9 +868,16 @@ export async function getBuyerWiseSalesReport(
   let overallSalesCount = 0;
 
   for (const s of sales) {
+    const allLines = saleLines(s);
+    const lines = allLines.filter((line) => {
+      if (filters.metalId && line.metalId !== filters.metalId) return false;
+      if (filters.purityId && line.purityId !== filters.purityId) return false;
+      return true;
+    });
+    if (lines.length === 0) continue;
     const key = s.buyerName.trim().toLowerCase();
-    const weight = new Decimal(s.weightGrams.toString());
-    const amount = new Decimal(s.totalAmount.toString());
+    const weight = lines.reduce((sum, line) => sum.plus(line.weightGrams || 0), new Decimal(0));
+    const amount = allocatedSaleAmount(s, lines, allLines);
 
     overallWeight = overallWeight.plus(weight);
     overallAmount = overallAmount.plus(amount);
@@ -928,7 +975,7 @@ export interface PurchaseVsSalesResult {
 }
 
 export async function getPurchaseVsSalesReport(
-  filters: { dateFrom?: string | null; dateTo?: string | null; metalId?: string | null; purityId?: string | null } = {}
+  filters: { dateFrom?: string | null; dateTo?: string | null; metalId?: string | null; purityId?: string | null; search?: string | null } = {}
 ): Promise<PurchaseVsSalesResult> {
   const dateRange = parseDateRange(filters.dateFrom, filters.dateTo);
 
@@ -1024,11 +1071,12 @@ export async function getPurchaseVsSalesReport(
   }
 
   for (const s of sales) {
-    for (const line of metalLinesFromSale(s)) {
+    const allLines = saleLines(s);
+    for (const line of allLines) {
       if (filters.metalId && line.metalId !== filters.metalId) continue;
       if (filters.purityId && line.purityId !== filters.purityId) continue;
       const w = new Decimal(line.weightGrams.toString());
-      const a = new Decimal(line.totalAmount.toString());
+      const a = allocatedSaleAmount(s, [line], allLines);
       totalSalesWeight = totalSalesWeight.plus(w);
       totalSalesAmount = totalSalesAmount.plus(a);
 
@@ -1082,7 +1130,12 @@ export async function getPurchaseVsSalesReport(
         differenceAmount: b.purchaseAmount.minus(b.salesAmount),
       };
     })
-    .filter((b) => b.purchaseWeightGrams.greaterThan(0) || b.salesWeightGrams.greaterThan(0));
+    .filter((b) => b.purchaseWeightGrams.greaterThan(0) || b.salesWeightGrams.greaterThan(0))
+    .filter((b) => {
+      const q = filters.search?.trim().toLowerCase();
+      if (!q) return true;
+      return `${b.metalName} ${b.metalCode} ${b.purityLabel}`.toLowerCase().includes(q);
+    });
 
   const purchaseAverageRate = totalPurchaseWeight.greaterThan(0)
     ? totalPurchaseAmount.dividedBy(totalPurchaseWeight).toDecimalPlaces(2)
@@ -1145,7 +1198,7 @@ export interface BullionProfitResult {
 }
 
 export async function getBullionProfitReport(
-  filters: { dateFrom?: string | null; dateTo?: string | null; metalId?: string | null; purityId?: string | null } = {}
+  filters: { dateFrom?: string | null; dateTo?: string | null; metalId?: string | null; purityId?: string | null; search?: string | null } = {}
 ): Promise<BullionProfitResult> {
   const dateRange = parseDateRange(filters.dateFrom, filters.dateTo);
 
@@ -1200,7 +1253,8 @@ export async function getBullionProfitReport(
   >();
 
   for (const s of periodSales) {
-    for (const line of metalLinesFromSale(s)) {
+    const allLines = saleLines(s);
+    for (const line of allLines) {
       if (filters.metalId && line.metalId !== filters.metalId) continue;
       if (filters.purityId && line.purityId !== filters.purityId) continue;
       const key = `${line.metalId}_${line.purityId}`;
@@ -1211,7 +1265,7 @@ export async function getBullionProfitReport(
         salesAmount: new Decimal(0),
       };
       existing.soldWeight = existing.soldWeight.plus(new Decimal(line.weightGrams.toString()));
-      existing.salesAmount = existing.salesAmount.plus(new Decimal(line.totalAmount.toString()));
+      existing.salesAmount = existing.salesAmount.plus(allocatedSaleAmount(s, [line], allLines));
       bucketSalesMap.set(key, existing);
     }
   }
@@ -1245,12 +1299,18 @@ export async function getBullionProfitReport(
     totalCostBasis = totalCostBasis.plus(bucketCostBasis);
     totalSoldWeight = totalSoldWeight.plus(salesData.soldWeight);
 
+    const metalName = metal?.name ?? "Unknown Metal";
+    const metalCode = metal?.code ?? "UNKNOWN";
+    const purityLabel = purity?.label ?? "Unknown Purity";
+    const q = filters.search?.trim().toLowerCase();
+    if (q && !`${metalName} ${metalCode} ${purityLabel}`.toLowerCase().includes(q)) continue;
+
     bucketRows.push({
       metalId: salesData.metalId,
-      metalCode: metal?.code ?? "UNKNOWN",
-      metalName: metal?.name ?? "Unknown Metal",
+      metalCode,
+      metalName,
       purityId: salesData.purityId,
-      purityLabel: purity?.label ?? "Unknown Purity",
+      purityLabel,
       soldWeightGrams: salesData.soldWeight,
       salesValue: salesData.salesAmount,
       unitCostBasis,
@@ -1299,7 +1359,7 @@ export interface TransactionHistoryRow {
   operatorId: string;
   operatorName: string;
   operatorRole: string;
-  relatedTransactionType: "PURCHASE" | "SALE" | "ADJUSTMENT" | "OPENING" | "SYSTEM";
+  relatedTransactionType: "PURCHASE" | "SALE" | "EXCHANGE" | "REFINE" | "ADJUSTMENT" | "OPENING" | "SYSTEM";
   relatedInvoiceOrReason: string | null;
   status: string;
 }
@@ -1329,15 +1389,11 @@ export async function getTransactionHistoryReport(
   } = {}
 ): Promise<TransactionHistoryResult> {
   await ensureExchangeSchema();
+  const { ensureRefineSchema } = await import("@/backend/db/ensure-refine");
+  await ensureRefineSchema();
   const dateRange = parseDateRange(filters.dateFrom, filters.dateTo);
 
   const where: any = {};
-
-  if (dateRange) {
-    where.createdAt = {};
-    if (dateRange.gte) where.createdAt[Op.gte] = dateRange.gte;
-    if (dateRange.lte) where.createdAt[Op.lte] = dateRange.lte;
-  }
 
   if (filters.metalId) where.metalId = filters.metalId;
   if (filters.purityId) where.purityId = filters.purityId;
@@ -1350,21 +1406,32 @@ export async function getTransactionHistoryReport(
     ];
   }
 
-  const movements = await StockMovement.findAll({
+  const loaded = await StockMovement.findAll({
     where,
     include: [
       { model: Metal, as: "metal" },
       { model: Purity, as: "purity" },
       { model: User, as: "createdBy", attributes: ["id", "name", "role"] },
-      { model: Purchase, as: "purchase", attributes: ["id", "invoiceNumber", "status", "supplierName"] },
-      { model: Sale, as: "sale", attributes: ["id", "invoiceNumber", "status", "buyerName"] },
-      { model: StockAdjustment, as: "adjustment", attributes: ["id", "reason", "status", "direction"] },
+      { model: Purchase, as: "purchase", attributes: ["id", "invoiceNumber", "status", "supplierName", "date"] },
+      { model: Sale, as: "sale", attributes: ["id", "invoiceNumber", "status", "buyerName", "date"] },
+      { model: ExchangeEntry, as: "exchange", attributes: ["id", "voucherNumber", "partyName", "status", "date"] },
+      { model: RefineEntry, as: "refine", attributes: ["id", "voucherNumber", "partyName", "status", "date"] },
+      { model: StockAdjustment, as: "adjustment", attributes: ["id", "reason", "status", "direction", "date"] },
       { model: OpeningStock, as: "openingStock", attributes: ["id", "effectiveDate"] },
     ],
     order: [["createdAt", "DESC"]],
-    limit: filters.limit ?? 250,
-    offset: filters.skip ?? 0,
   });
+
+  const movements = loaded
+    .filter((movement) => {
+      if (!dateRange) return true;
+      const date = stockBusinessDate(movement as any);
+      if (dateRange.gte && date < dateRange.gte) return false;
+      if (dateRange.lte && date > dateRange.lte) return false;
+      return true;
+    })
+    .sort((left, right) => stockBusinessDate(right as any).getTime() - stockBusinessDate(left as any).getTime())
+    .slice(filters.skip ?? 0, (filters.skip ?? 0) + (filters.limit ?? 250));
 
   let netWeight = new Decimal(0);
   let totalInflow = new Decimal(0);
@@ -1381,7 +1448,7 @@ export async function getTransactionHistoryReport(
       totalOutflow = totalOutflow.plus(absWeight);
     }
 
-    let relatedType: "PURCHASE" | "SALE" | "ADJUSTMENT" | "OPENING" | "SYSTEM" = "SYSTEM";
+    let relatedType: "PURCHASE" | "SALE" | "EXCHANGE" | "REFINE" | "ADJUSTMENT" | "OPENING" | "SYSTEM" = "SYSTEM";
     let relatedInvoiceOrReason: string | null = null;
     let status = "COMPLETED";
 
@@ -1393,6 +1460,14 @@ export async function getTransactionHistoryReport(
       relatedType = "SALE";
       relatedInvoiceOrReason = `Invoice: ${m.sale.invoiceNumber} (${m.sale.buyerName})`;
       status = m.sale.status;
+    } else if (m.exchange) {
+      relatedType = "EXCHANGE";
+      relatedInvoiceOrReason = `Voucher: ${m.exchange.voucherNumber} (${m.exchange.partyName})`;
+      status = m.exchange.status;
+    } else if (m.refine) {
+      relatedType = "REFINE";
+      relatedInvoiceOrReason = `Voucher: ${m.refine.voucherNumber} (${m.refine.partyName})`;
+      status = m.refine.status;
     } else if (m.adjustment) {
       relatedType = "ADJUSTMENT";
       relatedInvoiceOrReason = `Reason: ${m.adjustment.reason}`;
@@ -1408,7 +1483,7 @@ export async function getTransactionHistoryReport(
 
     return {
       id: m.id,
-      createdAt: m.createdAt,
+      createdAt: stockBusinessDate(m),
       movementType: m.movementType,
       metalId: m.metalId,
       metalCode: m.metal?.code ?? "",

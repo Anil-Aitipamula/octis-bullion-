@@ -17,10 +17,10 @@ export function formatCurrency(amount: number | string | null | undefined): stri
   }).format(n);
 }
 
-/** Format grams with 4 decimal precision */
+/** Format grams with up to 3 decimal places. */
 export function formatGrams(weight: number | string | null | undefined): string {
   const n = Number(weight ?? 0);
-  return `${n.toFixed(4)} g`;
+  return `${n.toFixed(3)} g`;
 }
 
 /** Label used in party selectors: serial, name, and alias when present. */
@@ -35,9 +35,51 @@ export function formatPartyLabel(party: {
   return serial ? `${serial} · ${name}` : name;
 }
 
-/** Format a date to DD/MM/YYYY */
-export function formatDate(date: Date | string | null | undefined): string {
-  if (!date) return "-";
+const SHOP_TIME_ZONE = "Asia/Kolkata";
+
+function asDate(date: Date | string | null | undefined): Date | null {
+  if (!date) return null;
   const d = typeof date === "string" ? new Date(date) : date;
-  return d.toLocaleDateString("en-IN", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "Asia/Kolkata" });
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/** Format a date to DD/MM/YYYY in the shop calendar. */
+export function formatDate(date: Date | string | null | undefined): string {
+  const d = asDate(date);
+  if (!d) return "-";
+  return d.toLocaleDateString("en-IN", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    timeZone: SHOP_TIME_ZONE,
+  });
+}
+
+/** Format a clock time in the shop timezone so server and browser match. */
+export function formatTime(date: Date | string | null | undefined): string {
+  const d = asDate(date);
+  if (!d) return "-";
+  return d.toLocaleTimeString("en-IN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: true,
+    timeZone: SHOP_TIME_ZONE,
+  });
+}
+
+/** Format a date and time in the shop timezone so server and browser match. */
+export function formatDateTime(date: Date | string | null | undefined): string {
+  const d = asDate(date);
+  if (!d) return "-";
+  return d.toLocaleString("en-IN", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: true,
+    timeZone: SHOP_TIME_ZONE,
+  });
 }

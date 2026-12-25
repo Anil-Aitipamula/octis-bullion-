@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import { ReportPanel } from "@/frontend/components/reports/report-panel";
+import { ReportSearchBox } from "@/frontend/components/reports/report-search-box";
 import { exportReport, type ReportExportFormat } from "@/shared/utils/report-export";
 import { formatCurrency, formatDate } from "@/shared/utils/helpers";
 import type { MoneyLedgerRow } from "@/backend/services/ledger-report-service";
@@ -35,13 +36,29 @@ export function CashLedgerView({
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [pending, start] = useTransition();
+  const [search, setSearch] = useState("");
+  const visibleRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return report.rows;
+    return report.rows.filter((row) =>
+      row.isOpeningBalance ||
+      [row.date, row.status, row.fundClassification, row.description, row.paymentNumber].join(" ").toLowerCase().includes(q),
+    );
+  }, [report.rows, search]);
+  const visibleTotals = useMemo(() => {
+    const activity = visibleRows.filter((row) => !row.isOpeningBalance);
+    const inn = activity.reduce((sum, row) => sum + Number(row.cashIn || 0), 0);
+    const out = activity.reduce((sum, row) => sum + Number(row.cashOut || 0), 0);
+    const close = visibleRows.length > 0 ? visibleRows[visibleRows.length - 1].balance : report.openingBalance;
+    return search.trim() ? { inn, out, close } : { inn: Number(report.totals.in), out: Number(report.totals.out), close: report.closingBalance };
+  }, [report.closingBalance, report.openingBalance, report.totals.in, report.totals.out, search, visibleRows]);
 
   const handleExport = (format: ReportExportFormat) => {
     const dateStr = new Date().toISOString().split("T")[0];
     exportReport(format, {
       filename: `bullion-cash-ledger-${dateStr}`,
       title: "Cash Flow Ledger",
-      rows: report.rows,
+      rows: visibleRows,
       columns: [
         { header: "Date", accessor: (r) => r.date },
         { header: "Status", accessor: (r) => r.status },
@@ -119,7 +136,8 @@ export function CashLedgerView({
         showDates
         onGenerate={() => router.refresh()}
         onExport={handleExport}
-        exportDisabled={report.rows.length === 0}
+        exportDisabled={visibleRows.length === 0}
+        extra={<ReportSearchBox value={search} onChange={setSearch} placeholder="Search cash ledger" />}
       >
         <table className="table-gold w-full text-left text-xs">
           <thead>
@@ -134,14 +152,14 @@ export function CashLedgerView({
             </tr>
           </thead>
           <tbody>
-            {report.rows.length === 0 ? (
+            {visibleRows.length === 0 ? (
               <tr>
                 <td colSpan={7} className="py-10 text-center text-sm font-medium" style={{ color: "#c9a96e" }}>
                   Adjust date range and filters, then click Generate Report.
                 </td>
               </tr>
             ) : (
-              report.rows.map((row) => (
+              visibleRows.map((row) => (
                 <tr
                   key={row.id}
                   className={row.isCancelled ? "opacity-60 line-through" : undefined}
@@ -186,16 +204,16 @@ export function CashLedgerView({
               ))
             )}
           </tbody>
-          {report.rows.length > 0 ? (
+          {visibleRows.length > 0 ? (
             <tfoot>
               <tr className="table-gold-sticky-foot">
                 <td colSpan={4} className="uppercase text-[var(--brown-light)]">
                   Period total
                 </td>
-                <td className="text-right font-mono">{formatCurrency(report.totals.in)}</td>
-                <td className="text-right font-mono">{formatCurrency(report.totals.out)}</td>
+                <td className="text-right font-mono">{formatCurrency(visibleTotals.inn)}</td>
+                <td className="text-right font-mono">{formatCurrency(visibleTotals.out)}</td>
                 <td className="text-right font-mono text-[var(--gs-primary)]">
-                  {formatCurrency(report.closingBalance)}
+                  {formatCurrency(visibleTotals.close)}
                 </td>
               </tr>
             </tfoot>

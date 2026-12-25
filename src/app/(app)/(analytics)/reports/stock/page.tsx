@@ -41,7 +41,7 @@ export default async function CurrentStockReportPage(props: PageProps) {
     <ReportsChrome
       title="Current Stock Report"
       subtitle={from || to
-        ? "Stock movements use posting dates. Purchase and sale values use invoice dates."
+        ? "Stock movements, purchase values, and sale values use voucher dates."
         : "Physical stock balance from the stock movement ledger."}
     >
 

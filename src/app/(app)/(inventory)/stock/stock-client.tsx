@@ -23,7 +23,7 @@ import {
   getBucketMovementsAction,
 } from "@/backend/actions/stock-actions";
 import { formatCurrency, formatGrams, formatDate } from "@/shared/utils/helpers";
-import { shopDayKey } from "@/shared/utils/dates";
+import { shopCalendarDay, shopDayKey } from "@/shared/utils/dates";
 import { MetalPurityField } from "@/frontend/components/ui/metal-purity-field";
 import { RecordAction } from "@/frontend/components/ui/record-dialogs";
 import { defaultPurityId, type PurityRow } from "@/shared/purity/match";
@@ -487,7 +487,7 @@ function OpeningStockModal({
   const [effectiveDate, setEffectiveDate] = useState(
     existing?.openingEffectiveDate
       ? shopDayKey(existing.openingEffectiveDate)
-      : new Date().toISOString().split("T")[0],
+      : shopCalendarDay(new Date()),
   );
   const [notes, setNotes] = useState(existing?.openingNotes || "");
   const [loading, setLoading] = useState(false);

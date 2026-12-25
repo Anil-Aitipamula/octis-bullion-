@@ -62,6 +62,6 @@ export async function getMakingHistory(dateFrom?: string, dateTo?: string) {
       where: postedWithinDates(dateFrom, dateTo),
       attributes: ["invoiceNumber", "date", "buyerName"],
     }],
-    order: [["createdAt", "DESC"]],
+    order: [[{ model: Sale, as: "sale" }, "date", "DESC"]],
   });
 }

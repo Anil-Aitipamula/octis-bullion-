@@ -53,7 +53,7 @@ export function TxnDatePicker({
   const selected = parseYmd(value);
   const max = maxDate ? parseYmd(maxDate) : null;
   const [open, setOpen] = useState(false);
-  const [month, setMonth] = useState(() => selected || new Date());
+  const [month, setMonth] = useState(() => selected || parseYmd(businessToday())!);
 
   function selectDay(day: Date) {
     onChange(toYmd(day));
@@ -81,7 +81,7 @@ export function TxnDatePicker({
         open={disabled ? false : open}
         onOpenChange={(next) => {
           if (disabled) return;
-          if (next) setMonth(parseYmd(value) || new Date());
+          if (next) setMonth(parseYmd(value) || parseYmd(businessToday())!);
           setOpen(next);
         }}
       >

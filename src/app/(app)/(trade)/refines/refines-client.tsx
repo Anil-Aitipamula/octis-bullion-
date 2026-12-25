@@ -271,6 +271,7 @@ export function RefinesClient({
   const visible = useMemo(() => {
     const query = search.trim().toLowerCase();
     return entries.filter((entry) => {
+      if (entry.status === "CANCELLED") return false;
       if (!inDateRange(entry.date, dateFrom, dateTo)) return false;
       if (!query) return true;
       return [entry.voucherNumber, entry.partyName, entry.contactNumber, entry.itemName, entry.metalName]

@@ -2776,7 +2776,6 @@ export function ExchangesClient({
         <InvoicePrintDialog
           open
           bill={printInvoice}
-          autoPrint
           onClose={() => setPrintInvoice(null)}
         />
       )}

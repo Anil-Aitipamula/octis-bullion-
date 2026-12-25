@@ -62,12 +62,21 @@ You do **not** need a second terminal or a separate API port. `npm run dev` star
 
 ### 6. Default Credentials (after seed)
 
+Local MySQL uses separate logins. These are not created on the client database.
+
+```
+Admin:  admin@bullion.local  /  LocalBullion@Admin1
+Staff:  staff@bullion.local  /  LocalBullion@Staff1
+```
+
+Client Postgres seed:
+
 ```
 Admin:  admin@vibhavagold.com  /  VibhavaGold@Admin1
 Staff:  staff@vibhavagold.com  /  VibhavaGold@Staff1
 ```
 
-> **Change these immediately after client handoff.**
+> **Change the client passwords immediately after handoff.**
 
 ## Scripts
 

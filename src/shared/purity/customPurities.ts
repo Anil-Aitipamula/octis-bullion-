@@ -224,10 +224,16 @@ export function subscribeCustomPurities(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
+const SERVER_CUSTOM_PURITIES: Lists = emptyLists();
+
+function getServerCustomPurities(metal = "gold") {
+  return SERVER_CUSTOM_PURITIES[listKey(metal)];
+}
+
 export function useCustomPurities(metal = "gold") {
   return useSyncExternalStore(
     subscribeCustomPurities,
     () => getCustomPurities(metal),
-    () => getCustomPurities(metal),
+    () => getServerCustomPurities(metal),
   );
 }

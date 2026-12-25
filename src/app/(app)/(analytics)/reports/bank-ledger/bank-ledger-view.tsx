@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Suspense, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ReportPanel } from "@/frontend/components/reports/report-panel";
+import { ReportSearchBox } from "@/frontend/components/reports/report-search-box";
 import { BankLedgerChips, LedgerBankCell } from "@/frontend/components/reports/bank-ledger-chips";
 import { exportReport, type ReportExportFormat } from "@/shared/utils/report-export";
 import { formatCurrency, formatDate } from "@/shared/utils/helpers";
@@ -61,13 +62,29 @@ export function BankLedgerView({
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [pending, start] = useTransition();
+  const [search, setSearch] = useState("");
+  const visibleRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return report.rows;
+    return report.rows.filter((row) =>
+      row.isOpeningBalance ||
+      [row.date, row.status, row.bankName, row.fundClassification, row.description, row.paymentNumber].join(" ").toLowerCase().includes(q),
+    );
+  }, [report.rows, search]);
+  const visibleTotals = useMemo(() => {
+    const activity = visibleRows.filter((row) => !row.isOpeningBalance);
+    const inn = activity.reduce((sum, row) => sum + Number(row.bankIn || 0), 0);
+    const out = activity.reduce((sum, row) => sum + Number(row.bankOut || 0), 0);
+    const close = visibleRows.length > 0 ? visibleRows[visibleRows.length - 1].balance : report.openingBalance;
+    return search.trim() ? { inn, out, close } : { inn: Number(report.totals.in), out: Number(report.totals.out), close: report.closingBalance };
+  }, [report.closingBalance, report.openingBalance, report.totals.in, report.totals.out, search, visibleRows]);
 
   const handleExport = (format: ReportExportFormat) => {
     const dateStr = new Date().toISOString().split("T")[0];
     exportReport(format, {
       filename: `bullion-bank-ledger-${dateStr}`,
       title: bankLabel ? `Bank Ledger - ${bankLabel}` : "Bank Transaction Ledger",
-      rows: report.rows,
+      rows: visibleRows,
       columns: [
         { header: "Date", accessor: (r) => r.date },
         { header: "Status", accessor: (r) => r.status },
@@ -165,16 +182,19 @@ export function BankLedgerView({
         showDates
         onGenerate={() => router.refresh()}
         onExport={handleExport}
-        exportDisabled={report.rows.length === 0}
+        exportDisabled={visibleRows.length === 0}
         extra={
-          <Suspense fallback={null}>
-            <BankLedgerChips
-              value={report.bankAccountId || ""}
-              banks={report.banks}
-              hasUnassigned={report.hasUnassigned}
-              unassignedBalance={report.unassignedBalance}
-            />
-          </Suspense>
+          <>
+            <ReportSearchBox value={search} onChange={setSearch} placeholder="Search bank ledger" />
+            <Suspense fallback={null}>
+              <BankLedgerChips
+                value={report.bankAccountId || ""}
+                banks={report.banks}
+                hasUnassigned={report.hasUnassigned}
+                unassignedBalance={report.unassignedBalance}
+              />
+            </Suspense>
+          </>
         }
       >
         <table className="table-gold w-full text-left text-xs">
@@ -191,7 +211,7 @@ export function BankLedgerView({
             </tr>
           </thead>
           <tbody>
-            {report.rows.length === 0 ? (
+            {visibleRows.length === 0 ? (
               <tr>
                 <td
                   colSpan={showBank ? 8 : 7}
@@ -202,7 +222,7 @@ export function BankLedgerView({
                 </td>
               </tr>
             ) : (
-              report.rows.map((row) => (
+              visibleRows.map((row) => (
                 <tr key={row.id} className={row.isCancelled ? "opacity-60 line-through" : undefined}>
                   <td className="whitespace-nowrap font-mono">{formatDate(row.date)}</td>
                   <td>
@@ -253,16 +273,16 @@ export function BankLedgerView({
               ))
             )}
           </tbody>
-          {report.rows.length > 0 ? (
+          {visibleRows.length > 0 ? (
             <tfoot>
               <tr className="table-gold-sticky-foot">
                 <td colSpan={showBank ? 5 : 4} className="uppercase text-[var(--brown-light)]">
                   Period total
                 </td>
-                <td className="text-right font-mono">{formatCurrency(report.totals.in)}</td>
-                <td className="text-right font-mono">{formatCurrency(report.totals.out)}</td>
+                <td className="text-right font-mono">{formatCurrency(visibleTotals.inn)}</td>
+                <td className="text-right font-mono">{formatCurrency(visibleTotals.out)}</td>
                 <td className="text-right font-mono text-[var(--gs-primary)]">
-                  {formatCurrency(report.closingBalance)}
+                  {formatCurrency(visibleTotals.close)}
                 </td>
               </tr>
             </tfoot>

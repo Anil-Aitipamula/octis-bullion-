@@ -63,6 +63,7 @@ import type { PostedPaymentVoucher } from "@/shared/types/payment-voucher";
 import type { Transaction } from "sequelize";
 import { DRAFT_DELETION_PREFIX, TRADE_DELETION_PREFIX, isDeletedTrade } from "@/shared/utils/draft-deletion";
 import { clearRecordedTradeSettlement, reconcileTradePriceCorrection } from "./trade-settlement-correction";
+import { syncLinkedPaymentDates } from "./voucher-date-sync";
 import {
   calculatePurchaseBilling,
   gstOverrideForEdit,
@@ -964,7 +965,7 @@ export async function listPendingInvoicePurchases(filters?: {
   await ensurePartyCreditSchema();
   const where: any = {
     pendingInvoice: true,
-    status: { [Op.ne]: "CANCELLED" },
+    status: "POSTED",
   };
 
   if (filters?.dateFrom || filters?.dateTo) {
@@ -1263,6 +1264,7 @@ export async function updatePurchase(
     }
 
     await purchase.save({ transaction: t });
+    if (!isDraft) await syncLinkedPaymentDates(t, { purchaseId: purchase.id }, purchase.date);
 
     if (!isDraft && purchase.deliveryDone &&
         (stockReposted || (!hadStock && (input.deliveryDone || wantsMetalEdit)))) {
@@ -1459,6 +1461,8 @@ export async function attachPurchasePaymentSummaries<
   Array<
     T & {
       amountPaid: string;
+      cashAmount: string;
+      bankAmount: string;
       paymentStatus: InvoicePaymentStatus;
       creditUsed: string;
       excessCredit: string;
@@ -1472,14 +1476,19 @@ export async function attachPurchasePaymentSummaries<
   const [payments, waivedMap] = await Promise.all([
     Payment.findAll({
       where: { linkedPurchaseId: { [Op.in]: ids }, status: "POSTED" },
-      attributes: ["linkedPurchaseId", "amount"],
+      attributes: ["linkedPurchaseId", "amount", "paymentMode"],
     }),
     sumDocWaivedExcessMap("purchaseId", ids, "RECEIVABLE"),
   ]);
   const paidMap = new Map<string, Decimal>();
+  const cashMap = new Map<string, Decimal>();
+  const bankMap = new Map<string, Decimal>();
   for (const p of payments) {
     const id = p.linkedPurchaseId!;
-    paidMap.set(id, (paidMap.get(id) || new Decimal(0)).plus(p.amount || 0));
+    const amount = new Decimal(p.amount || 0);
+    paidMap.set(id, (paidMap.get(id) || new Decimal(0)).plus(amount));
+    if (p.paymentMode === "CASH") cashMap.set(id, (cashMap.get(id) || new Decimal(0)).plus(amount));
+    else bankMap.set(id, (bankMap.get(id) || new Decimal(0)).plus(amount));
   }
   return rows.map((row) => {
     const rawPaid = paidMap.get(row.id) || new Decimal(0);
@@ -1496,6 +1505,8 @@ export async function attachPurchasePaymentSummaries<
     return {
       ...row,
       amountPaid,
+      cashAmount: (cashMap.get(row.id) || new Decimal(0)).toFixed(2),
+      bankAmount: (bankMap.get(row.id) || new Decimal(0)).toFixed(2),
       paymentStatus,
       creditUsed: creditUsedDec.toFixed(2),
       excessCredit: excessCreditDec.toFixed(2),

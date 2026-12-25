@@ -84,6 +84,8 @@ export default async function PurchasesPage() {
     gstAmount: p.gstAmount != null ? String(p.gstAmount) : null,
     totalAmount: p.totalAmount.toString(),
     amountPaid: p.amountPaid,
+    cashAmount: (p as { cashAmount?: string }).cashAmount || "0.00",
+    bankAmount: (p as { bankAmount?: string }).bankAmount || "0.00",
     creditUsed: p.creditUsed,
     excessCredit: p.excessCredit,
     excessWaived: p.excessWaived,

@@ -15,7 +15,9 @@ import {
   CheckCircle,
   Eye,
 } from "lucide-react";
-import { formatGrams, formatDate } from "@/shared/utils/helpers";
+import { formatGrams, formatDate, formatTime, formatDateTime } from "@/shared/utils/helpers";
+import { ReportExportIcons } from "@/frontend/components/reports/report-export-icons";
+import { exportReport, type ReportExportFormat } from "@/shared/utils/report-export";
 import type { MovementType } from "@/backend/db/types";
 import { DateFilterBar, useUrlDateRange } from "@/frontend/components/ui/date-filter-bar";
 import { inDateRange } from "@/shared/utils/dates";
@@ -31,6 +33,8 @@ interface MovementRow {
   createdBy: { id: string; name: string; role: string };
   purchase?: { id: string; invoiceNumber: string; supplierName: string; status: string } | null;
   sale?: { id: string; invoiceNumber: string; buyerName: string; status: string } | null;
+  exchange?: { id: string; voucherNumber: string; partyName: string; status: string } | null;
+  refine?: { id: string; voucherNumber: string; partyName: string; status: string } | null;
   adjustment?: { id: string; reason: string; direction: string; status: string } | null;
   openingStock?: { id: string; effectiveDate: string } | null;
 }
@@ -59,13 +63,34 @@ export function TransactionsClient({
       m.purity.label.toLowerCase().includes(search.toLowerCase()) ||
       m.createdBy.name.toLowerCase().includes(search.toLowerCase()) ||
       (m.purchase && m.purchase.invoiceNumber.toLowerCase().includes(search.toLowerCase())) ||
-      (m.sale && m.sale.invoiceNumber.toLowerCase().includes(search.toLowerCase()));
+      (m.sale && m.sale.invoiceNumber.toLowerCase().includes(search.toLowerCase())) ||
+      (m.exchange && m.exchange.voucherNumber.toLowerCase().includes(search.toLowerCase())) ||
+      (m.refine && m.refine.voucherNumber.toLowerCase().includes(search.toLowerCase()));
 
     const matchesType = typeFilter === "ALL" || m.movementType === typeFilter;
     const matchesMetal = metalFilter === "ALL" || m.metal.id === metalFilter;
 
     return matchesSearch && matchesType && matchesMetal;
   });
+
+  const handleExport = (format: ReportExportFormat) => {
+    exportReport(format, {
+      filename: `bullion-stock-ledger-${new Date().toISOString().slice(0, 10)}`,
+      title: "Stock Ledger",
+      rows: filtered,
+      columns: [
+        { header: "Date", accessor: (row) => formatDate(row.createdAt) },
+        { header: "Time", accessor: (row) => formatTime(row.createdAt) },
+        { header: "Movement", accessor: (row) => row.movementType },
+        { header: "Metal", accessor: (row) => row.metal.name },
+        { header: "Purity", accessor: (row) => row.purity.label },
+        { header: "Weight (g)", accessor: (row) => row.weightGrams },
+        { header: "Reference", accessor: (row) => row.reference || "" },
+        { header: "Invoice", accessor: (row) => row.sale?.invoiceNumber || row.purchase?.invoiceNumber || row.exchange?.voucherNumber || row.refine?.voucherNumber || "" },
+        { header: "User", accessor: (row) => row.createdBy.name },
+      ],
+    });
+  };
 
   const getMovementBadge = (type: MovementType) => {
     switch (type) {
@@ -194,8 +219,11 @@ export function TransactionsClient({
           </select>
         </div>
 
-        <div className="text-xs text-[var(--text-muted)] font-medium">
-          Showing <strong>{filtered.length}</strong> ledger movements
+        <div className="flex items-center gap-2">
+          <div className="text-xs text-[var(--text-muted)] font-medium">
+            Showing <strong>{filtered.length}</strong> ledger movements
+          </div>
+          <ReportExportIcons disabled={filtered.length === 0} onExport={handleExport} />
         </div>
       </div>
 
@@ -226,17 +254,15 @@ export function TransactionsClient({
                   const badge = getMovementBadge(m.movementType);
                   const w = parseFloat(m.weightGrams);
                   const isPositive = w > 0;
-                  const dateObj = new Date(m.createdAt);
-
                   return (
                     <tr
                       key={m.id}
                       className="hover:bg-[var(--bg-table-hover)] transition-colors"
                     >
                       <td className="py-3 px-4 text-[var(--text-secondary)]">
-                        <div>{formatDate(dateObj)}</div>
+                        <div>{formatDate(m.createdAt)}</div>
                         <div className="text-[10px] text-[var(--text-muted)] font-mono">
-                          {dateObj.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+                          {formatTime(m.createdAt)}
                         </div>
                       </td>
                       <td className="py-3 px-4">
@@ -271,6 +297,16 @@ export function TransactionsClient({
                         {m.sale && (
                           <span className="font-mono text-[#C59A58] font-bold mr-1">
                             {m.sale.invoiceNumber}
+                          </span>
+                        )}
+                        {m.exchange && (
+                          <span className="font-mono text-[#C59A58] font-bold mr-1">
+                            {m.exchange.voucherNumber}
+                          </span>
+                        )}
+                        {m.refine && (
+                          <span className="font-mono text-[#C59A58] font-bold mr-1">
+                            {m.refine.voucherNumber}
                           </span>
                         )}
                         <span>{m.reference || "Direct Ledger Movement"}</span>
@@ -344,7 +380,7 @@ export function TransactionsClient({
               <div className="flex justify-between py-1 border-b border-[var(--border-primary)]">
                 <span className="text-[var(--text-muted)]">Timestamp:</span>
                 <span className="text-[var(--text-primary)] font-mono">
-                  {new Date(selectedMovement.createdAt).toLocaleString()}
+                  {formatDateTime(selectedMovement.createdAt)}
                 </span>
               </div>
             </div>

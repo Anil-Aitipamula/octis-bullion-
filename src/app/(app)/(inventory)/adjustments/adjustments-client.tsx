@@ -22,7 +22,7 @@ import {
 import { formatGrams, formatDate } from "@/shared/utils/helpers";
 import type { AdjustmentDirection, TransactionStatus } from "@/backend/db/types";
 import { DateFilterBar, useUrlDateRange } from "@/frontend/components/ui/date-filter-bar";
-import { inDateRange } from "@/shared/utils/dates";
+import { inDateRange, shopCalendarDay } from "@/shared/utils/dates";
 import { MetalPurityField } from "@/frontend/components/ui/metal-purity-field";
 import { defaultPurityId, type PurityRow } from "@/shared/purity/match";
 
@@ -357,7 +357,7 @@ function NewAdjustmentModal({
   onClose: () => void;
   onError: (msg: string) => void;
 }) {
-  const [date, setDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [date, setDate] = useState(() => shopCalendarDay(new Date()));
 
   const [metalId, setMetalId] = useState(metals[0]?.id || "");
   const selectedMetal = metals.find((m) => m.id === metalId) || metals[0];

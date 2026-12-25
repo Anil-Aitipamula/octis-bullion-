@@ -45,7 +45,7 @@ export function DateRangeCalendarPicker({
   const toDate = parseYmd(to);
   const hasFilter = Boolean(from || to);
   const [open, setOpen] = useState(false);
-  const [month, setMonth] = useState(() => fromDate || toDate || new Date());
+  const [month, setMonth] = useState(() => fromDate || toDate || parseYmd(businessToday())!);
   const [rangeAnchor, setRangeAnchor] = useState<Date | null>(null);
 
   function changeOpen(next: boolean) {
@@ -90,7 +90,7 @@ export function DateRangeCalendarPicker({
   }
 
   const rangeLabel = rangeAnchor
-    ? `${rangeAnchor.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })} · pick end date or Done`
+    ? `${rangeAnchor.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" })} · pick end date or Done`
     : hasFilter ? formatDateRangeLabel(from, to) : "Pick a date";
 
   return (

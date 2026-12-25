@@ -3,16 +3,25 @@ import { Op } from "sequelize";
 import {
   BankAccount,
   BankLedger,
+  ExchangeEntry,
   Metal,
   Payment,
   Purchase,
   Purity,
+  RefineEntry,
   Sale,
   StockMovement,
+  StockAdjustment,
+  OpeningStock,
 } from "@/backend/db";
 import { BANK_LEDGER_UNASSIGNED } from "@/shared/domain/ledger-constants";
 import { ensurePaymentSchema } from "@/backend/db/ensure-payment";
 import { getCashLedgerOpening } from "./ledger-opening-service";
+import {
+  effectivePaymentDate,
+  loadExchangeDates,
+  paymentVoucherIncludes,
+} from "./payment-voucher-date";
 import { shopCalendarDay, shopDayEnd, shopDayStart } from "@/shared/utils/dates";
 
 export { BANK_LEDGER_UNASSIGNED };
@@ -78,7 +87,7 @@ function money(value: Decimal) {
 }
 
 function grams(value: Decimal) {
-  return value.toFixed(4);
+  return value.toFixed(3);
 }
 
 function paymentHref(_paymentNumber?: string | null) {
@@ -126,33 +135,11 @@ function signedCash(payment: { type: string; amount: string | number; status: st
 /** Cash Flow Ledger — posted cash payments with running balance (Gold Shop style). */
 export async function getCashLedgerReport(filters: LedgerDateFilter = {}) {
   await ensurePaymentSchema();
-  const where: Record<string, unknown> = { paymentMode: "CASH" };
-  if (filters.dateFrom || filters.dateTo) {
-    where.date = {
-      ...(filters.dateFrom ? { [Op.gte]: dayStart(filters.dateFrom) } : {}),
-      ...(filters.dateTo ? { [Op.lte]: dayEnd(filters.dateTo) } : {}),
-    };
-  }
-
-  const openingWhere: Record<string, unknown> = {
-    paymentMode: "CASH",
-    status: "POSTED",
-  };
-  if (filters.dateFrom) {
-    openingWhere.date = { [Op.lt]: dayStart(filters.dateFrom) };
-  }
-
-  const [cashOpening, openingRows, rows] = await Promise.all([
+  const [cashOpening, allRows] = await Promise.all([
     getCashLedgerOpening(),
-    filters.dateFrom
-      ? Payment.findAll({
-          where: openingWhere,
-          attributes: ["amount", "type", "status"],
-          raw: true,
-        })
-      : Promise.resolve([] as Array<{ amount: string; type: string; status: string }>),
     Payment.findAll({
-      where,
+      where: { paymentMode: "CASH", status: "POSTED" },
+      include: paymentVoucherIncludes,
       order: [
         ["date", "ASC"],
         ["createdAt", "ASC"],
@@ -160,9 +147,23 @@ export async function getCashLedgerReport(filters: LedgerDateFilter = {}) {
       ],
     }),
   ]);
+  const exchangeDates = await loadExchangeDates(allRows.map((row) => row.referenceNumber));
+  const dated = allRows
+    .map((payment) => ({ payment, date: effectivePaymentDate(payment, exchangeDates) }))
+    .sort((a, b) => a.date.getTime() - b.date.getTime() || a.payment.id.localeCompare(b.payment.id));
+  const from = filters.dateFrom ? dayStart(filters.dateFrom) : null;
+  const to = filters.dateTo ? dayEnd(filters.dateTo) : null;
 
   let opening = new Decimal(cashOpening.amount || 0);
-  for (const row of openingRows) opening = opening.plus(signedCash(row));
+  const rows: typeof allRows = [];
+  for (const item of dated) {
+    if (from && item.date < from) {
+      opening = opening.plus(signedCash(item.payment));
+      continue;
+    }
+    if (to && item.date > to) continue;
+    rows.push(Object.assign(item.payment, { date: item.date }));
+  }
 
   const ledger: MoneyLedgerRow[] = [];
   let balance = opening;
@@ -271,22 +272,12 @@ export async function getBankLedgerReport(filters: BankLedgerFilter = {}) {
     throw new Error("Bank account not found");
   }
 
-  const entryDateWhere =
-    filters.dateFrom || filters.dateTo
-      ? {
-          entryDate: {
-            ...(filters.dateFrom ? { [Op.gte]: dayStart(filters.dateFrom) } : {}),
-            ...(filters.dateTo ? { [Op.lte]: dayEnd(filters.dateTo) } : {}),
-          },
-        }
-      : {};
-
-  const ledgerWhere: Record<string, unknown> = { ...entryDateWhere };
+  const ledgerWhere: Record<string, unknown> = {};
   if (bankFilter && bankFilter !== BANK_LEDGER_UNASSIGNED) {
     ledgerWhere.bankAccountId = bankFilter;
   }
 
-  const [ledgerEntries, unassignedPayments, openingLedger, openingUnassigned] =
+  const [ledgerEntries, unassignedPayments] =
     await Promise.all([
       bankFilter === BANK_LEDGER_UNASSIGNED
         ? Promise.resolve([])
@@ -307,7 +298,10 @@ export async function getBankLedgerReport(filters: BankLedgerFilter = {}) {
                   "status",
                   "date",
                   "voucherKind",
+                  "linkedSaleId",
+                  "linkedPurchaseId",
                 ],
+                include: paymentVoucherIncludes,
               },
               {
                 model: BankAccount,
@@ -326,15 +320,9 @@ export async function getBankLedgerReport(filters: BankLedgerFilter = {}) {
             where: {
               paymentMode: { [Op.in]: ["BANK_TRANSFER", "UPI", "RTGS_NEFT", "CHEQUE"] },
               bankAccountId: null,
-              ...(filters.dateFrom || filters.dateTo
-                ? {
-                    date: {
-                      ...(filters.dateFrom ? { [Op.gte]: dayStart(filters.dateFrom) } : {}),
-                      ...(filters.dateTo ? { [Op.lte]: dayEnd(filters.dateTo) } : {}),
-                    },
-                  }
-                : {}),
+              status: "POSTED",
             },
+            include: paymentVoucherIncludes,
             order: [
               ["date", "ASC"],
               ["createdAt", "ASC"],
@@ -342,40 +330,29 @@ export async function getBankLedgerReport(filters: BankLedgerFilter = {}) {
             ],
           })
         : Promise.resolve([]),
-      filters.dateFrom && bankFilter !== BANK_LEDGER_UNASSIGNED
-        ? BankLedger.findAll({
-            where: {
-              ...(bankFilter ? { bankAccountId: bankFilter } : {}),
-              entryDate: { [Op.lt]: dayStart(filters.dateFrom) },
-            },
-            attributes: ["bankAccountId", "direction", "amount"],
-            raw: true,
-          })
-        : Promise.resolve([] as Array<{ bankAccountId: string; direction: string; amount: string }>),
-      filters.dateFrom && (!bankFilter || bankFilter === BANK_LEDGER_UNASSIGNED)
-        ? Payment.findAll({
-            where: {
-              paymentMode: { [Op.in]: ["BANK_TRANSFER", "UPI", "RTGS_NEFT", "CHEQUE"] },
-              bankAccountId: null,
-              status: "POSTED",
-              date: { [Op.lt]: dayStart(filters.dateFrom) },
-            },
-            attributes: ["amount", "type", "status"],
-            raw: true,
-          })
-        : Promise.resolve([] as Array<{ amount: string; type: string; status: string }>),
     ]);
+
+  const bankPayments = [
+    ...ledgerEntries.map((entry) => (entry as BankLedger & { payment?: Payment }).payment).filter(Boolean),
+    ...unassignedPayments,
+  ] as Payment[];
+  const exchangeDates = await loadExchangeDates(bankPayments.map((payment) => payment.referenceNumber));
+  const from = filters.dateFrom ? dayStart(filters.dateFrom) : null;
+  const to = filters.dateTo ? dayEnd(filters.dateTo) : null;
+  const paymentDay = (payment?: Payment | null, fallback?: Date) =>
+    payment ? effectivePaymentDate(payment, exchangeDates) : fallback || new Date();
 
   // Opening = account openingBalance (for selected / all) + prior ledger + prior unassigned
   const openingByBank = new Map<string, Decimal>();
   for (const account of accounts) {
     openingByBank.set(account.id, new Decimal(account.openingBalance || 0));
   }
-  for (const entry of openingLedger as Array<{
-    bankAccountId: string;
-    direction: string;
-    amount: string;
-  }>) {
+  for (const entry of ledgerEntries) {
+    const payment = (entry as BankLedger & { payment?: Payment }).payment;
+    if (entry.entryType !== "POSTING") continue;
+    if (payment && payment.status !== "POSTED") continue;
+    const date = paymentDay(payment, entry.entryDate);
+    if (!from || date >= from) continue;
     const delta =
       entry.direction === "CREDIT"
         ? new Decimal(entry.amount || 0)
@@ -387,8 +364,11 @@ export async function getBankLedgerReport(filters: BankLedgerFilter = {}) {
   }
 
   let unassignedOpening = new Decimal(0);
-  for (const row of openingUnassigned as Array<{ amount: string; type: string; status: string }>) {
-    unassignedOpening = unassignedOpening.plus(signedCash(row));
+  for (const payment of unassignedPayments) {
+    if (payment.status !== "POSTED") continue;
+    const date = paymentDay(payment, payment.date);
+    if (!from || date >= from) continue;
+    unassignedOpening = unassignedOpening.plus(signedCash(payment));
   }
 
   let opening = new Decimal(0);
@@ -423,17 +403,20 @@ export async function getBankLedgerReport(filters: BankLedgerFilter = {}) {
   for (const entry of ledgerEntries) {
     const payment = (entry as BankLedger & { payment?: Payment }).payment;
     const bank = (entry as BankLedger & { bankAccount?: BankAccount }).bankAccount;
+    if (entry.entryType === "REVERSAL" || (payment && payment.status !== "POSTED")) continue;
+    const date = paymentDay(payment, entry.entryDate);
+    if (from && date < from) continue;
+    if (to && date > to) continue;
     const amount = new Decimal(entry.amount || 0);
     const isIn = entry.direction === "CREDIT";
-    // POSTING + REVERSAL both move the bank; cancelled payments keep their original posting.
     lines.push({
       id: entry.id,
-      date: entry.entryDate,
+      date,
       createdAt: entry.createdAt,
       description: payment
-        ? `${entry.entryType === "REVERSAL" ? "Reversal · " : ""}${paymentDescription(payment)}`
+        ? paymentDescription(payment)
         : `Bank ${entry.entryType.toLowerCase()}`,
-      status: entry.entryType === "REVERSAL" ? "REVERSAL" : payment?.status || "POSTED",
+      status: payment?.status || "POSTED",
       cancelled: false,
       bankIn: isIn ? amount : new Decimal(0),
       bankOut: !isIn ? amount : new Decimal(0),
@@ -447,18 +430,22 @@ export async function getBankLedgerReport(filters: BankLedgerFilter = {}) {
   }
 
   for (const payment of unassignedPayments) {
+    if (payment.status !== "POSTED") continue;
+    const date = paymentDay(payment, payment.date);
+    if (from && date < from) continue;
+    if (to && date > to) continue;
     const amount = new Decimal(payment.amount || 0);
-    const cancelled = payment.status === "CANCELLED";
+    const cancelled = false;
     const isIn = payment.type === "PAYMENT_RECEIVED";
     lines.push({
       id: `unassigned-${payment.id}`,
-      date: payment.date,
+      date,
       createdAt: payment.createdAt,
       description: paymentDescription(payment),
       status: payment.status,
       cancelled,
-      bankIn: !cancelled && isIn ? amount : new Decimal(0),
-      bankOut: !cancelled && !isIn ? amount : new Decimal(0),
+      bankIn: isIn ? amount : new Decimal(0),
+      bankOut: !isIn ? amount : new Decimal(0),
       bankAccountId: null,
       bankName: null,
       href: paymentHref(payment.paymentNumber),
@@ -614,7 +601,34 @@ type MetalLedgerFilter = LedgerDateFilter & {
   metalCode?: string;
 };
 
-/** Metal Weight Ledger — stock movements with running fine/gross grams. */
+type MetalMove = StockMovement & {
+  metal?: { name?: string } | null;
+  purity?: { label?: string } | null;
+  purchase?: { invoiceNumber?: string; supplierName?: string; date?: Date; status?: string; cancelReason?: string | null } | null;
+  sale?: { invoiceNumber?: string; buyerName?: string; date?: Date; status?: string; cancelReason?: string | null } | null;
+  exchange?: { voucherNumber?: string; partyName?: string; date?: Date; status?: string; cancelReason?: string | null } | null;
+  refine?: { voucherNumber?: string; partyName?: string; date?: Date; status?: string; cancelReason?: string | null } | null;
+  adjustment?: { date?: Date; status?: string; cancelReason?: string | null } | null;
+  openingStock?: { effectiveDate?: Date } | null;
+};
+
+function voucherHidden(row?: { status?: string; cancelReason?: string | null } | null) {
+  if (!row) return false;
+  return row.status === "CANCELLED" || row.status === "DRAFT";
+}
+
+function metalBusinessDate(row: MetalMove) {
+  return row.purchase?.date || row.sale?.date || row.exchange?.date || row.refine?.date || row.adjustment?.date || row.openingStock?.effectiveDate || row.createdAt;
+}
+
+function metalGroupKey(row: MetalMove) {
+  const parent = row.purchaseId || row.saleId || row.exchangeId || row.refineId;
+  if (!parent) return `move:${row.id}`;
+  if (row.refineId) return `${parent}|${row.metalId}|${row.purityId}|${row.movementType}`;
+  return `${parent}|${row.metalId}|${row.purityId}`;
+}
+
+/** Metal Weight Ledger — one live row per voucher, dated on the voucher day. */
 export async function getMetalLedgerReport(filters: MetalLedgerFilter = {}) {
   const metals = await Metal.findAll({
     where: { isActive: true },
@@ -633,55 +647,87 @@ export async function getMetalLedgerReport(filters: MetalLedgerFilter = {}) {
 
   const movementWhere: Record<string, unknown> = {};
   if (metalId) movementWhere.metalId = metalId;
-  if (filters.dateFrom || filters.dateTo) {
-    movementWhere.createdAt = {
-      ...(filters.dateFrom ? { [Op.gte]: dayStart(filters.dateFrom) } : {}),
-      ...(filters.dateTo ? { [Op.lte]: dayEnd(filters.dateTo) } : {}),
-    };
+
+  const moves = (await StockMovement.findAll({
+    where: movementWhere,
+    include: [
+      { model: Metal, as: "metal", attributes: ["id", "name", "code"] },
+      { model: Purity, as: "purity", attributes: ["id", "label"] },
+      {
+        model: Purchase,
+        as: "purchase",
+        attributes: ["id", "invoiceNumber", "supplierName", "date", "status", "cancelReason"],
+        required: false,
+      },
+      {
+        model: Sale,
+        as: "sale",
+        attributes: ["id", "invoiceNumber", "buyerName", "date", "status", "cancelReason"],
+        required: false,
+      },
+      {
+        model: ExchangeEntry,
+        as: "exchange",
+        attributes: ["id", "voucherNumber", "partyName", "date", "status", "cancelReason"],
+        required: false,
+      },
+      {
+        model: RefineEntry,
+        as: "refine",
+        attributes: ["id", "voucherNumber", "partyName", "date", "status", "cancelReason"],
+        required: false,
+      },
+      {
+        model: StockAdjustment,
+        as: "adjustment",
+        attributes: ["id", "date", "status", "cancelReason"],
+        required: false,
+      },
+      {
+        model: OpeningStock,
+        as: "openingStock",
+        attributes: ["id", "effectiveDate"],
+        required: false,
+      },
+    ],
+    order: [
+      ["createdAt", "ASC"],
+      ["id", "ASC"],
+    ],
+  })) as MetalMove[];
+
+  const grouped = new Map<string, { row: MetalMove; weight: Decimal; date: Date }>();
+  for (const row of moves) {
+    if (voucherHidden(row.purchase) || voucherHidden(row.sale) || voucherHidden(row.exchange) || voucherHidden(row.refine) || voucherHidden(row.adjustment)) {
+      continue;
+    }
+    const key = metalGroupKey(row);
+    const current = grouped.get(key);
+    const weight = new Decimal(row.weightGrams || 0);
+    if (!current) {
+      grouped.set(key, { row, weight, date: metalBusinessDate(row) });
+    } else {
+      current.weight = current.weight.plus(weight);
+      current.row = row;
+      current.date = metalBusinessDate(row);
+    }
   }
 
-  const openingWhere: Record<string, unknown> = {};
-  if (metalId) openingWhere.metalId = metalId;
-  if (filters.dateFrom) {
-    openingWhere.createdAt = { [Op.lt]: dayStart(filters.dateFrom) };
-  }
+  const live = [...grouped.values()]
+    .filter((item) => !item.weight.isZero())
+    .sort((a, b) => a.date.getTime() - b.date.getTime() || a.row.id.localeCompare(b.row.id));
 
-  const [openingMoves, moves] = await Promise.all([
-    filters.dateFrom
-      ? StockMovement.findAll({
-          where: openingWhere,
-          attributes: ["weightGrams"],
-          raw: true,
-        })
-      : Promise.resolve([] as Array<{ weightGrams: string }>),
-    StockMovement.findAll({
-      where: movementWhere,
-      include: [
-        { model: Metal, as: "metal", attributes: ["id", "name", "code"] },
-        { model: Purity, as: "purity", attributes: ["id", "label"] },
-        {
-          model: Purchase,
-          as: "purchase",
-          attributes: ["id", "invoiceNumber", "supplierName"],
-          required: false,
-        },
-        {
-          model: Sale,
-          as: "sale",
-          attributes: ["id", "invoiceNumber", "buyerName"],
-          required: false,
-        },
-      ],
-      order: [
-        ["createdAt", "ASC"],
-        ["id", "ASC"],
-      ],
-    }),
-  ]);
-
+  const from = filters.dateFrom ? dayStart(filters.dateFrom) : null;
+  const to = filters.dateTo ? dayEnd(filters.dateTo) : null;
   let opening = new Decimal(0);
-  for (const row of openingMoves as Array<{ weightGrams: string }>) {
-    opening = opening.plus(row.weightGrams || 0);
+  const period: typeof live = [];
+  for (const item of live) {
+    if (from && item.date < from) {
+      opening = opening.plus(item.weight);
+      continue;
+    }
+    if (to && item.date > to) continue;
+    period.push(item);
   }
 
   const ledger: MetalLedgerRow[] = [];
@@ -697,8 +743,8 @@ export async function getMetalLedgerReport(filters: MetalLedgerFilter = {}) {
       description: "Opening Balance",
       status: "OPENING",
       isOpeningBalance: true,
-      weightIn: "0.0000",
-      weightOut: "0.0000",
+      weightIn: "0.000",
+      weightOut: "0.000",
       balance: grams(balance),
       metalName: "",
       purityLabel: "",
@@ -707,25 +753,26 @@ export async function getMetalLedgerReport(filters: MetalLedgerFilter = {}) {
     });
   }
 
-  for (const movement of moves) {
-    const row = movement as StockMovement & {
-      metal?: { name?: string } | null;
-      purity?: { label?: string } | null;
-      purchase?: { invoiceNumber?: string; supplierName?: string } | null;
-      sale?: { invoiceNumber?: string; buyerName?: string } | null;
-    };
-    const weight = new Decimal(row.weightGrams || 0);
+  for (const item of period) {
+    const row = item.row;
+    const weight = item.weight;
     const weightIn = weight.gt(0) ? weight : new Decimal(0);
     const weightOut = weight.lt(0) ? weight.abs() : new Decimal(0);
     balance = balance.plus(weight);
     totalIn = totalIn.plus(weightIn);
     totalOut = totalOut.plus(weightOut);
+    const description = [
+      row.movementType.replace(/_CANCEL$/, "").replace(/_/g, " "),
+      row.purchase?.invoiceNumber || row.sale?.invoiceNumber || row.exchange?.voucherNumber || row.refine?.voucherNumber || row.reference || "",
+      row.purchase?.supplierName || row.sale?.buyerName || row.exchange?.partyName || row.refine?.partyName || "",
+      [row.metal?.name, row.purity?.label].filter(Boolean).join(" "),
+    ].filter(Boolean).join(" · ");
 
     ledger.push({
       id: row.id,
-      date: isoDate(row.createdAt),
+      date: isoDate(item.date),
       createdAt: row.createdAt.toISOString(),
-      description: metalDescription(row),
+      description,
       status: "POSTED",
       isOpeningBalance: false,
       weightIn: grams(weightIn),

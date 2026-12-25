@@ -5,6 +5,8 @@ export interface PurchaseSummaryInput {
   weightGrams: string;
   paymentMode: string;
   status: string;
+  cashAmount?: string | null;
+  bankAmount?: string | null;
 }
 
 export interface PurchaseListSummary {
@@ -48,18 +50,20 @@ export function summarizePurchases(rows: PurchaseSummaryInput[]): PurchaseListSu
   let activeCount = 0;
 
   for (const row of rows) {
-    if (row.status === "CANCELLED") continue;
+    if (row.status !== "POSTED") continue;
     const amount = new Decimal(row.totalAmount || 0);
     const grams = new Decimal(row.weightGrams || 0);
     purchaseTotal = purchaseTotal.plus(amount);
     weight = weight.plus(grams);
     activeCount += 1;
-    if (isCashPurchase(row.paymentMode)) {
-      cashTotal = cashTotal.plus(amount);
+    const cashPaid = new Decimal(row.cashAmount || 0);
+    const bankPaid = new Decimal(row.bankAmount || 0);
+    if (cashPaid.gt(0)) {
+      cashTotal = cashTotal.plus(cashPaid);
       cashCount += 1;
     }
-    if (isBankPurchase(row.paymentMode)) {
-      bankTotal = bankTotal.plus(amount);
+    if (bankPaid.gt(0)) {
+      bankTotal = bankTotal.plus(bankPaid);
       bankCount += 1;
     }
   }
@@ -70,7 +74,7 @@ export function summarizePurchases(rows: PurchaseSummaryInput[]): PurchaseListSu
 
   return {
     purchaseTotal: purchaseTotal.toFixed(2),
-    weightTotal: weight.toFixed(4),
+    weightTotal: weight.toFixed(3),
     averageRate: averageRate.toFixed(2),
     cashTotal: cashTotal.toFixed(2),
     bankTotal: bankTotal.toFixed(2),

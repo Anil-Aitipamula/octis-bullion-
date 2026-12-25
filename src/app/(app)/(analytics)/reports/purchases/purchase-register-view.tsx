@@ -28,7 +28,7 @@ export function PurchaseRegisterView({ report }: PurchaseRegisterViewProps) {
         { header: "Metal", accessor: (r) => `${r.metalName} (${r.metalCode})` },
         { header: "Purity", accessor: (r) => r.purityLabel },
         { header: "HSN", accessor: () => "7113" },
-        { header: "Weight (g)", accessor: (r) => r.weightGrams.toString() },
+        { header: "Weight (g)", accessor: (r) => formatGrams(r.weightGrams.toString()) },
         { header: "Rate / g", accessor: (r) => r.ratePerGram.toString() },
         { header: "Total Amount (INR)", accessor: (r) => r.totalAmount.toString() },
         { header: "Payment Mode", accessor: (r) => r.paymentMode },
@@ -168,7 +168,7 @@ export function PurchaseRegisterView({ report }: PurchaseRegisterViewProps) {
           {rows.length > 0 ? (
             <tfoot>
               <tr className="table-gold-sticky-foot">
-                <td colSpan={4} className="uppercase text-[var(--brown-light)]">
+                <td colSpan={5} className="uppercase text-[var(--brown-light)]">
                   Active Posted Totals
                 </td>
                 <td className="text-right font-mono">
